@@ -111,7 +111,10 @@ impl HeaderCustomItem {
     pub fn kind(&self) -> Option<HeaderCustomItemKind> {
         let rand_set = self.rand.trim().parse::<i64>().is_ok_and(|n| n > 0);
         let set = [
-            (self.packet.to_value(&self.kind).is_some(), HeaderCustomItemKind::Packet),
+            (
+                self.packet.to_value(&self.kind).is_some(),
+                HeaderCustomItemKind::Packet,
+            ),
             (rand_set, HeaderCustomItemKind::Rand),
             (!self.reuse.is_empty(), HeaderCustomItemKind::Reuse),
             (self.transform.is_some(), HeaderCustomItemKind::Transform),
@@ -230,11 +233,27 @@ impl HeaderCustomUdpSettings {
     }
 }
 
-const KNOWN_TCP_ITEM_KEYS: &[&str] =
-    &["delay", "rand", "randRange", "type", "packet", "capture", "reuse", "transform"];
+const KNOWN_TCP_ITEM_KEYS: &[&str] = &[
+    "delay",
+    "rand",
+    "randRange",
+    "type",
+    "packet",
+    "capture",
+    "reuse",
+    "transform",
+];
 
 /// `UDPItem` has no `delay`: an on-disk `delay` is an unknown key there.
-const KNOWN_UDP_ITEM_KEYS: &[&str] = &["rand", "randRange", "type", "packet", "capture", "reuse", "transform"];
+const KNOWN_UDP_ITEM_KEYS: &[&str] = &[
+    "rand",
+    "randRange",
+    "type",
+    "packet",
+    "capture",
+    "reuse",
+    "transform",
+];
 
 const KNOWN_HEADER_CUSTOM_TCP_KEYS: &[&str] = &["clients", "servers", "errors"];
 
@@ -244,7 +263,10 @@ const KNOWN_HEADER_CUSTOM_UDP_KEYS: &[&str] = &["mode", "client", "server"];
 fn int32_text(value: Option<&Value>) -> Option<String> {
     match value {
         None | Some(Value::Null) => Some(String::new()),
-        Some(value) => value.as_i64().filter(|n| i32::try_from(*n).is_ok()).map(|n| n.to_string()),
+        Some(value) => value
+            .as_i64()
+            .filter(|n| i32::try_from(*n).is_ok())
+            .map(|n| n.to_string()),
     }
 }
 
@@ -259,7 +281,11 @@ fn parse_udp_item(value: &Value) -> Option<HeaderCustomItem> {
 /// One item; `delay` is read only when `known` lists it (TCP), otherwise it stays in `extras`.
 fn parse_item(value: &Value, known: &[&str]) -> Option<HeaderCustomItem> {
     let object = value.as_object()?;
-    let delay = if known.contains(&"delay") { RangeValue::parse(object.get("delay"))? } else { RangeValue::default() };
+    let delay = if known.contains(&"delay") {
+        RangeValue::parse(object.get("delay"))?
+    } else {
+        RangeValue::default()
+    };
     let packet = match object.get("packet") {
         Some(Value::Null) => return None,
         packet => PacketValue::parse(packet)?,
@@ -295,10 +321,17 @@ fn item_to_value(item: &HeaderCustomItem) -> Value {
     let rand = item.rand.trim();
     insert(
         "rand",
-        (!rand.is_empty()).then(|| rand.parse::<i64>().map_or_else(|_| Value::String(item.rand.clone()), Value::from)),
+        (!rand.is_empty()).then(|| {
+            rand.parse::<i64>()
+                .map_or_else(|_| Value::String(item.rand.clone()), Value::from)
+        }),
     );
     insert("randRange", item.rand_range.to_value());
-    for (key, text) in [("type", &item.kind), ("capture", &item.capture), ("reuse", &item.reuse)] {
+    for (key, text) in [
+        ("type", &item.kind),
+        ("capture", &item.capture),
+        ("reuse", &item.reuse),
+    ] {
         insert(key, (!text.is_empty()).then(|| Value::String(text.clone())));
     }
     insert("packet", item.packet.to_value(&item.kind));
@@ -384,7 +417,10 @@ pub fn header_custom_udp_settings_to_value(draft: &HeaderCustomUdpSettings) -> V
     if !draft.mode.is_empty() {
         object.insert("mode".to_owned(), Value::String(draft.mode.clone()));
     }
-    for (group, items) in [(HeaderCustomUdpGroup::Client, &draft.client), (HeaderCustomUdpGroup::Server, &draft.server)] {
+    for (group, items) in [
+        (HeaderCustomUdpGroup::Client, &draft.client),
+        (HeaderCustomUdpGroup::Server, &draft.server),
+    ] {
         if items.present || !items.items.is_empty() {
             let value = items.items.iter().map(item_to_value).collect();
             object.insert(group.key().to_owned(), Value::Array(value));
@@ -401,7 +437,8 @@ mod tests {
     use serde_json::json;
 
     fn round_trip(settings: &Value) -> Option<Value> {
-        parse_header_custom_tcp_settings(settings).map(|draft| header_custom_tcp_settings_to_value(&draft))
+        parse_header_custom_tcp_settings(settings)
+            .map(|draft| header_custom_tcp_settings_to_value(&draft))
     }
 
     #[test]
@@ -440,11 +477,16 @@ mod tests {
             json!({"clients": [[{"capture": 1}]]}),
             json!({"servers": [[{"delay": true}]]}),
         ] {
-            assert!(parse_header_custom_tcp_settings(&settings).is_none(), "{settings}");
+            assert!(
+                parse_header_custom_tcp_settings(&settings).is_none(),
+                "{settings}"
+            );
         }
         // `null` groups and scalar `null`s are the core's zero values.
-        let parsed = parse_header_custom_tcp_settings(&json!({"errors": null, "clients": [[{"rand": null}]]}))
-            .expect("typed");
+        let parsed = parse_header_custom_tcp_settings(
+            &json!({"errors": null, "clients": [[{"rand": null}]]}),
+        )
+        .expect("typed");
         assert!(!parsed.errors.present);
         assert_eq!(parsed.clients.sequences[0][0], HeaderCustomItem::default());
     }
@@ -453,9 +495,20 @@ mod tests {
     fn edits_write_core_shapes() {
         let mut draft = HeaderCustomTcpSettings::default();
         draft.servers.sequences.push(vec![
-            HeaderCustomItem { rand: " 16 ".to_owned(), rand_range: RangeValue::new("0-255"), ..Default::default() },
-            HeaderCustomItem { kind: "array".to_owned(), packet: PacketValue::new("22, 3, 1"), ..Default::default() },
-            HeaderCustomItem { rand: "x".to_owned(), ..Default::default() },
+            HeaderCustomItem {
+                rand: " 16 ".to_owned(),
+                rand_range: RangeValue::new("0-255"),
+                ..Default::default()
+            },
+            HeaderCustomItem {
+                kind: "array".to_owned(),
+                packet: PacketValue::new("22, 3, 1"),
+                ..Default::default()
+            },
+            HeaderCustomItem {
+                rand: "x".to_owned(),
+                ..Default::default()
+            },
         ]);
         let value = header_custom_tcp_settings_to_value(&draft);
         assert_eq!(
@@ -463,31 +516,58 @@ mod tests {
             json!({"servers": [[{"rand": 16, "randRange": "0-255"}, {"type": "array", "packet": [22, 3, 1]}, {"rand": "x"}]]})
         );
         // Text the core can't decode is written as typed, and Save names it.
-        assert!(validate_header_custom_tcp(&value).unwrap_err().contains("servers[0][2]: rand"));
+        assert!(
+            validate_header_custom_tcp(&value)
+                .unwrap_err()
+                .contains("servers[0][2]: rand")
+        );
 
         // Removing every sequence of a group that was on disk keeps `[]`; a new group disappears.
-        let mut draft = parse_header_custom_tcp_settings(&json!({"errors": [[{"rand": 1}]]})).expect("typed");
+        let mut draft =
+            parse_header_custom_tcp_settings(&json!({"errors": [[{"rand": 1}]]})).expect("typed");
         draft.errors.sequences.clear();
         draft.clients.sequences.push(Vec::new());
         draft.clients.sequences.clear();
-        assert_eq!(header_custom_tcp_settings_to_value(&draft), json!({"errors": []}));
+        assert_eq!(
+            header_custom_tcp_settings_to_value(&draft),
+            json!({"errors": []})
+        );
     }
 
     #[test]
     fn kind_mirrors_validate_custom_item_spec() {
         let item = |value: Value| parse_tcp_item(&value).expect("typed");
-        assert_eq!(item(json!({"delay": 5})).kind(), Some(HeaderCustomItemKind::Empty));
-        assert_eq!(item(json!({"capture": "x"})).kind(), Some(HeaderCustomItemKind::Empty));
-        assert_eq!(item(json!({"packet": [1]})).kind(), Some(HeaderCustomItemKind::Packet));
-        assert_eq!(item(json!({"rand": 4})).kind(), Some(HeaderCustomItemKind::Rand));
+        assert_eq!(
+            item(json!({"delay": 5})).kind(),
+            Some(HeaderCustomItemKind::Empty)
+        );
+        assert_eq!(
+            item(json!({"capture": "x"})).kind(),
+            Some(HeaderCustomItemKind::Empty)
+        );
+        assert_eq!(
+            item(json!({"packet": [1]})).kind(),
+            Some(HeaderCustomItemKind::Packet)
+        );
+        assert_eq!(
+            item(json!({"rand": 4})).kind(),
+            Some(HeaderCustomItemKind::Rand)
+        );
         // `rand <= 0` is not a kind.
-        assert_eq!(item(json!({"rand": 0, "reuse": "v"})).kind(), Some(HeaderCustomItemKind::Reuse));
-        assert_eq!(item(json!({"transform": {"op": "concat"}})).kind(), Some(HeaderCustomItemKind::Transform));
+        assert_eq!(
+            item(json!({"rand": 0, "reuse": "v"})).kind(),
+            Some(HeaderCustomItemKind::Reuse)
+        );
+        assert_eq!(
+            item(json!({"transform": {"op": "concat"}})).kind(),
+            Some(HeaderCustomItemKind::Transform)
+        );
         assert_eq!(item(json!({"packet": [1], "rand": 2})).kind(), None);
     }
 
     fn udp_round_trip(settings: &Value) -> Option<Value> {
-        parse_header_custom_udp_settings(settings).map(|draft| header_custom_udp_settings_to_value(&draft))
+        parse_header_custom_udp_settings(settings)
+            .map(|draft| header_custom_udp_settings_to_value(&draft))
     }
 
     /// Roadmap §2.6 stage 2.3.
@@ -508,8 +588,14 @@ mod tests {
         // The mode is case-sensitive in the core and kept verbatim.
         let prefix = parse_header_custom_udp_settings(&json!({"mode": "Prefix"})).expect("typed");
         assert!(!prefix.is_standalone());
-        assert_eq!(header_custom_udp_settings_to_value(&prefix), json!({"mode": "Prefix"}));
-        assert_eq!(udp_round_trip(&json!({"mode": null, "client": null})), Some(json!({})));
+        assert_eq!(
+            header_custom_udp_settings_to_value(&prefix),
+            json!({"mode": "Prefix"})
+        );
+        assert_eq!(
+            udp_round_trip(&json!({"mode": null, "client": null})),
+            Some(json!({}))
+        );
 
         for raw in [
             json!({"mode": 1}),
@@ -524,13 +610,17 @@ mod tests {
 
     #[test]
     fn udp_edits_write_core_shapes() {
-        let mut draft = parse_header_custom_udp_settings(&json!({"server": [{"rand": 2}]})).expect("typed");
+        let mut draft =
+            parse_header_custom_udp_settings(&json!({"server": [{"rand": 2}]})).expect("typed");
         draft.mode = "standalone".to_owned();
-        draft.group_mut(HeaderCustomUdpGroup::Client).items.push(HeaderCustomItem {
-            kind: "hex".to_owned(),
-            packet: PacketValue::new("0a0b"),
-            ..Default::default()
-        });
+        draft
+            .group_mut(HeaderCustomUdpGroup::Client)
+            .items
+            .push(HeaderCustomItem {
+                kind: "hex".to_owned(),
+                packet: PacketValue::new("0a0b"),
+                ..Default::default()
+            });
         draft.server.items.clear();
         assert_eq!(
             header_custom_udp_settings_to_value(&draft),

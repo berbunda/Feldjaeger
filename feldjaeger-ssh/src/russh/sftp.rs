@@ -529,14 +529,14 @@ mod tests {
             state.exists = true;
             Ok(russh_sftp::protocol::Handle {
                 id,
-                handle: "file".to_owned(),
+                handle: "file".to_owned().into(),
             })
         }
 
         async fn fstat(
             &mut self,
             id: u32,
-            _handle: String,
+            _handle: russh_sftp::protocol::SftpHandle,
         ) -> Result<russh_sftp::protocol::Attrs, StatusCode> {
             Ok(russh_sftp::protocol::Attrs {
                 id,
@@ -550,7 +550,7 @@ mod tests {
         async fn write(
             &mut self,
             id: u32,
-            _handle: String,
+            _handle: russh_sftp::protocol::SftpHandle,
             _offset: u64,
             data: Vec<u8>,
         ) -> Result<russh_sftp::protocol::Status, StatusCode> {
@@ -561,7 +561,7 @@ mod tests {
         async fn close(
             &mut self,
             id: u32,
-            _handle: String,
+            _handle: russh_sftp::protocol::SftpHandle,
         ) -> Result<russh_sftp::protocol::Status, StatusCode> {
             Ok(ok_status(id))
         }

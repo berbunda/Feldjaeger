@@ -81,7 +81,12 @@ pub fn redacted_json_diff_bytes(before: &[u8], after: &[u8]) -> Vec<JsonDiffEntr
 /// secret-key redaction concept for plain text, so lines are shown verbatim (quoted, as any
 /// JSON string leaf would be).
 pub fn redacted_json_diff_lines(before: &str, after: &str) -> Vec<JsonDiffEntry> {
-    let before_value = Value::Array(before.lines().map(|l| Value::String(l.to_owned())).collect());
+    let before_value = Value::Array(
+        before
+            .lines()
+            .map(|l| Value::String(l.to_owned()))
+            .collect(),
+    );
     let after_value = Value::Array(after.lines().map(|l| Value::String(l.to_owned())).collect());
     redacted_json_diff(&before_value, &after_value)
 }
@@ -196,22 +201,29 @@ fn join_path(parent: &str, key: &str) -> String {
 fn is_secret_key(key: &str) -> bool {
     // XDRIVE templates may embed credentials in arbitrary headers, URLs and request bodies.
     // Treat the whole template as opaque instead of guessing secret key names inside it.
-    key.eq_ignore_ascii_case("secrets") || key.eq_ignore_ascii_case("template") || matches!(
-        key,
-        "password"
-            | "passwd"
-            | "privateKey"
-            | "private_key"
-            | "secretKey"
-            | "secret"
-            | "id"
-            | "encryption"
-            | "decryption"
-            | "auth"
-            | "token"
-            | "apiKey"
-            | "accessToken"
-    )
+    key.eq_ignore_ascii_case("username")
+        || key.eq_ignore_ascii_case("customResponseData")
+        || key.eq_ignore_ascii_case("endpoint")
+        || key.eq_ignore_ascii_case("remoteFolder")
+        || key.eq_ignore_ascii_case("secrets")
+        || key.eq_ignore_ascii_case("template")
+        || matches!(
+            key,
+            "password"
+                | "passwd"
+                | "pass"
+                | "privateKey"
+                | "private_key"
+                | "secretKey"
+                | "secret"
+                | "id"
+                | "encryption"
+                | "decryption"
+                | "auth"
+                | "token"
+                | "apiKey"
+                | "accessToken"
+        )
 }
 
 fn display_value(key: &str, value: &Value) -> String {
@@ -278,21 +290,43 @@ mod tests {
 
     #[test]
     fn raw_configuration_debug_omits_payloads() {
-        use crate::xray::{EditableXrayConfig, ReplaceInboundRawJsonRequest,
-            ReplaceOutboundRawJsonRequest, XrayConfigParser, ModifyConfigOutcome};
         use crate::xray::config::SourcedSection;
+        use crate::xray::{
+            EditableXrayConfig, ModifyConfigOutcome, ReplaceInboundRawJsonRequest,
+            ReplaceOutboundRawJsonRequest, XrayConfigParser,
+        };
 
         let value = json!({"inbounds": [{"streamSettings": {"xdriveSettings": {
             "secrets": ["oauth-client-value", "oauth-refresh-value"]}}}]});
         let section = SourcedSection::new("/etc/xray/config.json", value.clone());
         let parsed = XrayConfigParser::new().parse_str(&value.to_string());
-        let editable = EditableXrayConfig::from_single_file("/etc/xray/config.json", value.clone(), parsed.into_sections());
-        let inbound = ReplaceInboundRawJsonRequest { inbound_index: 0, expected_fingerprint: None, new_value: value.clone() };
-        let outbound = ReplaceOutboundRawJsonRequest { outbound_index: 0, expected_fingerprint: None, new_value: value.clone() };
-        let outcome = ModifyConfigOutcome { source_file: "/etc/xray/config.json".to_owned(),
-            serialized: value.to_string().into_bytes(), original_serialized: value.to_string().into_bytes() };
-        for debug in [format!("{section:?}"), format!("{editable:?}"), format!("{inbound:?}"),
-            format!("{outbound:?}"), format!("{outcome:?}")] {
+        let editable = EditableXrayConfig::from_single_file(
+            "/etc/xray/config.json",
+            value.clone(),
+            parsed.into_sections(),
+        );
+        let inbound = ReplaceInboundRawJsonRequest {
+            inbound_index: 0,
+            expected_fingerprint: None,
+            new_value: value.clone(),
+        };
+        let outbound = ReplaceOutboundRawJsonRequest {
+            outbound_index: 0,
+            expected_fingerprint: None,
+            new_value: value.clone(),
+        };
+        let outcome = ModifyConfigOutcome {
+            source_file: "/etc/xray/config.json".to_owned(),
+            serialized: value.to_string().into_bytes(),
+            original_serialized: value.to_string().into_bytes(),
+        };
+        for debug in [
+            format!("{section:?}"),
+            format!("{editable:?}"),
+            format!("{inbound:?}"),
+            format!("{outbound:?}"),
+            format!("{outcome:?}"),
+        ] {
             assert!(!debug.contains("oauth-client-value"));
             assert!(!debug.contains("oauth-refresh-value"));
             assert!(!debug.contains("streamSettings"));
@@ -305,18 +339,33 @@ mod tests {
         let original = json!({"inbounds": [{"streamSettings": {"network": "xdrive",
             "xdriveSettings": {"service": "google-drive", "secrets": ["oauth-id", "oauth-client", "oauth-refresh"]}}}]});
         let mut variants = vec![json!({}), json!({"inbounds": []})];
-        for replacement in [json!(["replacement-id", "replacement-client", "replacement-refresh"]),
+        for replacement in [
+            json!([
+                "replacement-id",
+                "replacement-client",
+                "replacement-refresh"
+            ]),
             json!(["oauth-id", "replacement-client", "oauth-refresh"]),
-            json!(["oauth-id"]), json!([]), Value::Null, json!("replacement-refresh"),
-            json!({"credential": "replacement-refresh"})] {
+            json!(["oauth-id"]),
+            json!([]),
+            Value::Null,
+            json!("replacement-refresh"),
+            json!({"credential": "replacement-refresh"}),
+        ] {
             let mut changed = original.clone();
             changed["inbounds"][0]["streamSettings"]["xdriveSettings"]["secrets"] = replacement;
             variants.push(changed);
         }
         let mut removed = original.clone();
-        removed["inbounds"][0]["streamSettings"]["xdriveSettings"].as_object_mut().unwrap().remove("secrets");
+        removed["inbounds"][0]["streamSettings"]["xdriveSettings"]
+            .as_object_mut()
+            .unwrap()
+            .remove("secrets");
         variants.push(removed);
-        for pointer in ["/inbounds/0/streamSettings", "/inbounds/0/streamSettings/xdriveSettings"] {
+        for pointer in [
+            "/inbounds/0/streamSettings",
+            "/inbounds/0/streamSettings/xdriveSettings",
+        ] {
             let mut changed = original.clone();
             *changed.pointer_mut(pointer).unwrap() = json!({});
             variants.push(changed);
@@ -326,7 +375,14 @@ mod tests {
                 let diff = redacted_json_diff(before, after);
                 assert!(!diff.is_empty());
                 let debug = format!("{diff:?}");
-                for credential in ["oauth-id", "oauth-client", "oauth-refresh", "replacement-id", "replacement-client", "replacement-refresh"] {
+                for credential in [
+                    "oauth-id",
+                    "oauth-client",
+                    "oauth-refresh",
+                    "replacement-id",
+                    "replacement-client",
+                    "replacement-refresh",
+                ] {
                     assert!(!debug.contains(credential), "credential leaked in diff");
                 }
                 assert!(debug.contains("REDACTED"));
@@ -343,7 +399,12 @@ mod tests {
             let after = json!({key: ["oauth-id", "replacement-client", "oauth-refresh"]});
             for (left, right) in [(&before, &after), (&json!({}), &before)] {
                 let debug = format!("{:?}", redacted_json_diff(left, right));
-                for secret in ["oauth-id", "oauth-client", "oauth-refresh", "replacement-client"] {
+                for secret in [
+                    "oauth-id",
+                    "oauth-client",
+                    "oauth-refresh",
+                    "replacement-client",
+                ] {
                     assert!(!debug.contains(secret));
                 }
             }
@@ -401,12 +462,21 @@ mod tests {
             "service":"template","template":{"get":{"headers":{"X-Custom-Credential":"template-canary-one"}}}
         }}}]});
         let mut changed = before.clone();
-        changed["inbounds"][0]["streamSettings"]["xdriveSettings"]["template"]["get"]["headers"]["X-Custom-Credential"] = serde_json::json!("template-canary-two");
+        changed["inbounds"][0]["streamSettings"]["xdriveSettings"]["template"]["get"]["headers"]
+            ["X-Custom-Credential"] = serde_json::json!("template-canary-two");
         let mut removed = before.clone();
-        removed["inbounds"][0]["streamSettings"]["xdriveSettings"].as_object_mut().unwrap().remove("template");
-        for (a,b) in [(&before,&changed),(&before,&removed),(&removed,&before),
-            (&serde_json::json!({}),&before),(&before,&serde_json::json!({}))] {
-            let diff = redacted_json_diff(a,b);
+        removed["inbounds"][0]["streamSettings"]["xdriveSettings"]
+            .as_object_mut()
+            .unwrap()
+            .remove("template");
+        for (a, b) in [
+            (&before, &changed),
+            (&before, &removed),
+            (&removed, &before),
+            (&serde_json::json!({}), &before),
+            (&before, &serde_json::json!({})),
+        ] {
+            let diff = redacted_json_diff(a, b);
             assert!(!diff.is_empty());
             let display = format!("{diff:?}");
             assert!(!display.contains("template-canary"));
@@ -441,10 +511,7 @@ mod tests {
         assert_eq!(changed.kind, JsonDiffKind::Changed);
         assert_eq!(changed.before.as_deref(), Some("\"User=nobody\""));
         assert_eq!(changed.after.as_deref(), Some("\"User=root\""));
-        let added = diff
-            .iter()
-            .find(|e| e.path == "[2]")
-            .expect("line 2 added");
+        let added = diff.iter().find(|e| e.path == "[2]").expect("line 2 added");
         assert_eq!(added.kind, JsonDiffKind::Added);
     }
 

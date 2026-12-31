@@ -46,13 +46,16 @@ use crate::xray::config::inbound_stream::{
     kcp_settings_to_object, parse_kcp, parse_xhttp, split_ws_path_and_ed, validate_kcp_settings,
     validate_xhttp_settings, xhttp_to_object,
 };
-use crate::xray::config::modify_error::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
+use crate::xray::config::modify_error::{
+    ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult,
+};
 use crate::xray::config::stream::{
     FinalMaskChain, FinalMaskLayerDraft, LegacyUdpHopMigration, QuicParamsDraft, QuicTransport,
-    StreamDirection, alpn_selects_http3, finalmask_layers_to_value, migrate_legacy_udp_hop,
-    parse_finalmask_layers, parse_quic_params, quic_params_to_value, validate_finalmask_layers,
-    SockoptDraft, TCP_CONGESTION_KEY, parse_sockopt, sockopt_to_value, validate_quic_params,
-    validate_quic_params_for_transport, validate_sockopt, validate_stream_quic_params,
+    SockoptDraft, StreamDirection, TCP_CONGESTION_KEY, alpn_selects_http3,
+    finalmask_layers_to_value, migrate_legacy_udp_hop, parse_finalmask_layers, parse_quic_params,
+    parse_sockopt, quic_params_to_value, sockopt_to_value, validate_finalmask_layers,
+    validate_quic_params, validate_quic_params_for_transport, validate_sockopt,
+    validate_stream_quic_params,
 };
 
 #[cfg(test)]
@@ -63,10 +66,11 @@ pub use security::{
     OutboundSecurityDraft, REALITY_REFUSED_FINGERPRINTS, RealityClientDraft, RealityPublicKeyField,
     TLS_KNOWN_FINGERPRINTS, TlsClientDraft,
 };
-pub(crate) use security::{apply_outbound_security, parse_outbound_security, validate_outbound_security};
 use security::{
-    append_extras, bool_field, extras_without, insert_non_empty,
-    insert_true, string_field,
+    append_extras, bool_field, extras_without, insert_non_empty, insert_true, string_field,
+};
+pub(crate) use security::{
+    apply_outbound_security, parse_outbound_security, validate_outbound_security,
 };
 
 /// Default Hysteria transport `version` (the only one Xray-core accepts).
@@ -178,7 +182,10 @@ pub fn outbound_protocol_has_transport(protocol: &str) -> bool {
 /// that opens a socket — the transport protocols, Freedom, DNS (its upstream queries) and
 /// WireGuard. Blackhole and Loopback never dial.
 pub fn outbound_protocol_uses_sockopt(protocol: &str) -> bool {
-    !matches!(protocol.trim().to_ascii_lowercase().as_str(), "blackhole" | "loopback")
+    !matches!(
+        protocol.trim().to_ascii_lowercase().as_str(),
+        "blackhole" | "block" | "loopback"
+    )
 }
 
 /// Transports offered for an outbound protocol: Hysteria only with its own transport, every
@@ -188,7 +195,9 @@ pub fn outbound_transports_for_protocol(protocol: &str) -> Vec<OutboundTransport
     OutboundTransport::ALL
         .into_iter()
         .filter(|transport| (*transport == OutboundTransport::Hysteria) == hysteria)
-        .filter(|transport| *transport != OutboundTransport::Xdrive || protocol.eq_ignore_ascii_case("vless"))
+        .filter(|transport| {
+            *transport != OutboundTransport::Xdrive || protocol.eq_ignore_ascii_case("vless")
+        })
         .collect()
 }
 
@@ -346,7 +355,8 @@ pub struct OutboundStreamDraft {
 impl Default for OutboundStreamDraft {
     fn default() -> Self {
         Self {
-            xdrive: Default::default(), write_xdrive: false,
+            xdrive: Default::default(),
+            write_xdrive: false,
             transport: Some(OutboundTransport::Raw),
             other_transport: None,
             method_key: StreamMethodKey::Network,
@@ -419,7 +429,12 @@ impl OutboundStreamDraft {
     /// Hysteria, or XHTTP with TLS and ALPN exactly `["h3"]` (Roadmap §2.6 stage 3.3).
     pub fn quic_transport(&self) -> Option<QuicTransport> {
         match self.transport? {
-            OutboundTransport::Xdrive if self.security.mode == InboundSecurityMode::Tls && alpn_selects_http3(&self.security.tls.alpn) => Some(QuicTransport::XdriveH3),
+            OutboundTransport::Xdrive
+                if self.security.mode == InboundSecurityMode::Tls
+                    && alpn_selects_http3(&self.security.tls.alpn) =>
+            {
+                Some(QuicTransport::XdriveH3)
+            }
             OutboundTransport::Hysteria => Some(QuicTransport::Hysteria),
             OutboundTransport::Xhttp
                 if self.security.is_editable()
@@ -438,7 +453,9 @@ impl OutboundStreamDraft {
     pub fn dial_chain(&self) -> Option<FinalMaskChain> {
         match self.transport? {
             OutboundTransport::Mkcp | OutboundTransport::Hysteria => Some(FinalMaskChain::Udp),
-            OutboundTransport::Xhttp if self.quic_transport().is_some() => Some(FinalMaskChain::Udp),
+            OutboundTransport::Xhttp if self.quic_transport().is_some() => {
+                Some(FinalMaskChain::Udp)
+            }
             _ => Some(FinalMaskChain::Tcp),
         }
     }
@@ -474,12 +491,17 @@ impl OutboundStreamDraft {
     /// the installed core (the `udphop` mask needs v26.9.9).
     pub fn migrate_legacy_udp_hop(&mut self) -> Result<LegacyUdpHopMigration, String> {
         if !self.finalmask_chain_editable(FinalMaskChain::Udp) {
-            return Err("streamSettings.finalmask.udp can't be read by the editor; fix it on the \
+            return Err(
+                "streamSettings.finalmask.udp can't be read by the editor; fix it on the \
                         Raw JSON tab first"
-                .to_owned());
+                    .to_owned(),
+            );
         }
-        let migration =
-            migrate_legacy_udp_hop(&mut self.quic_params, &mut self.finalmask_udp, StreamDirection::Outbound)?;
+        let migration = migrate_legacy_udp_hop(
+            &mut self.quic_params,
+            &mut self.finalmask_udp,
+            StreamDirection::Outbound,
+        )?;
         self.write_quic_params = true;
         if matches!(migration, LegacyUdpHopMigration::Migrated { .. }) {
             self.write_finalmask_udp = true;
@@ -536,16 +558,20 @@ pub fn parse_outbound_stream(outbound: &Value) -> OutboundStreamDraft {
     }
 
     let nested = |transport: OutboundTransport| -> Option<(&'static str, &Map<String, Value>)> {
-        transport
-            .settings_keys()
-            .iter()
-            .find_map(|key| stream.get(*key).and_then(Value::as_object).map(|object| (*key, object)))
+        transport.settings_keys().iter().find_map(|key| {
+            stream
+                .get(*key)
+                .and_then(Value::as_object)
+                .map(|object| (*key, object))
+        })
     };
     if let Some(transport) = draft.transport {
         draft.disk_settings_key = nested(transport).map(|(key, _)| key);
     }
     if let Some((_, object)) = nested(OutboundTransport::Raw) {
-        draft.raw = RawClientSettings { extras: object.clone() };
+        draft.raw = RawClientSettings {
+            extras: object.clone(),
+        };
     }
     if let Some((_, object)) = nested(OutboundTransport::Xhttp) {
         draft.xhttp = parse_xhttp(object);
@@ -606,7 +632,11 @@ fn parse_grpc_client(object: &Map<String, Value>) -> GrpcClientSettings {
     // Integers that are not JSON integers stay in extras instead of being dropped.
     let int = |key: &str| object.get(key).and_then(Value::as_i64);
     let mut extras = extras_without(object, GRPC_CLIENT_KEYS);
-    for key in ["idle_timeout", "health_check_timeout", "initial_windows_size"] {
+    for key in [
+        "idle_timeout",
+        "health_check_timeout",
+        "initial_windows_size",
+    ] {
         if let Some(value) = object.get(key)
             && int(key).is_none()
         {
@@ -683,14 +713,21 @@ fn parse_hysteria_client(object: &Map<String, Value>) -> HysteriaClientSettings 
     let version = object.get("version").and_then(Value::as_u64);
     let udp_idle_timeout = object.get("udpIdleTimeout").and_then(Value::as_u64);
     let mut extras = extras_without(object, &["version", "auth", "udpIdleTimeout"]);
-    for (key, typed) in [("version", version.is_some()), ("udpIdleTimeout", udp_idle_timeout.is_some())] {
+    for (key, typed) in [
+        ("version", version.is_some()),
+        ("udpIdleTimeout", udp_idle_timeout.is_some()),
+    ] {
         if !typed && let Some(raw) = object.get(key) {
             extras.insert(key.to_owned(), raw.clone());
         }
     }
     HysteriaClientSettings {
         version,
-        auth: object.get("auth").and_then(Value::as_str).unwrap_or("").to_owned(),
+        auth: object
+            .get("auth")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned(),
         udp_idle_timeout,
         extras,
     }
@@ -712,7 +749,7 @@ pub fn validate_outbound_stream(draft: &OutboundStreamDraft) -> ConfigModifyResu
         ));
     }
     match transport {
-        OutboundTransport::Xdrive => {},
+        OutboundTransport::Xdrive => {}
         OutboundTransport::Raw => {}
         OutboundTransport::Xhttp => validate_xhttp_settings(&draft.xhttp)?,
         OutboundTransport::Grpc => {
@@ -724,7 +761,9 @@ pub fn validate_outbound_stream(draft: &OutboundStreamDraft) -> ConfigModifyResu
                 if let Some(value) = value
                     && i32::try_from(value).is_err()
                 {
-                    return invalid(format!("grpcSettings.{key} must fit a 32-bit integer (got {value})"));
+                    return invalid(format!(
+                        "grpcSettings.{key} must fit a 32-bit integer (got {value})"
+                    ));
                 }
             }
         }
@@ -732,14 +771,23 @@ pub fn validate_outbound_stream(draft: &OutboundStreamDraft) -> ConfigModifyResu
             if let Some(period) = draft.ws.heartbeat_period
                 && u32::try_from(period).is_err()
             {
-                return invalid(format!("wsSettings.heartbeatPeriod must fit a 32-bit unsigned integer (got {period})"));
+                return invalid(format!(
+                    "wsSettings.heartbeatPeriod must fit a 32-bit unsigned integer (got {period})"
+                ));
             }
             validate_header_names("wsSettings", &draft.ws.headers)?;
         }
         OutboundTransport::HttpUpgrade => {
             validate_header_names("httpupgradeSettings", &draft.httpupgrade.headers)?;
-            if draft.httpupgrade.headers.iter().any(|(key, _)| key.trim().eq_ignore_ascii_case("host")) {
-                return invalid("httpupgradeSettings.headers can't contain \"Host\" (Xray-core); use the host field");
+            if draft
+                .httpupgrade
+                .headers
+                .iter()
+                .any(|(key, _)| key.trim().eq_ignore_ascii_case("host"))
+            {
+                return invalid(
+                    "httpupgradeSettings.headers can't contain \"Host\" (Xray-core); use the host field",
+                );
             }
         }
         OutboundTransport::Mkcp => validate_kcp_settings(&draft.kcp)?,
@@ -751,7 +799,9 @@ pub fn validate_outbound_stream(draft: &OutboundStreamDraft) -> ConfigModifyResu
                 && timeout != 0
                 && !(2..=600).contains(&timeout)
             {
-                return invalid(format!("hysteriaSettings.udpIdleTimeout must be between 2 and 600 seconds (got {timeout})"));
+                return invalid(format!(
+                    "hysteriaSettings.udpIdleTimeout must be between 2 and 600 seconds (got {timeout})"
+                ));
             }
         }
     }
@@ -771,8 +821,16 @@ pub fn validate_outbound_finalmask(draft: &OutboundStreamDraft) -> ConfigModifyR
         );
     }
     for (chain, write, layers) in [
-        (FinalMaskChain::Tcp, draft.write_finalmask_tcp, &draft.finalmask_tcp),
-        (FinalMaskChain::Udp, draft.write_finalmask_udp, &draft.finalmask_udp),
+        (
+            FinalMaskChain::Tcp,
+            draft.write_finalmask_tcp,
+            &draft.finalmask_tcp,
+        ),
+        (
+            FinalMaskChain::Udp,
+            draft.write_finalmask_udp,
+            &draft.finalmask_udp,
+        ),
     ] {
         if !write {
             continue;
@@ -817,9 +875,14 @@ fn validate_header_names(object: &str, headers: &[(String, String)]) -> ConfigMo
 /// the outbound untouched; otherwise the transport key, the transport's `*Settings` object and
 /// the security keys are written, and — only when the transport changed — the other
 /// transports' `*Settings` objects are dropped (the core builds every one present).
-pub fn apply_outbound_stream(outbound: &mut Value, draft: &OutboundStreamDraft) -> ConfigModifyResult<()> {
+pub fn apply_outbound_stream(
+    outbound: &mut Value,
+    draft: &OutboundStreamDraft,
+) -> ConfigModifyResult<()> {
     if draft.write_xdrive {
-        crate::xray::validate_xdrive_settings(&draft.xdrive).map_err(|message| ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed, message))?;
+        crate::xray::validate_xdrive_settings(&draft.xdrive).map_err(|message| {
+            ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed, message)
+        })?;
     }
     let transport = draft.transport.filter(|_| draft.write);
     let writes_finalmask = draft.writes_finalmask();
@@ -840,19 +903,33 @@ pub fn apply_outbound_stream(outbound: &mut Value, draft: &OutboundStreamDraft) 
     }
 
     let root = outbound.as_object_mut().ok_or_else(|| {
-        ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed, "outbound must be a JSON object".to_owned())
+        ConfigModifyError::new(
+            ConfigModifyErrorKind::ValidationFailed,
+            "outbound must be a JSON object".to_owned(),
+        )
     })?;
     if root.get("streamSettings").is_none_or(Value::is_null) {
         root.insert("streamSettings".to_owned(), Value::Object(Map::new()));
     }
-    let stream = root.get_mut("streamSettings").and_then(Value::as_object_mut).ok_or_else(|| {
-        ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed, "streamSettings must be a JSON object".to_owned())
-    })?;
+    let stream = root
+        .get_mut("streamSettings")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| {
+            ConfigModifyError::new(
+                ConfigModifyErrorKind::ValidationFailed,
+                "streamSettings must be a JSON object".to_owned(),
+            )
+        })?;
     let before = stream.clone();
     if let Some(transport) = transport
-        && let Err(error)=write_transport_and_security(stream, transport, draft){*stream=before;return Err(error);
+        && let Err(error) = write_transport_and_security(stream, transport, draft)
+    {
+        *stream = before;
+        return Err(error);
     }
-    if draft.write_xdrive && let Some(value) = crate::xray::xdrive_settings_to_value(&draft.xdrive) {
+    if draft.write_xdrive
+        && let Some(value) = crate::xray::xdrive_settings_to_value(&draft.xdrive)
+    {
         stream.insert("xdriveSettings".to_owned(), value);
     }
     if writes_finalmask {
@@ -872,7 +949,10 @@ pub fn apply_outbound_stream(outbound: &mut Value, draft: &OutboundStreamDraft) 
 /// Validates the `sockopt` draft as `SocketConfig.Build()` would ([`validate_sockopt`]), plus a
 /// `dialerProxy` naming this very outbound: the core accepts it, but every connection would be
 /// handed back to the same outbound without end. Checked only when the user changed the value.
-pub fn validate_outbound_sockopt(outbound: &Value, draft: &OutboundStreamDraft) -> ConfigModifyResult<()> {
+pub fn validate_outbound_sockopt(
+    outbound: &Value,
+    draft: &OutboundStreamDraft,
+) -> ConfigModifyResult<()> {
     if draft.sockopt_foreign {
         return invalid(
             "streamSettings.sockopt is not a JSON object; Feldjäger leaves it as is — fix or remove \
@@ -883,7 +963,10 @@ pub fn validate_outbound_sockopt(outbound: &Value, draft: &OutboundStreamDraft) 
     let dialer_proxy = draft.sockopt.dialer_proxy.trim();
     if dialer_proxy != draft.disk_sockopt.dialer_proxy.trim()
         && !dialer_proxy.is_empty()
-        && outbound.get("tag").and_then(Value::as_str).is_some_and(|tag| tag.trim() == dialer_proxy)
+        && outbound
+            .get("tag")
+            .and_then(Value::as_str)
+            .is_some_and(|tag| tag.trim() == dialer_proxy)
     {
         return invalid(format!(
             "streamSettings.sockopt.dialerProxy \"{dialer_proxy}\" is this outbound's own tag — every \
@@ -909,7 +992,11 @@ pub enum DialerProxyProblem {
 
 /// Checks `dialer_proxy` of the outbound tagged `own_tag` against `others` (every other outbound
 /// of the config, as on disk). Empty value → `None`.
-pub fn dialer_proxy_problem(own_tag: &str, dialer_proxy: &str, others: &[&Value]) -> Option<DialerProxyProblem> {
+pub fn dialer_proxy_problem(
+    own_tag: &str,
+    dialer_proxy: &str,
+    others: &[&Value],
+) -> Option<DialerProxyProblem> {
     let own_tag = own_tag.trim();
     let target = dialer_proxy.trim();
     if target.is_empty() {
@@ -919,7 +1006,9 @@ pub fn dialer_proxy_problem(own_tag: &str, dialer_proxy: &str, others: &[&Value]
         return Some(DialerProxyProblem::SelfReference);
     }
     let next_hop = |tag: &str| -> Option<Option<String>> {
-        let outbound = others.iter().find(|outbound| outbound.get("tag").and_then(Value::as_str).map(str::trim) == Some(tag))?;
+        let outbound = others.iter().find(|outbound| {
+            outbound.get("tag").and_then(Value::as_str).map(str::trim) == Some(tag)
+        })?;
         Some(
             outbound
                 .get("streamSettings")
@@ -958,7 +1047,10 @@ pub fn dialer_proxy_problem(own_tag: &str, dialer_proxy: &str, others: &[&Value]
 /// differs between [`OutboundStreamDraft::disk_sockopt`] and [`OutboundStreamDraft::sockopt`] is
 /// set or removed; all other keys stay as they are. Containers are created for a new key and
 /// dropped only when this merge left them empty.
-fn apply_outbound_sockopt(outbound: &mut Value, draft: &OutboundStreamDraft) -> ConfigModifyResult<()> {
+fn apply_outbound_sockopt(
+    outbound: &mut Value,
+    draft: &OutboundStreamDraft,
+) -> ConfigModifyResult<()> {
     let to_map = |sockopt: &SockoptDraft| match sockopt_to_value(sockopt) {
         Value::Object(map) => map,
         _ => Map::new(),
@@ -977,7 +1069,10 @@ fn apply_outbound_sockopt(outbound: &mut Value, draft: &OutboundStreamDraft) -> 
     }
 
     let root = outbound.as_object_mut().ok_or_else(|| {
-        ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed, "outbound must be a JSON object".to_owned())
+        ConfigModifyError::new(
+            ConfigModifyErrorKind::ValidationFailed,
+            "outbound must be a JSON object".to_owned(),
+        )
     })?;
     let stream = object_entry(root, "streamSettings", "streamSettings")?;
     let sockopt = object_entry(stream, "sockopt", "streamSettings.sockopt")?;
@@ -1013,12 +1108,15 @@ fn object_entry<'a>(
     if parent.get(key).is_none_or(Value::is_null) {
         parent.insert(key.to_owned(), Value::Object(Map::new()));
     }
-    parent.get_mut(key).and_then(Value::as_object_mut).ok_or_else(|| {
-        ConfigModifyError::new(
-            ConfigModifyErrorKind::ValidationFailed,
-            format!("{path} is not a JSON object; fix or remove it on the Raw JSON tab"),
-        )
-    })
+    parent
+        .get_mut(key)
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| {
+            ConfigModifyError::new(
+                ConfigModifyErrorKind::ValidationFailed,
+                format!("{path} is not a JSON object; fix or remove it on the Raw JSON tab"),
+            )
+        })
 }
 
 /// The transport key, its `*Settings` object and the security keys (validated before).
@@ -1038,10 +1136,15 @@ fn write_transport_and_security(
     };
     stream.insert(method_key.to_owned(), Value::String(wire));
 
-    if !unchanged && transport != OutboundTransport::Xdrive && draft.disk_transport != OutboundTransport::Xdrive {
+    if !unchanged
+        && transport != OutboundTransport::Xdrive
+        && draft.disk_transport != OutboundTransport::Xdrive
+    {
         for other in OutboundTransport::ALL {
             for key in other.settings_keys() {
-                if *key != "xdriveSettings" { stream.remove(*key); }
+                if *key != "xdriveSettings" {
+                    stream.remove(*key);
+                }
             }
         }
     }
@@ -1050,49 +1153,104 @@ fn write_transport_and_security(
         _ => transport.settings_keys()[0],
     };
     let settings = transport_settings_object(transport, draft);
-    if transport != OutboundTransport::Xdrive { match settings {
-        Some(object) => {
-            stream.insert(settings_key.to_owned(), Value::Object(object));
-        }
-        None => {
-            stream.remove(settings_key);
+    if transport != OutboundTransport::Xdrive {
+        match settings {
+            Some(object) => {
+                stream.insert(settings_key.to_owned(), Value::Object(object));
+            }
+            None => {
+                stream.remove(settings_key);
+            }
         }
     }
-
+    if transport == OutboundTransport::Xdrive || stream.contains_key("xdriveSettings") {
+        apply_storage_client_security(stream, &draft.security)?;
+    } else {
+        apply_outbound_security(stream, &draft.security);
     }
-    if transport == OutboundTransport::Xdrive || stream.contains_key("xdriveSettings") { apply_storage_client_security(stream,&draft.security)?; }
-    else { apply_outbound_security(stream, &draft.security); }
     Ok(())
 }
 
 /// Storage clients retain inactive security blocks; changing one field never deletes another mode.
-pub(crate) fn apply_storage_client_security(stream:&mut Map<String,Value>,security:&OutboundSecurityDraft)->ConfigModifyResult<()>{
-    if !security.is_editable(){return Ok(());}
-    let previous=parse_outbound_security(stream);
-    let mut baseline=previous.clone();baseline.mode=security.mode;baseline.unknown_wire=None;
-    let mut old=stream.clone();apply_outbound_security(&mut old,&baseline);
-    let mut new=stream.clone();apply_outbound_security(&mut new,security);
-    let key=match security.mode{InboundSecurityMode::Tls=>Some("tlsSettings"),InboundSecurityMode::Reality=>Some("realitySettings"),InboundSecurityMode::None=>None};
-    if let Some(key)=key {
-        if stream.get(key).is_some_and(|v|!v.is_object() && !v.is_null()){
-            return invalid("Storage security settings have an unsupported shape; edit Raw JSON first");
+pub(crate) fn apply_storage_client_security(
+    stream: &mut Map<String, Value>,
+    security: &OutboundSecurityDraft,
+) -> ConfigModifyResult<()> {
+    if !security.is_editable() {
+        return Ok(());
+    }
+    let previous = parse_outbound_security(stream);
+    let mut baseline = previous.clone();
+    baseline.mode = security.mode;
+    baseline.unknown_wire = None;
+    let mut old = stream.clone();
+    apply_outbound_security(&mut old, &baseline);
+    let mut new = stream.clone();
+    apply_outbound_security(&mut new, security);
+    let key = match security.mode {
+        InboundSecurityMode::Tls => Some("tlsSettings"),
+        InboundSecurityMode::Reality => Some("realitySettings"),
+        InboundSecurityMode::None => None,
+    };
+    if let Some(key) = key {
+        if stream
+            .get(key)
+            .is_some_and(|v| !v.is_object() && !v.is_null())
+        {
+            return invalid(
+                "Storage security settings have an unsupported shape; edit Raw JSON first",
+            );
         }
-        let old=old.get(key).and_then(Value::as_object).cloned().unwrap_or_default();
-        let new=new.get(key).and_then(Value::as_object).cloned().unwrap_or_default();
-        let mut merged=stream.get(key).and_then(Value::as_object).cloned().unwrap_or_default();
-        let mut edited=false;
+        let old = old
+            .get(key)
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let new = new
+            .get(key)
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let mut merged = stream
+            .get(key)
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let mut edited = false;
         for key in old.keys().chain(new.keys()) {
-            if old.get(key)!=new.get(key){
-                edited=true;
-                let matching:Vec<_>=merged.keys().filter(|stored|stored.eq_ignore_ascii_case(key)).cloned().collect();
-                if matching.len()>1{return invalid("Resolve duplicate storage security keys in Raw JSON before changing this field");}
-                let target=matching.first().unwrap_or(key);
-                match new.get(key){Some(value)=>{merged.insert(target.clone(),value.clone());},None=>{merged.remove(target);}}
+            if old.get(key) != new.get(key) {
+                edited = true;
+                let matching: Vec<_> = merged
+                    .keys()
+                    .filter(|stored| stored.eq_ignore_ascii_case(key))
+                    .cloned()
+                    .collect();
+                if matching.len() > 1 {
+                    return invalid(
+                        "Resolve duplicate storage security keys in Raw JSON before changing this field",
+                    );
+                }
+                let target = matching.first().unwrap_or(key);
+                match new.get(key) {
+                    Some(value) => {
+                        merged.insert(target.clone(), value.clone());
+                    }
+                    None => {
+                        merged.remove(target);
+                    }
+                }
             }
         }
-        if edited{stream.insert(key.to_owned(),Value::Object(merged));}
+        if edited {
+            stream.insert(key.to_owned(), Value::Object(merged));
+        }
     }
-    if previous.mode!=security.mode || previous.unknown_wire.is_some(){stream.insert("security".to_owned(),Value::String(security.mode.as_wire().to_owned()));}
+    if previous.mode != security.mode || previous.unknown_wire.is_some() {
+        stream.insert(
+            "security".to_owned(),
+            Value::String(security.mode.as_wire().to_owned()),
+        );
+    }
     Ok(())
 }
 
@@ -1104,20 +1262,47 @@ fn write_finalmask(stream: &mut Map<String, Value>, draft: &OutboundStreamDraft)
         _ => Map::new(),
     };
     if draft.write_finalmask_tcp {
-        finalmask.insert("tcp".to_owned(), finalmask_layers_to_value(&draft.finalmask_tcp));
+        let mut tcp = finalmask_layers_to_value(&draft.finalmask_tcp);
+        // Keep extension keys and absent settings on unchanged layers when appending a mask.
+        if let (Some(old), Some(new)) = (
+            finalmask.get("tcp").and_then(Value::as_array),
+            tcp.as_array_mut(),
+        ) {
+            for ((raw, item), layer) in old.iter().zip(new).zip(&draft.finalmask_tcp) {
+                if let Some(parsed) = parse_finalmask_layers(std::slice::from_ref(raw))
+                    && parsed.first() == Some(layer)
+                {
+                    *item = raw.clone();
+                } else if layer.is_proxy_protocol() && raw["type"] == item["type"] {
+                    let settings = item["settings"].take();
+                    *item = raw.clone();
+                    item["settings"] = settings;
+                }
+            }
+        }
+        finalmask.insert("tcp".into(), tcp);
     }
     if draft.write_finalmask_udp {
-        finalmask.insert("udp".to_owned(), finalmask_layers_to_value(&draft.finalmask_udp));
+        finalmask.insert(
+            "udp".to_owned(),
+            finalmask_layers_to_value(&draft.finalmask_udp),
+        );
     }
     if draft.write_quic_params {
-        finalmask.insert("quicParams".to_owned(), quic_params_to_value(&draft.quic_params));
+        finalmask.insert(
+            "quicParams".to_owned(),
+            quic_params_to_value(&draft.quic_params),
+        );
     }
     stream.insert("finalmask".to_owned(), Value::Object(finalmask));
 }
 
 /// The `*Settings` object for the selected transport; `None` = nothing to write (RAW without
 /// preserved keys).
-fn transport_settings_object(transport: OutboundTransport, draft: &OutboundStreamDraft) -> Option<Map<String, Value>> {
+fn transport_settings_object(
+    transport: OutboundTransport,
+    draft: &OutboundStreamDraft,
+) -> Option<Map<String, Value>> {
     let object = match transport {
         OutboundTransport::Xdrive => return None,
         OutboundTransport::Raw => {
@@ -1135,9 +1320,21 @@ fn transport_settings_object(transport: OutboundTransport, draft: &OutboundStrea
             insert_true(&mut object, "multiMode", grpc.multi_mode);
             insert_non_empty(&mut object, "user_agent", &grpc.user_agent);
             insert_int(&mut object, "idle_timeout", grpc.idle_timeout);
-            insert_int(&mut object, "health_check_timeout", grpc.health_check_timeout);
-            insert_true(&mut object, "permit_without_stream", grpc.permit_without_stream);
-            insert_int(&mut object, "initial_windows_size", grpc.initial_windows_size);
+            insert_int(
+                &mut object,
+                "health_check_timeout",
+                grpc.health_check_timeout,
+            );
+            insert_true(
+                &mut object,
+                "permit_without_stream",
+                grpc.permit_without_stream,
+            );
+            insert_int(
+                &mut object,
+                "initial_windows_size",
+                grpc.initial_windows_size,
+            );
             append_extras(&mut object, &grpc.extras);
             object
         }
@@ -1201,7 +1398,10 @@ fn insert_headers(object: &mut Map<String, Value>, headers: &[(String, String)])
 }
 
 fn invalid(message: impl Into<String>) -> ConfigModifyResult<()> {
-    Err(ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed, message.into()))
+    Err(ConfigModifyError::new(
+        ConfigModifyErrorKind::ValidationFailed,
+        message.into(),
+    ))
 }
 
 #[cfg(test)]
@@ -1228,14 +1428,16 @@ mod tests {
 
     #[test]
     fn method_wins_over_network_like_the_core() {
-        let draft = parse_outbound_stream(&json!({"streamSettings": {"network": "ws", "method": "grpc"}}));
+        let draft =
+            parse_outbound_stream(&json!({"streamSettings": {"network": "ws", "method": "grpc"}}));
         assert_eq!(draft.transport, Some(OutboundTransport::Grpc));
         assert_eq!(draft.method_key, StreamMethodKey::Method);
     }
 
     #[test]
     fn exotic_transport_is_read_only() {
-        let mut outbound = json!({"streamSettings": {"network": "masque", "masqueSettings": {"host": "a"}}});
+        let mut outbound =
+            json!({"streamSettings": {"network": "masque", "masqueSettings": {"host": "a"}}});
         let before = outbound.clone();
         let mut draft = parse_outbound_stream(&outbound);
         assert!(!draft.is_editable());
@@ -1283,7 +1485,10 @@ mod tests {
         assert_eq!(stream["network"], "grpc");
         assert!(stream.get("rawSettings").is_none());
         assert!(stream.get("kcpSettings").is_none());
-        assert_eq!(stream["grpcSettings"], json!({"authority": "a.example", "serviceName": "svc", "idle_timeout": 60}));
+        assert_eq!(
+            stream["grpcSettings"],
+            json!({"authority": "a.example", "serviceName": "svc", "idle_timeout": 60})
+        );
         assert_eq!(stream["security"], "none");
     }
 
@@ -1320,7 +1525,10 @@ mod tests {
     fn httpupgrade_refuses_host_header() {
         let mut draft = OutboundStreamDraft::default();
         draft.select_transport(OutboundTransport::HttpUpgrade);
-        draft.httpupgrade.headers.push(("host".to_owned(), "x".to_owned()));
+        draft
+            .httpupgrade
+            .headers
+            .push(("host".to_owned(), "x".to_owned()));
         assert!(validate_outbound_stream(&draft).is_err());
         draft.httpupgrade.headers = vec![("User-Agent".to_owned(), "x".to_owned())];
         let mut outbound = json!({"protocol": "vless"});
@@ -1336,7 +1544,10 @@ mod tests {
 
     #[test]
     fn transports_per_protocol() {
-        assert_eq!(outbound_transports_for_protocol("hysteria"), [OutboundTransport::Hysteria]);
+        assert_eq!(
+            outbound_transports_for_protocol("hysteria"),
+            [OutboundTransport::Hysteria]
+        );
         let vless = outbound_transports_for_protocol("VLESS");
         assert_eq!(vless.len(), 7);
         assert!(vless.contains(&OutboundTransport::Xdrive));
@@ -1361,11 +1572,17 @@ mod tests {
         let stream = &outbound["streamSettings"];
         assert_eq!(stream["network"], "splithttp");
         assert!(stream.get("xhttpSettings").is_none());
-        assert_eq!(stream["splithttpSettings"]["downloadSettings"]["address"], "dl.example");
+        assert_eq!(
+            stream["splithttpSettings"]["downloadSettings"]["address"],
+            "dl.example"
+        );
     }
 
     fn layer(kind: &str, settings: Value) -> FinalMaskLayerDraft {
-        FinalMaskLayerDraft { layer_type: kind.to_owned(), settings }
+        FinalMaskLayerDraft {
+            layer_type: kind.to_owned(),
+            settings,
+        }
     }
 
     /// Roadmap §2.6 stage 7.1: only the edited chain is written; the client-only `udphop` is
@@ -1379,7 +1596,9 @@ mod tests {
         let mut draft = parse_outbound_stream(&outbound);
         assert_eq!(draft.finalmask_tcp.len(), 1);
         assert_eq!(draft.dial_chain(), Some(FinalMaskChain::Udp));
-        draft.finalmask_udp.push(layer("udphop", json!({"mode": "intervalRemote"})));
+        draft
+            .finalmask_udp
+            .push(layer("udphop", json!({"mode": "intervalRemote"})));
         draft.write_finalmask_udp = true;
         apply_outbound_stream(&mut outbound, &draft).unwrap();
         let stream = &outbound["streamSettings"];
@@ -1424,7 +1643,10 @@ mod tests {
         draft.quic_params.congestion = "bbr".to_owned();
         let mut outbound = json!({"protocol": "vless"});
         apply_outbound_stream(&mut outbound, &draft).unwrap();
-        assert_eq!(outbound["streamSettings"]["finalmask"]["quicParams"]["congestion"], "bbr");
+        assert_eq!(
+            outbound["streamSettings"]["finalmask"]["quicParams"]["congestion"],
+            "bbr"
+        );
     }
 
     /// Roadmap §4.2 "Outbound `sockopt` editor": only the edited keys change; unknown keys, keys
@@ -1458,12 +1680,18 @@ mod tests {
         let mut draft = parse_outbound_stream(&outbound);
         draft.sockopt.tcp_congestion = "cubic".to_owned();
         apply_outbound_stream(&mut outbound, &draft).unwrap();
-        assert_eq!(outbound["streamSettings"]["sockopt"]["tcpcongestion"], "cubic");
+        assert_eq!(
+            outbound["streamSettings"]["sockopt"]["tcpcongestion"],
+            "cubic"
+        );
         let mut fresh = json!({"protocol": "freedom"});
         let mut draft = parse_outbound_stream(&fresh);
         draft.sockopt.tcp_congestion = "bbr".to_owned();
         apply_outbound_stream(&mut fresh, &draft).unwrap();
-        assert_eq!(fresh["streamSettings"], json!({"sockopt": {"tcpCongestion": "bbr"}}));
+        assert_eq!(
+            fresh["streamSettings"],
+            json!({"sockopt": {"tcpCongestion": "bbr"}})
+        );
     }
 
     #[test]
@@ -1471,8 +1699,10 @@ mod tests {
         let mut outbound = json!({"protocol": "freedom", "settings": {}});
         let mut draft = parse_outbound_stream(&outbound);
         draft.sockopt.mark = Some(7);
-        draft.sockopt.happy_eyeballs =
-            Some(HappyEyeballsDraft { try_delay_ms: Some(250), ..HappyEyeballsDraft::default() });
+        draft.sockopt.happy_eyeballs = Some(HappyEyeballsDraft {
+            try_delay_ms: Some(250),
+            ..HappyEyeballsDraft::default()
+        });
         apply_outbound_stream(&mut outbound, &draft).unwrap();
         assert_eq!(
             outbound["streamSettings"],
@@ -1487,7 +1717,8 @@ mod tests {
         assert!(outbound.get("streamSettings").is_none());
 
         // …but not a `streamSettings` that still holds other keys.
-        let mut kept = json!({"streamSettings": {"network": "raw", "sockopt": {"interface": "eth1"}}});
+        let mut kept =
+            json!({"streamSettings": {"network": "raw", "sockopt": {"interface": "eth1"}}});
         let mut draft = parse_outbound_stream(&kept);
         draft.sockopt.interface.clear();
         apply_outbound_stream(&mut kept, &draft).unwrap();
@@ -1508,7 +1739,8 @@ mod tests {
         assert!(error.message().contains("own tag"), "{error}");
 
         // A self-loop already on disk is not re-checked when another key changes.
-        let looped = json!({"tag": "proxy", "streamSettings": {"sockopt": {"dialerProxy": "proxy"}}});
+        let looped =
+            json!({"tag": "proxy", "streamSettings": {"sockopt": {"dialerProxy": "proxy"}}});
         let mut draft = parse_outbound_stream(&looped);
         draft.sockopt.mark = Some(1);
         apply_outbound_stream(&mut looped.clone(), &draft).expect("other key edited");
@@ -1516,12 +1748,18 @@ mod tests {
 
     #[test]
     fn foreign_sockopt_is_never_overwritten() {
-        for foreign in [json!({"streamSettings": {"sockopt": "x"}}), json!({"streamSettings": 5})] {
+        for foreign in [
+            json!({"streamSettings": {"sockopt": "x"}}),
+            json!({"streamSettings": 5}),
+        ] {
             let mut draft = parse_outbound_stream(&foreign);
             assert!(draft.sockopt_foreign, "{foreign}");
             apply_outbound_stream(&mut foreign.clone(), &draft).expect("untouched");
             draft.sockopt.mark = Some(1);
-            assert!(apply_outbound_stream(&mut foreign.clone(), &draft).is_err(), "{foreign}");
+            assert!(
+                apply_outbound_stream(&mut foreign.clone(), &draft).is_err(),
+                "{foreign}"
+            );
         }
     }
 
@@ -1531,10 +1769,20 @@ mod tests {
         let mut outbound = json!({"protocol": "freedom",
             "streamSettings": {"sockopt": {"addressPortStrategy": "SrvPortOnly", "mark": 255}}});
         let mut draft = parse_outbound_stream(&outbound);
-        assert_eq!(draft.remove_address_port_strategy().as_deref(), Some("SrvPortOnly"));
-        assert_eq!(draft.remove_address_port_strategy(), None, "already removed");
+        assert_eq!(
+            draft.remove_address_port_strategy().as_deref(),
+            Some("SrvPortOnly")
+        );
+        assert_eq!(
+            draft.remove_address_port_strategy(),
+            None,
+            "already removed"
+        );
         apply_outbound_stream(&mut outbound, &draft).unwrap();
-        assert_eq!(outbound["streamSettings"], json!({"sockopt": {"mark": 255}}));
+        assert_eq!(
+            outbound["streamSettings"],
+            json!({"sockopt": {"mark": 255}})
+        );
     }
 
     #[test]
@@ -1547,11 +1795,22 @@ mod tests {
         let others = [&tor, &a, &b, &x, &y];
         assert_eq!(dialer_proxy_problem("me", "", &others), None);
         assert_eq!(dialer_proxy_problem("me", "tor", &others), None);
-        assert_eq!(dialer_proxy_problem("me", "me", &others), Some(DialerProxyProblem::SelfReference));
-        assert_eq!(dialer_proxy_problem("me", "nope", &others), Some(DialerProxyProblem::UnknownTag));
+        assert_eq!(
+            dialer_proxy_problem("me", "me", &others),
+            Some(DialerProxyProblem::SelfReference)
+        );
+        assert_eq!(
+            dialer_proxy_problem("me", "nope", &others),
+            Some(DialerProxyProblem::UnknownTag)
+        );
         assert_eq!(
             dialer_proxy_problem("me", "a", &others),
-            Some(DialerProxyProblem::Cycle(vec!["me".into(), "a".into(), "b".into(), "me".into()]))
+            Some(DialerProxyProblem::Cycle(vec![
+                "me".into(),
+                "a".into(),
+                "b".into(),
+                "me".into()
+            ]))
         );
         // A loop among the others is theirs, not ours.
         assert_eq!(dialer_proxy_problem("me", "x", &others), None);
@@ -1575,12 +1834,18 @@ mod tests {
         }});
         let mut draft = parse_outbound_stream(&outbound);
         assert!(draft.quic_params.has_legacy_udp_hop());
-        assert!(matches!(draft.migrate_legacy_udp_hop(), Ok(LegacyUdpHopMigration::Migrated { .. })));
+        assert!(matches!(
+            draft.migrate_legacy_udp_hop(),
+            Ok(LegacyUdpHopMigration::Migrated { .. })
+        ));
         apply_outbound_stream(&mut outbound, &draft).unwrap();
         let finalmask = &outbound["streamSettings"]["finalmask"];
         assert!(finalmask["quicParams"].get("udpHop").is_none());
         assert_eq!(finalmask["quicParams"]["congestion"], "bbr");
         assert_eq!(finalmask["udp"][0]["type"], "udphop");
-        assert_eq!(finalmask["udp"][0]["settings"]["mode"], "intervalLocal,intervalRemote");
+        assert_eq!(
+            finalmask["udp"][0]["settings"]["mode"],
+            "intervalLocal,intervalRemote"
+        );
     }
 }

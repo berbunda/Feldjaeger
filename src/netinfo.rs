@@ -37,7 +37,9 @@ mod tls_probe;
 pub use cidr::{CidrHosts, enumerate_cidr_hosts};
 pub use dns::reverse_dns_lookup;
 pub use scan::{ScanCandidateRow, probe_scan_candidate};
-pub use tls_probe::{TlsProbeResult, build_probe_tls_client_config, is_valid_reality_candidate, probe_tls};
+pub use tls_probe::{
+    TlsProbeResult, build_probe_tls_client_config, is_valid_reality_candidate, probe_tls,
+};
 
 const WHOIS_HOST: &str = "whois.cymru.com";
 const WHOIS_PORT: u16 = 43;

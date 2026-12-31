@@ -369,7 +369,10 @@ impl BalancerEntry {
             object.insert("selector".to_owned(), string_vec_to_value(&self.selector));
         }
         if let Some(fallback_tag) = &self.fallback_tag {
-            object.insert("fallbackTag".to_owned(), Value::String(fallback_tag.clone()));
+            object.insert(
+                "fallbackTag".to_owned(),
+                Value::String(fallback_tag.clone()),
+            );
         }
         if let Some(strategy) = &self.strategy {
             object.insert("strategy".to_owned(), strategy.to_value());
@@ -396,6 +399,8 @@ pub struct RoutingRuleEntry {
     pub port: Option<String>,
     /// `sourcePort`, same shape as `port`.
     pub source_port: Option<String>,
+    /// `userLevel`, same shape as `port`.
+    pub user_level: Option<String>,
     /// `localPort`, same shape as `port`.
     pub local_port: Option<String>,
     /// `network`.
@@ -442,6 +447,7 @@ impl RoutingRuleEntry {
             ip: Vec::new(),
             port: None,
             source_port: None,
+            user_level: None,
             local_port: None,
             network: None,
             source_ip: Vec::new(),
@@ -477,11 +483,17 @@ impl RoutingRuleEntry {
         if let Some(source_port) = &self.source_port {
             object.insert("sourcePort".to_owned(), Value::String(source_port.clone()));
         }
+        if let Some(user_level) = &self.user_level {
+            object.insert("userLevel".to_owned(), Value::String(user_level.clone()));
+        }
         if let Some(local_port) = &self.local_port {
             object.insert("localPort".to_owned(), Value::String(local_port.clone()));
         }
         if let Some(network) = &self.network {
-            object.insert("network".to_owned(), Value::String(network.as_str().to_owned()));
+            object.insert(
+                "network".to_owned(),
+                Value::String(network.as_str().to_owned()),
+            );
         }
         if !self.source_ip.is_empty() {
             object.insert("sourceIP".to_owned(), string_vec_to_value(&self.source_ip));
@@ -496,7 +508,10 @@ impl RoutingRuleEntry {
             object.insert("vlessRoute".to_owned(), Value::String(vless_route.clone()));
         }
         if !self.inbound_tag.is_empty() {
-            object.insert("inboundTag".to_owned(), string_vec_to_value(&self.inbound_tag));
+            object.insert(
+                "inboundTag".to_owned(),
+                string_vec_to_value(&self.inbound_tag),
+            );
         }
         if !self.protocol.is_empty() {
             object.insert("protocol".to_owned(), string_vec_to_value(&self.protocol));
@@ -511,10 +526,16 @@ impl RoutingRuleEntry {
             object.insert("localOS".to_owned(), string_vec_to_value(&self.local_os));
         }
         if let Some(outbound_tag) = &self.outbound_tag {
-            object.insert("outboundTag".to_owned(), Value::String(outbound_tag.clone()));
+            object.insert(
+                "outboundTag".to_owned(),
+                Value::String(outbound_tag.clone()),
+            );
         }
         if let Some(balancer_tag) = &self.balancer_tag {
-            object.insert("balancerTag".to_owned(), Value::String(balancer_tag.clone()));
+            object.insert(
+                "balancerTag".to_owned(),
+                Value::String(balancer_tag.clone()),
+            );
         }
         if let Some(webhook) = &self.webhook {
             object.insert("webhook".to_owned(), webhook.to_value());
@@ -609,6 +630,7 @@ const KNOWN_RULE_KEYS: &[&str] = &[
     "ip",
     "port",
     "sourcePort",
+    "userLevel",
     "localPort",
     "network",
     "sourceIP",
@@ -663,14 +685,19 @@ fn rule_from_object(
 
     let network = NetworkKind::parse_optional(object.get("network"));
     if let Some(NetworkKind::Unknown(raw)) = &network {
-        warnings.push(format!("Routing rule {position}: unknown network value: {raw}"));
+        warnings.push(format!(
+            "Routing rule {position}: unknown network value: {raw}"
+        ));
     }
 
     let webhook = webhook_from_value(object.get("webhook"), warnings, position);
 
     let extra: Map<String, Value> = object
         .iter()
-        .filter(|(key, _)| !KNOWN_RULE_KEYS.contains(&key.as_str()))
+        .filter(|(key, v)| {
+            !KNOWN_RULE_KEYS.contains(&key.as_str())
+                || (*key == "userLevel" && scalar_or_string_field(Some(v)).is_none())
+        })
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
 
@@ -680,6 +707,7 @@ fn rule_from_object(
         ip: string_array_field(object.get("ip")),
         port: scalar_or_string_field(object.get("port")),
         source_port: scalar_or_string_field(object.get("sourcePort")),
+        user_level: scalar_or_string_field(object.get("userLevel")),
         local_port: scalar_or_string_field(object.get("localPort")),
         network,
         source_ip,
@@ -714,7 +742,9 @@ fn webhook_from_value(
     let url = match object.get("url") {
         Some(Value::String(text)) => text.clone(),
         _ => {
-            warnings.push(format!("Routing rule {rule_position}: webhook is missing a url."));
+            warnings.push(format!(
+                "Routing rule {rule_position}: webhook is missing a url."
+            ));
             String::new()
         }
     };
@@ -896,14 +926,22 @@ pub fn apply_routing_settings_to_value(
     if settings.rules.is_empty() {
         object.remove("rules");
     } else {
-        let rules: Vec<Value> = settings.rules.iter().map(RoutingRuleEntry::to_value).collect();
+        let rules: Vec<Value> = settings
+            .rules
+            .iter()
+            .map(RoutingRuleEntry::to_value)
+            .collect();
         object.insert("rules".to_owned(), Value::Array(rules));
     }
 
     if settings.balancers.is_empty() {
         object.remove("balancers");
     } else {
-        let balancers: Vec<Value> = settings.balancers.iter().map(BalancerEntry::to_value).collect();
+        let balancers: Vec<Value> = settings
+            .balancers
+            .iter()
+            .map(BalancerEntry::to_value)
+            .collect();
         object.insert("balancers".to_owned(), Value::Array(balancers));
     }
 
@@ -930,7 +968,10 @@ pub fn routing_settings_to_new_value(settings: &RoutingSettings) -> Value {
 /// nested structures, so — like `dns_settings_change_summary`'s treatment of `servers`/`hosts` —
 /// only the configured count is reported here; the full structural diff is available via
 /// "Preview changes".
-pub fn routing_settings_change_summary(before: &RoutingSettings, after: &RoutingSettings) -> Vec<String> {
+pub fn routing_settings_change_summary(
+    before: &RoutingSettings,
+    after: &RoutingSettings,
+) -> Vec<String> {
     let mut lines = Vec::new();
 
     if before.domain_strategy.as_str() != after.domain_strategy.as_str() {
@@ -976,7 +1017,10 @@ pub fn validate_routing_settings(settings: &RoutingSettings) -> ConfigModifyResu
     validate_optional_control_chars(&settings.script, "script")?;
     for (index, rule) in settings.rules.iter().enumerate() {
         let position = index + 1;
-        validate_optional_control_chars(&rule.rule_tag, &format!("Routing rule {position} ruleTag"))?;
+        validate_optional_control_chars(
+            &rule.rule_tag,
+            &format!("Routing rule {position} ruleTag"),
+        )?;
         for domain in &rule.domain {
             validate_control_chars(domain, &format!("Routing rule {position} domain entry"))?;
         }
@@ -984,8 +1028,18 @@ pub fn validate_routing_settings(settings: &RoutingSettings) -> ConfigModifyResu
             validate_control_chars(ip, &format!("Routing rule {position} ip entry"))?;
         }
         validate_optional_control_chars(&rule.port, &format!("Routing rule {position} port"))?;
-        validate_optional_control_chars(&rule.source_port, &format!("Routing rule {position} sourcePort"))?;
-        validate_optional_control_chars(&rule.local_port, &format!("Routing rule {position} localPort"))?;
+        validate_optional_control_chars(
+            &rule.source_port,
+            &format!("Routing rule {position} sourcePort"),
+        )?;
+        validate_optional_control_chars(
+            &rule.user_level,
+            &format!("Routing rule {position} userLevel"),
+        )?;
+        validate_optional_control_chars(
+            &rule.local_port,
+            &format!("Routing rule {position} localPort"),
+        )?;
         for ip in &rule.source_ip {
             validate_control_chars(ip, &format!("Routing rule {position} sourceIP entry"))?;
         }
@@ -995,7 +1049,10 @@ pub fn validate_routing_settings(settings: &RoutingSettings) -> ConfigModifyResu
         for user in &rule.user {
             validate_control_chars(user, &format!("Routing rule {position} user entry"))?;
         }
-        validate_optional_control_chars(&rule.vless_route, &format!("Routing rule {position} vlessRoute"))?;
+        validate_optional_control_chars(
+            &rule.vless_route,
+            &format!("Routing rule {position} vlessRoute"),
+        )?;
         for tag in &rule.inbound_tag {
             validate_control_chars(tag, &format!("Routing rule {position} inboundTag entry"))?;
         }
@@ -1015,8 +1072,14 @@ pub fn validate_routing_settings(settings: &RoutingSettings) -> ConfigModifyResu
         for process in &rule.process {
             validate_control_chars(process, &format!("Routing rule {position} process entry"))?;
         }
-        validate_optional_control_chars(&rule.outbound_tag, &format!("Routing rule {position} outboundTag"))?;
-        validate_optional_control_chars(&rule.balancer_tag, &format!("Routing rule {position} balancerTag"))?;
+        validate_optional_control_chars(
+            &rule.outbound_tag,
+            &format!("Routing rule {position} outboundTag"),
+        )?;
+        validate_optional_control_chars(
+            &rule.balancer_tag,
+            &format!("Routing rule {position} balancerTag"),
+        )?;
 
         if non_empty(&rule.outbound_tag).is_none() && non_empty(&rule.balancer_tag).is_none() {
             return Err(ConfigModifyError::new(
@@ -1032,10 +1095,19 @@ pub fn validate_routing_settings(settings: &RoutingSettings) -> ConfigModifyResu
                     format!("Routing rule {position}: webhook url must not be empty"),
                 ));
             }
-            validate_control_chars(&webhook.url, &format!("Routing rule {position} webhook url"))?;
+            validate_control_chars(
+                &webhook.url,
+                &format!("Routing rule {position} webhook url"),
+            )?;
             for (key, value) in &webhook.headers {
-                validate_control_chars(key, &format!("Routing rule {position} webhook header key"))?;
-                validate_control_chars(value, &format!("Routing rule {position} webhook header value"))?;
+                validate_control_chars(
+                    key,
+                    &format!("Routing rule {position} webhook header key"),
+                )?;
+                validate_control_chars(
+                    value,
+                    &format!("Routing rule {position} webhook header value"),
+                )?;
             }
         }
     }
@@ -1059,7 +1131,10 @@ pub fn validate_routing_settings(settings: &RoutingSettings) -> ConfigModifyResu
         for selector in &balancer.selector {
             validate_control_chars(selector, &format!("Balancer {position} selector entry"))?;
         }
-        validate_optional_control_chars(&balancer.fallback_tag, &format!("Balancer {position} fallbackTag"))?;
+        validate_optional_control_chars(
+            &balancer.fallback_tag,
+            &format!("Balancer {position} fallbackTag"),
+        )?;
 
         if let Some(strategy) = &balancer.strategy
             && let Some(settings) = &strategy.settings
@@ -1069,7 +1144,10 @@ pub fn validate_routing_settings(settings: &RoutingSettings) -> ConfigModifyResu
                 &format!("Balancer {position} strategy maxRTT"),
             )?;
             for baseline in &settings.baselines {
-                validate_control_chars(baseline, &format!("Balancer {position} strategy baseline"))?;
+                validate_control_chars(
+                    baseline,
+                    &format!("Balancer {position} strategy baseline"),
+                )?;
             }
             for (cost_index, cost) in settings.costs.iter().enumerate() {
                 let cost_position = cost_index + 1;
@@ -1112,7 +1190,9 @@ fn validate_optional_control_chars(value: &Option<String>, field: &str) -> Confi
 }
 
 fn number_from_f64(value: f64) -> Value {
-    Number::from_f64(value).map(Value::Number).unwrap_or(Value::Null)
+    Number::from_f64(value)
+        .map(Value::Number)
+        .unwrap_or(Value::Null)
 }
 
 fn pairs_to_object(pairs: &[(String, String)]) -> Value {
@@ -1182,7 +1262,8 @@ mod tests {
     /// cleared, and listed in the change summary.
     #[test]
     fn script_round_trips_and_clears() {
-        let source = json!({"script": "/etc/xray/route.lua", "rules": [], "domainMatcher": "hybrid"});
+        let source =
+            json!({"script": "/etc/xray/route.lua", "rules": [], "domainMatcher": "hybrid"});
         let section = SourcedSection::new("/etc/xray/config.json", source.clone());
         let settings = routing_settings_from_section(Some(&section));
         assert_eq!(settings.script.as_deref(), Some("/etc/xray/route.lua"));
@@ -1281,6 +1362,18 @@ mod tests {
     }
 
     #[test]
+    fn user_level_roundtrip_and_unknown_shape() {
+        for value in [json!("0,2-3"), json!([1, 2]), json!({"future":true})] {
+            let settings = routing_settings_from_section(Some(&section(
+                json!({"rules":[{"userLevel":value,"outboundTag":"direct"}]}),
+            )));
+            let mut out = json!({});
+            apply_routing_settings_to_value(&mut out, &settings).unwrap();
+            assert_eq!(out["rules"][0]["userLevel"], value);
+        }
+    }
+
+    #[test]
     fn rule_with_domain_and_outbound_round_trips() {
         let settings = routing_settings_from_section(Some(&section(json!({
             "rules": [{ "domain": ["geosite:google"], "outboundTag": "proxy" }]
@@ -1341,7 +1434,12 @@ mod tests {
             settings.rules[0].network,
             Some(NetworkKind::Unknown("quic".to_owned()))
         );
-        assert!(settings.warnings.iter().any(|w| w.contains("unknown network")));
+        assert!(
+            settings
+                .warnings
+                .iter()
+                .any(|w| w.contains("unknown network"))
+        );
     }
 
     #[test]
@@ -1384,11 +1482,17 @@ mod tests {
         let webhook = settings.rules[0].webhook.as_ref().unwrap();
         assert_eq!(webhook.url, "https://example.com/hook");
         assert_eq!(webhook.deduplication, Some(30));
-        assert_eq!(webhook.headers, vec![("X-Token".to_owned(), "secret".to_owned())]);
+        assert_eq!(
+            webhook.headers,
+            vec![("X-Token".to_owned(), "secret".to_owned())]
+        );
 
         let mut value = json!({});
         apply_routing_settings_to_value(&mut value, &settings).unwrap();
-        assert_eq!(value["rules"][0]["webhook"]["url"], "https://example.com/hook");
+        assert_eq!(
+            value["rules"][0]["webhook"]["url"],
+            "https://example.com/hook"
+        );
         assert_eq!(value["rules"][0]["webhook"]["deduplication"], 30);
     }
 
@@ -1441,7 +1545,10 @@ mod tests {
         assert_eq!(settings.balancers.len(), 1);
         assert_eq!(settings.balancers[0].tag, "lb");
         assert_eq!(settings.balancers[0].selector, vec!["proxy-".to_owned()]);
-        assert_eq!(settings.balancers[0].fallback_tag.as_deref(), Some("direct"));
+        assert_eq!(
+            settings.balancers[0].fallback_tag.as_deref(),
+            Some("direct")
+        );
 
         let mut value = json!({});
         apply_routing_settings_to_value(&mut value, &settings).unwrap();
@@ -1492,7 +1599,11 @@ mod tests {
             "balancers": [{ "tag": "lb", "strategy": { "type": "futureStrategy" } }]
         }))));
         assert_eq!(
-            settings.balancers[0].strategy.as_ref().unwrap().strategy_type,
+            settings.balancers[0]
+                .strategy
+                .as_ref()
+                .unwrap()
+                .strategy_type,
             BalancerStrategyType::Unknown("futureStrategy".to_owned())
         );
         assert!(
@@ -1510,7 +1621,12 @@ mod tests {
         }))));
         assert_eq!(settings.balancers.len(), 1);
         assert_eq!(settings.balancers[0].tag, "");
-        assert!(settings.warnings.iter().any(|w| w.contains("missing a tag")));
+        assert!(
+            settings
+                .warnings
+                .iter()
+                .any(|w| w.contains("missing a tag"))
+        );
     }
 
     #[test]

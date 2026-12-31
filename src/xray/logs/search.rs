@@ -88,7 +88,10 @@ mod tests {
     use super::*;
 
     fn entries(lines: &[&str]) -> Vec<XrayLogEntry> {
-        lines.iter().map(|line| XrayLogEntry::plain(*line)).collect()
+        lines
+            .iter()
+            .map(|line| XrayLogEntry::plain(*line))
+            .collect()
     }
 
     #[test]

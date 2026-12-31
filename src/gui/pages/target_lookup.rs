@@ -56,7 +56,8 @@ fn draft_scan_threads(ui: &Ui) -> u32 {
 }
 
 fn set_draft_scan_threads(ui: &Ui, value: u32) {
-    ui.ctx().data_mut(|d| d.insert_temp(scan_threads_id(), value));
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(scan_threads_id(), value));
 }
 
 fn scan_pause_id() -> egui::Id {
@@ -84,7 +85,8 @@ fn draft_scan_limit_enabled(ui: &Ui) -> bool {
 }
 
 fn set_draft_scan_limit_enabled(ui: &Ui, value: bool) {
-    ui.ctx().data_mut(|d| d.insert_temp(scan_limit_enabled_id(), value));
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(scan_limit_enabled_id(), value));
 }
 
 fn scan_limit_value_id() -> egui::Id {
@@ -98,7 +100,8 @@ fn draft_scan_limit_value(ui: &Ui) -> u32 {
 }
 
 fn set_draft_scan_limit_value(ui: &Ui, value: u32) {
-    ui.ctx().data_mut(|d| d.insert_temp(scan_limit_value_id(), value));
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(scan_limit_value_id(), value));
 }
 
 fn scan_start_error_id() -> egui::Id {
@@ -106,7 +109,8 @@ fn scan_start_error_id() -> egui::Id {
 }
 
 fn draft_scan_start_error(ui: &Ui) -> Option<String> {
-    ui.ctx().data(|d| d.get_temp::<String>(scan_start_error_id()))
+    ui.ctx()
+        .data(|d| d.get_temp::<String>(scan_start_error_id()))
 }
 
 fn set_draft_scan_start_error(ui: &Ui, value: Option<String>) {
@@ -299,7 +303,11 @@ fn show_scan_section(ui: &mut Ui, service: &mut ApplicationService) {
             .add_enabled(!model.is_running, egui::Button::new("Scan network"))
             .clicked()
         {
-            let cidr_override = if cidr.trim().is_empty() { None } else { Some(cidr.as_str()) };
+            let cidr_override = if cidr.trim().is_empty() {
+                None
+            } else {
+                Some(cidr.as_str())
+            };
             let pause = std::time::Duration::from_secs(u64::from(pause_secs));
             let address_limit = limit_enabled.then_some(limit_value as usize);
             match service.start_target_scan(cidr_override, threads as usize, pause, address_limit) {
@@ -339,7 +347,10 @@ fn show_scan_section(ui: &mut Ui, service: &mut ApplicationService) {
             );
         }
     });
-    ui.label(format!("Checked {} / {}", model.checked, model.capped_total));
+    ui.label(format!(
+        "Checked {} / {}",
+        model.checked, model.capped_total
+    ));
 
     if model.rows.is_empty() {
         ui.label(

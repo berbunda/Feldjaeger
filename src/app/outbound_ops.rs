@@ -12,9 +12,8 @@ use crate::xray::{
     AddOutboundShellRequest, ConfigModifyError, ConfigModifyErrorKind, DeleteOutboundRequest,
     DuplicateOutboundRequest, EditableXrayConfig, ModifyConfigOutcome, OutboundGeneral,
     OutboundRef, OutboundSettingsDraft, OutboundStreamDraft, RenameOutboundTagRequest,
-    UpdateOutboundShellRequest,
-    add_outbound_shell, delete_outbound, duplicate_outbound, rename_outbound_tag,
-    update_outbound_shell,
+    UpdateOutboundShellRequest, add_outbound_shell, delete_outbound, duplicate_outbound,
+    rename_outbound_tag, update_outbound_shell,
 };
 
 /// IB-L1-style unified outbound editor session (Freedom, Blackhole; Roadmap §2.4:94, §2.4:95).
@@ -381,7 +380,10 @@ where
     match write_result {
         Ok(()) => OutboundMutationOutcome {
             kind: OutboundMutationKind::Duplicate,
-            result: Ok(OutboundMutationSuccess::Duplicate { editable, new_index }),
+            result: Ok(OutboundMutationSuccess::Duplicate {
+                editable,
+                new_index,
+            }),
         },
         Err(error) => OutboundMutationOutcome {
             kind: OutboundMutationKind::Duplicate,

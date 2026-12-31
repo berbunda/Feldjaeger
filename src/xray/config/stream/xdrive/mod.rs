@@ -5,6 +5,7 @@
 #[cfg(test)]
 mod tests;
 mod validate;
+pub(crate) use validate::validate_xdrive_for_core;
 
 use super::RangeValue;
 use serde::de::DeserializeOwned;
@@ -14,7 +15,7 @@ pub use validate::{
 };
 
 /// Supported beta service spellings; the legacy alias is read without automatic migration.
-pub const XDRIVE_SERVICES: &[&str] = &["local", "google-drive", "template", "s3"];
+pub const XDRIVE_SERVICES: &[&str] = &["local", "google-drive", "template", "s3", "db"];
 /// Numeric settings are uint32; zero/absence leaves defaults to the core.
 pub const XDRIVE_UINT32_FIELDS: &[&str] = &[
     "segmentBytes",
@@ -162,6 +163,8 @@ pub fn parse_xdrive_settings(value: Option<&Value>) -> XdriveSettingsDraft {
     let known = [
         "service",
         "remoteFolder",
+        "db",
+        "endpoint",
         "secrets",
         "xmux",
         "s3",
@@ -173,7 +176,23 @@ pub fn parse_xdrive_settings(value: Option<&Value>) -> XdriveSettingsDraft {
             .chain(XDRIVE_UINT32_FIELDS)
             .any(|name| key.eq_ignore_ascii_case(name) && key != name)
     }) || [
-        ("s3", &["endpoint", "region", "bucket", "pathStyle"][..]),
+        (
+            "s3",
+            &["endpoint", "region", "bucket", "pathStyle", "prefix"][..],
+        ),
+        (
+            "db",
+            &[
+                "prefix",
+                "deleteBatchSize",
+                "maxOpenConns",
+                "maxIdleConns",
+                "prefetchCount",
+                "prefetchBytes",
+                "autoCreateTable",
+                "disablePrefetch",
+            ][..],
+        ),
         (
             "xmux",
             &[

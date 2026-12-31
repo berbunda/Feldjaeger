@@ -457,7 +457,10 @@ fn selected_ping_config(ui: &Ui) -> bool {
 
 fn set_selected_ping_config(ui: &Ui, selected: bool) {
     ui.ctx().data_mut(|data| {
-        data.insert_temp(egui::Id::unique("burst_observatory_selected_ping"), selected);
+        data.insert_temp(
+            egui::Id::unique("burst_observatory_selected_ping"),
+            selected,
+        );
     });
 }
 
@@ -470,7 +473,10 @@ fn show_edit_form(ui: &mut Ui, service: &mut ApplicationService) {
 
     ui.horizontal(|ui| {
         super::help_button(ui, "subjectSelector", HELP_SUBJECT_SELECTORS);
-        ui.strong(format!("Subject selectors ({})", draft.subject_selectors.len()));
+        ui.strong(format!(
+            "Subject selectors ({})",
+            draft.subject_selectors.len()
+        ));
     });
     ui.add_space(4.0);
     super::persistent_list_text_edit(
@@ -498,7 +504,12 @@ fn show_edit_form(ui: &mut Ui, service: &mut ApplicationService) {
         .inner;
     if toggled {
         draft.ping_config = if enabled {
-            Some(draft.ping_config.take().unwrap_or_else(BurstPingConfigEntry::blank))
+            Some(
+                draft
+                    .ping_config
+                    .take()
+                    .unwrap_or_else(BurstPingConfigEntry::blank),
+            )
         } else {
             None
         };
@@ -591,13 +602,22 @@ fn optional_u64_row(
     *value = if enabled { Some(number) } else { None };
 }
 
-fn http_method_combo(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, value: &mut Option<String>) {
-    let selected_text = value.clone().unwrap_or_else(|| "(default: HEAD)".to_owned());
+fn http_method_combo(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    value: &mut Option<String>,
+) {
+    let selected_text = value
+        .clone()
+        .unwrap_or_else(|| "(default: HEAD)".to_owned());
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt(id)
             .selected_text(selected_text)
             .show_ui(ui, |ui| {
-                if ui.selectable_label(value.is_none(), "(default: HEAD)").clicked() {
+                if ui
+                    .selectable_label(value.is_none(), "(default: HEAD)")
+                    .clicked()
+                {
                     *value = None;
                 }
                 for preset in HTTP_METHOD_PRESETS {
@@ -611,7 +631,11 @@ fn http_method_combo(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, va
             });
         let mut text = value.clone().unwrap_or_default();
         if ui
-            .add(TextEdit::singleline(&mut text).desired_width(100.0).hint_text("custom"))
+            .add(
+                TextEdit::singleline(&mut text)
+                    .desired_width(100.0)
+                    .hint_text("custom"),
+            )
             .changed()
         {
             let trimmed = text.trim();

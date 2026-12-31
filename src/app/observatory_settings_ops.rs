@@ -58,9 +58,7 @@ where
                 detail = %crate::logging::redact::sanitize_detail(error.message().as_str()),
                 "Xray observatory settings validation failed"
             );
-            return ObservatorySettingsMutationOutcome {
-                result: Err(error),
-            };
+            return ObservatorySettingsMutationOutcome { result: Err(error) };
         }
     };
 
@@ -101,9 +99,7 @@ where
                 result: Ok(ObservatorySettingsMutationSuccess { editable }),
             }
         }
-        Err(error) => ObservatorySettingsMutationOutcome {
-            result: Err(error),
-        },
+        Err(error) => ObservatorySettingsMutationOutcome { result: Err(error) },
     }
 }
 

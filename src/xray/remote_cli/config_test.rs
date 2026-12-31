@@ -72,7 +72,10 @@ pub async fn run_config_test<S: SshSession + Sync>(
     };
 
     let command = RemoteCommand::new(binary, args).map_err(|error| {
-        RemoteCliError::new(RemoteCliErrorKind::CommandFailed, error.message().to_owned())
+        RemoteCliError::new(
+            RemoteCliErrorKind::CommandFailed,
+            error.message().to_owned(),
+        )
     })?;
 
     info!(
@@ -91,10 +94,7 @@ pub async fn run_config_test<S: SshSession + Sync>(
             detail_len = detail.len(),
             "remote xray config test failed"
         );
-        return Err(RemoteCliError::new(
-            RemoteCliErrorKind::NonZeroExit,
-            detail,
-        ));
+        return Err(RemoteCliError::new(RemoteCliErrorKind::NonZeroExit, detail));
     }
 
     debug!(exit_code = result.exit_code, "remote xray config test ok");
@@ -159,10 +159,8 @@ fn truncate_lines(input: &str, max_lines: usize, max_chars: usize) -> String {
             return out;
         }
     }
-    if input.lines().count() > max_lines || input.len() > out.len() {
-        if !out.is_empty() {
-            out.push('…');
-        }
+    if (input.lines().count() > max_lines || input.len() > out.len()) && !out.is_empty() {
+        out.push('…');
     }
     out
 }

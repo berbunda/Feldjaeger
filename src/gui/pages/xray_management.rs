@@ -14,6 +14,7 @@ use crate::xray::InstallChannel;
 /// Temporary dialog state stored in egui memory.
 #[derive(Clone, Default)]
 struct MgmtDialogState {
+    fields: Vec<crate::app::MigrationInput>,
     mode: MgmtDialogMode,
     error: Option<String>,
 }
@@ -79,8 +80,10 @@ pub fn show(ui: &mut Ui, service: &mut ApplicationService) {
 
     show_version_check(ui, service, &model);
     ui.add_space(12.0);
+    show_compatibility(ui, service, true);
     show_actions(ui, service, &model);
     show_dialogs(ui, service);
+    super::show_help_dialog(ui);
 }
 
 fn show_summary(ui: &mut Ui, model: &XrayManagementPageModel) {
@@ -156,9 +159,16 @@ fn show_channel(ui: &mut Ui, service: &mut ApplicationService, model: &XrayManag
     }
 }
 
-fn show_version_check(ui: &mut Ui, service: &mut ApplicationService, model: &XrayManagementPageModel) {
+fn show_version_check(
+    ui: &mut Ui,
+    service: &mut ApplicationService,
+    model: &XrayManagementPageModel,
+) {
     ui.horizontal(|ui| {
-        ui.strong("Version");
+        super::field_label(ui, "Version",super::HelpText::new(
+"For 26.12.31, review the migration and coordinate both peers. If SSH drops, reconnect to resume recovery automatically.",
+"Для 26.12.31 проверьте миграцию и согласуйте настройки обеих сторон. После обрыва SSH восстановление продолжится при повторном подключении."
+));
         let label = if model.version_check_busy {
             "Checking..."
         } else {
@@ -207,7 +217,30 @@ fn show_version_check(ui: &mut Ui, service: &mut ApplicationService, model: &Xra
     }
 }
 
-fn show_actions(ui: &mut Ui, _service: &mut ApplicationService, model: &XrayManagementPageModel) {
+pub(super) fn show_compatibility(ui: &mut Ui, service: &ApplicationService, candidate: bool) {
+    let messages = service.core_compatibility_messages(candidate);
+    if messages.is_empty() {
+        return;
+    }
+    let title = if candidate {
+        "Selected release compatibility"
+    } else {
+        "Installed core compatibility"
+    };
+    egui::CollapsingHeader::new(format!("{title} ({})", messages.len()))
+        .default_open(true)
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(150.0)
+                .show(ui, |ui| {
+                    for line in messages {
+                        ui.label(line);
+                    }
+                });
+        });
+}
+
+fn show_actions(ui: &mut Ui, service: &mut ApplicationService, model: &XrayManagementPageModel) {
     ui.strong("Actions");
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
@@ -229,6 +262,10 @@ fn show_actions(ui: &mut Ui, _service: &mut ApplicationService, model: &XrayMana
                     model.available_version.as_deref(),
                 );
                 open_confirm_dialog(ui, operation, prompt);
+                if operation == XrayLifecycleOperation::Update {
+                    let fields = service.migration_inputs();
+                    with_dialog_state(ui, |s| s.fields = fields);
+                }
             }
         }
     });
@@ -260,6 +297,7 @@ fn with_dialog_state<R>(ui: &Ui, f: impl FnOnce(&mut MgmtDialogState) -> R) -> R
 fn open_confirm_dialog(ui: &Ui, operation: XrayLifecycleOperation, prompt: String) {
     with_dialog_state(ui, |state| {
         *state = MgmtDialogState {
+            fields: Vec::new(),
             mode: MgmtDialogMode::Confirm { operation, prompt },
             error: None,
         };
@@ -293,6 +331,28 @@ fn show_confirm_dialog(
         .open(&mut open)
         .show(ui.ctx(), |ui| {
             ui.label(RichText::new(prompt).size(14.0));
+            let mut fields=with_dialog_state(ui,|s|s.fields.clone());
+            let mut ready=true;
+            if operation==XrayLifecycleOperation::Update{
+                egui::ScrollArea::vertical().max_height(380.).show(ui,|ui|{
+                    for f in &mut fields{
+                        ui.label(format!("{} · {}",f.file,f.pointer));
+                        ui.label(f.label);
+                        if f.needs_value{
+                            ui.add(egui::TextEdit::singleline(&mut f.text).password(f.secret));
+                        }
+                    }
+                    match service.migration_preview(&fields){
+                        Ok(lines) if !lines.is_empty()=>{
+                            ui.strong("Apply these changes with the update. Verify peer settings first.");
+                            for line in lines{ui.label(line);}
+                        }
+                        Err(e)=>{ready=false;ui.label(e);}
+                        _=>{}
+                    }
+                });
+                with_dialog_state(ui,|s|s.fields=fields.clone());
+            }
             let error = with_dialog_state(ui, |state| state.error.clone());
             if let Some(error) = error {
                 ui.add_space(8.0);
@@ -307,8 +367,19 @@ fn show_confirm_dialog(
                 if ui.button("Cancel").clicked() {
                     close_dialog(ui);
                 }
-                if ui.button("Confirm").clicked() {
-                    match service.start_xray_lifecycle(operation) {
+                if ui.add_enabled(ready,egui::Button::new("Confirm")).clicked() {
+                    let current = service.xray_management_page_model();
+                    if operation == XrayLifecycleOperation::Update
+                        && operation.confirmation_prompt(
+                            current.channel,
+                            current.current_version.as_deref(),
+                            current.available_version.as_deref(),
+                        ) != prompt
+                    {
+                        close_dialog(ui);
+                        return;
+                    }
+                    match service.start_reviewed_lifecycle(operation,&fields) {
                         Ok(()) => close_dialog(ui),
                         Err(message) => {
                             with_dialog_state(ui, |state| {
@@ -321,5 +392,28 @@ fn show_confirm_dialog(
         });
     if !open {
         close_dialog(ui);
+    }
+}
+
+#[test]
+fn cancel_update_in_both_help_languages_leaves_configuration_unchanged() {
+    use crate::storage::HelpLanguage;
+    for language in [HelpLanguage::English, HelpLanguage::Russian] {
+        let ctx = egui::Context::default();
+        super::set_help_language(&ctx, language);
+        let mut service = ApplicationService::new();
+        let before = service.loaded_config().clone();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            open_confirm_dialog(ui, XrayLifecycleOperation::Update, "26.12.22".into());
+            show(ui, &mut service);
+            close_dialog(ui);
+            assert!(with_dialog_state(ui, |s| matches!(
+                s.mode,
+                MgmtDialogMode::None
+            )));
+        })
+        .drop_without_applying_deltas();
+        assert!(!service.is_xray_lifecycle_busy());
+        assert!(service.loaded_config() == &before);
     }
 }

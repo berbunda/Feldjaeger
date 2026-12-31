@@ -1,0 +1,1 @@
+{"tcp": [{"type": "proxy-protocol", "settings": {"version": 2}}]}

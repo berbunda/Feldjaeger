@@ -207,9 +207,11 @@ fn show_edit_form(ui: &mut Ui, service: &mut ApplicationService) {
         }
     });
     ui.label(
-        RichText::new("Lowest Xray-core version this config is allowed to run on. Empty = no lower bound.")
-            .size(12.0)
-            .color(Color32::from_rgb(140, 140, 140)),
+        RichText::new(
+            "Lowest Xray-core version this config is allowed to run on. Empty = no lower bound.",
+        )
+        .size(12.0)
+        .color(Color32::from_rgb(140, 140, 140)),
     );
 
     ui.add_space(8.0);
@@ -233,9 +235,11 @@ fn show_edit_form(ui: &mut Ui, service: &mut ApplicationService) {
         }
     });
     ui.label(
-        RichText::new("Highest Xray-core version this config is allowed to run on. Empty = no upper bound.")
-            .size(12.0)
-            .color(Color32::from_rgb(140, 140, 140)),
+        RichText::new(
+            "Highest Xray-core version this config is allowed to run on. Empty = no upper bound.",
+        )
+        .size(12.0)
+        .color(Color32::from_rgb(140, 140, 140)),
     );
 }
 

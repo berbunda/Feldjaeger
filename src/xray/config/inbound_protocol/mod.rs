@@ -2,10 +2,10 @@
 
 use serde_json::{Map, Value};
 
-use crate::xray::config::inbound_fallbacks::{
-    FallbackObject, apply_fallbacks, parse_fallbacks,
+use crate::xray::config::inbound_fallbacks::{FallbackObject, apply_fallbacks, parse_fallbacks};
+use crate::xray::config::modify_error::{
+    ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult,
 };
-use crate::xray::config::modify_error::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
 
 /// Allowed Tunnel `settings.allowedNetwork` values.
 pub const TUNNEL_NETWORKS: &[&str] = &["tcp", "udp", "tcp,udp"];
@@ -78,8 +78,8 @@ pub enum InboundProtocolDraft {
 }
 
 mod tun_leak;
-pub use tun_leak::{TUN_WFP_BLOCK_LEAK_VALUES, is_valid_tun_wfp_block_leak};
 pub(crate) use tun_leak::is_legacy_tun_wfp_block_leak;
+pub use tun_leak::{TUN_WFP_BLOCK_LEAK_VALUES, is_valid_tun_wfp_block_leak};
 
 impl InboundProtocolDraft {
     /// Default for Add VLESS.
@@ -213,7 +213,10 @@ fn parse_tunnel_protocol(inbound: &Value) -> InboundProtocolDraft {
         .and_then(Value::as_u64)
         .unwrap_or(0);
     let mut port_map = Vec::new();
-    if let Some(map) = settings.and_then(|s| s.get("portMap")).and_then(Value::as_object) {
+    if let Some(map) = settings
+        .and_then(|s| s.get("portMap"))
+        .and_then(Value::as_object)
+    {
         for (local, target) in map {
             if let Some(target) = target.as_str() {
                 port_map.push((local.clone(), target.to_owned()));
@@ -258,7 +261,8 @@ fn parse_tun_protocol(inbound: &Value) -> InboundProtocolDraft {
         .and_then(|s| s.get("userLevel"))
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let auto_system_routing_table = string_array(settings.and_then(|s| s.get("autoSystemRoutingTable")));
+    let auto_system_routing_table =
+        string_array(settings.and_then(|s| s.get("autoSystemRoutingTable")));
     let auto_outbounds_interface = settings
         .and_then(|s| s.get("autoOutboundsInterface"))
         .and_then(Value::as_str)
@@ -270,7 +274,8 @@ fn parse_tun_protocol(inbound: &Value) -> InboundProtocolDraft {
         .and_then(|s| s.get("autoSystemDnsToGateway"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let auto_system_wfp_block_leak = string_array(settings.and_then(|s| s.get("autoSystemWfpBlockLeak")));
+    let auto_system_wfp_block_leak =
+        string_array(settings.and_then(|s| s.get("autoSystemWfpBlockLeak")));
     InboundProtocolDraft::Tun {
         name,
         desc,
@@ -320,10 +325,7 @@ pub fn apply_inbound_protocol(
                 ));
             }
             let settings = ensure_settings_object(inbound)?;
-            settings.insert(
-                "decryption".to_owned(),
-                Value::String(trimmed.to_owned()),
-            );
+            settings.insert("decryption".to_owned(), Value::String(trimmed.to_owned()));
             apply_fallbacks(inbound, fallbacks)
         }
         InboundProtocolDraft::Hysteria { version } => {
@@ -443,7 +445,11 @@ fn apply_tun_protocol(inbound: &mut Value, tun: TunSettings<'_>) -> ConfigModify
         auto_system_dns_to_gateway,
         auto_system_wfp_block_leak,
     } = tun;
-    validate_tun_settings(gateway, auto_system_dns_to_gateway, auto_system_wfp_block_leak)?;
+    validate_tun_settings(
+        gateway,
+        auto_system_dns_to_gateway,
+        auto_system_wfp_block_leak,
+    )?;
     let settings = ensure_settings_object(inbound)?;
     apply_optional_string(settings, "name", name);
     apply_optional_string(settings, "desc", desc);
@@ -459,14 +465,22 @@ fn apply_tun_protocol(inbound: &mut Value, tun: TunSettings<'_>) -> ConfigModify
     } else {
         settings.remove("userLevel");
     }
-    apply_string_array(settings, "autoSystemRoutingTable", auto_system_routing_table);
+    apply_string_array(
+        settings,
+        "autoSystemRoutingTable",
+        auto_system_routing_table,
+    );
     apply_optional_string(settings, "autoOutboundsInterface", auto_outbounds_interface);
     if auto_system_dns_to_gateway {
         settings.insert("autoSystemDnsToGateway".to_owned(), Value::Bool(true));
     } else if settings.get("autoSystemDnsToGateway") != Some(&Value::Bool(false)) {
         settings.remove("autoSystemDnsToGateway");
     }
-    apply_string_array(settings, "autoSystemWfpBlockLeak", auto_system_wfp_block_leak);
+    apply_string_array(
+        settings,
+        "autoSystemWfpBlockLeak",
+        auto_system_wfp_block_leak,
+    );
     Ok(())
 }
 
@@ -510,13 +524,13 @@ fn apply_tunnel_protocol(
             "Tunnel rewriteAddress must not be empty".to_owned(),
         ));
     }
-    if let Some(port) = rewrite_port {
-        if port > 65535 {
-            return Err(ConfigModifyError::new(
-                ConfigModifyErrorKind::ValidationFailed,
-                "Tunnel rewritePort must be in 0..=65535".to_owned(),
-            ));
-        }
+    if let Some(port) = rewrite_port
+        && port > 65535
+    {
+        return Err(ConfigModifyError::new(
+            ConfigModifyErrorKind::ValidationFailed,
+            "Tunnel rewritePort must be in 0..=65535".to_owned(),
+        ));
     }
     validate_port_map(port_map)?;
 
@@ -542,7 +556,10 @@ fn apply_tunnel_protocol(
 
     let mut map = Map::new();
     for (local, target) in port_map {
-        map.insert(local.trim().to_owned(), Value::String(target.trim().to_owned()));
+        map.insert(
+            local.trim().to_owned(),
+            Value::String(target.trim().to_owned()),
+        );
     }
     if map.is_empty() {
         settings.remove("portMap");
@@ -722,6 +739,7 @@ mod tests {
             "settings": {
                 "name": "tun0",
                 "desc": "Feldjaeger TUN",
+                "guid":"{72DFE285-18C3-4996-A215-5F7F24EDDABC}",
                 "mtu": 1500,
                 "gateway": ["10.0.0.1"],
                 "dns": ["1.1.1.1"],
@@ -733,6 +751,10 @@ mod tests {
         });
         let draft = parse_inbound_protocol(&inbound).expect("parse");
         apply_inbound_protocol(&mut inbound, &draft).expect("apply");
+        assert_eq!(
+            inbound["settings"]["guid"],
+            "{72DFE285-18C3-4996-A215-5F7F24EDDABC}"
+        );
         assert_eq!(inbound["settings"]["name"], "tun0");
         assert_eq!(inbound["settings"]["mtu"], 1500);
         assert_eq!(inbound["settings"]["gateway"], json!(["10.0.0.1"]));
@@ -764,10 +786,18 @@ mod tests {
         let mut draft = parse_inbound_protocol(&inbound).expect("parse");
         apply_inbound_protocol(&mut inbound, &draft).expect("apply unchanged");
         assert_eq!(inbound, original);
-        if let InboundProtocolDraft::Tun { mtu, .. } = &mut draft { *mtu = 1400; }
+        if let InboundProtocolDraft::Tun { mtu, .. } = &mut draft {
+            *mtu = 1400;
+        }
         apply_inbound_protocol(&mut inbound, &draft).expect("apply unrelated edit");
-        assert_eq!(inbound["settings"]["autoSystemWfpBlockLeak"], original["settings"]["autoSystemWfpBlockLeak"]);
-        assert_eq!(inbound["settings"]["future"], original["settings"]["future"]);
+        assert_eq!(
+            inbound["settings"]["autoSystemWfpBlockLeak"],
+            original["settings"]["autoSystemWfpBlockLeak"]
+        );
+        assert_eq!(
+            inbound["settings"]["future"],
+            original["settings"]["future"]
+        );
     }
 
     #[test]
@@ -784,25 +814,41 @@ mod tests {
         });
         let mut inbound = original.clone();
         let draft = parse_inbound_protocol(&inbound).expect("parse");
-        let InboundProtocolDraft::Tun { auto_system_dns_to_gateway, auto_system_wfp_block_leak, .. } = &draft else {
+        let InboundProtocolDraft::Tun {
+            auto_system_dns_to_gateway,
+            auto_system_wfp_block_leak,
+            ..
+        } = &draft
+        else {
             panic!("tun draft");
         };
         assert!(*auto_system_dns_to_gateway);
-        assert_eq!(auto_system_wfp_block_leak, &["DNS".to_owned(), "misconfigtun".to_owned()]);
+        assert_eq!(
+            auto_system_wfp_block_leak,
+            &["DNS".to_owned(), "misconfigtun".to_owned()]
+        );
         apply_inbound_protocol(&mut inbound, &draft).expect("apply");
-        assert_eq!(inbound, original, "no edits must leave the JSON byte-identical");
+        assert_eq!(
+            inbound, original,
+            "no edits must leave the JSON byte-identical"
+        );
     }
 
     #[test]
     fn tun_dns_to_gateway_false_keeps_an_explicit_false_and_drops_true() {
-        let mut explicit = json!({"protocol": "tun", "settings": {"autoSystemDnsToGateway": false}});
+        let mut explicit =
+            json!({"protocol": "tun", "settings": {"autoSystemDnsToGateway": false}});
         let draft = parse_inbound_protocol(&explicit).expect("parse");
         apply_inbound_protocol(&mut explicit, &draft).expect("apply");
         assert_eq!(explicit["settings"]["autoSystemDnsToGateway"], json!(false));
 
         let mut enabled = json!({"protocol": "tun", "settings": {"gateway": ["10.0.0.1"], "autoSystemDnsToGateway": true}});
         let mut draft = parse_inbound_protocol(&enabled).expect("parse");
-        if let InboundProtocolDraft::Tun { auto_system_dns_to_gateway, .. } = &mut draft {
+        if let InboundProtocolDraft::Tun {
+            auto_system_dns_to_gateway,
+            ..
+        } = &mut draft
+        {
             *auto_system_dns_to_gateway = false;
         }
         apply_inbound_protocol(&mut enabled, &draft).expect("apply");
@@ -812,18 +858,44 @@ mod tests {
     #[test]
     fn tun_validation_mirrors_tun_config_build() {
         // Unknown leak value: refused on every OS (`unknown autoSystemWfpBlockLeak value`).
-        let err = validate_tun_settings(&[], false, &["dns".to_owned(), "routes".to_owned()]).unwrap_err();
+        let err = validate_tun_settings(&[], false, &["dns".to_owned(), "routes".to_owned()])
+            .unwrap_err();
         assert!(err.to_string().contains("routes"), "{err}");
         // Case does not matter, blanks are skipped.
-        assert!(validate_tun_settings(&[], false, &["DNS".into(), "MisconfigTun".into(), " ".into()]).is_ok());
+        assert!(
+            validate_tun_settings(
+                &[],
+                false,
+                &["DNS".into(), "MisconfigTun".into(), " ".into()]
+            )
+            .is_ok()
+        );
         // v26.10.31 (#7288): `windnsclient` and `tcp/<port>` / `udp/<port>` — as `xray run -test`.
-        for valid in ["windnsclient", "tcp/853", "UDP/443", "tcp/053", "udp/65535", "tcp/1"] {
+        for valid in [
+            "windnsclient",
+            "tcp/853",
+            "UDP/443",
+            "tcp/053",
+            "udp/65535",
+            "tcp/1",
+        ] {
             assert!(is_valid_tun_wfp_block_leak(valid), "{valid}");
         }
-        for invalid in ["tcp/0", "tcp/65536", "tcp/x", "sctp/1", "tcp/ 53", "tcp/+53", "tcp/", "routes"] {
+        for invalid in [
+            "tcp/0",
+            "tcp/65536",
+            "tcp/x",
+            "sctp/1",
+            "tcp/ 53",
+            "tcp/+53",
+            "tcp/",
+            "routes",
+        ] {
             assert!(!is_valid_tun_wfp_block_leak(invalid), "{invalid}");
         }
-        assert!(validate_tun_settings(&[], false, &["windnsclient".into(), "tcp/853".into()]).is_ok());
+        assert!(
+            validate_tun_settings(&[], false, &["windnsclient".into(), "tcp/853".into()]).is_ok()
+        );
         // Linux: autoSystemDnsToGateway needs a gateway.
         let err = validate_tun_settings(&[" ".to_owned()], true, &[]).unwrap_err();
         assert!(err.to_string().contains("gateway"), "{err}");
@@ -831,6 +903,9 @@ mod tests {
 
         let mut inbound = json!({"protocol": "tun", "settings": {"autoSystemDnsToGateway": true}});
         let draft = parse_inbound_protocol(&inbound).expect("parse");
-        assert!(apply_inbound_protocol(&mut inbound, &draft).is_err(), "Save is blocked");
+        assert!(
+            apply_inbound_protocol(&mut inbound, &draft).is_err(),
+            "Save is blocked"
+        );
     }
 }

@@ -304,13 +304,19 @@ pub fn validate_geodata_settings(settings: &GeodataSettings) -> ConfigModifyResu
         if !seen_files.insert(asset.file.trim().to_owned()) {
             return Err(ConfigModifyError::new(
                 ConfigModifyErrorKind::ValidationFailed,
-                format!("assets[{index}].file duplicates an earlier entry: {}", asset.file),
+                format!(
+                    "assets[{index}].file duplicates an earlier entry: {}",
+                    asset.file
+                ),
             ));
         }
     }
 
     if let Some(problem) = geodata_core_problems(settings).into_iter().next() {
-        return Err(ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed, problem));
+        return Err(ConfigModifyError::new(
+            ConfigModifyErrorKind::ValidationFailed,
+            problem,
+        ));
     }
 
     Ok(())
@@ -358,7 +364,9 @@ pub fn geodata_core_problems(settings: &GeodataSettings) -> Vec<String> {
             ));
         }
     }
-    if let Some(seconds) = cron_every_seconds(cron).filter(|seconds| *seconds < GEODATA_MIN_EVERY_SECS) {
+    if let Some(seconds) =
+        cron_every_seconds(cron).filter(|seconds| *seconds < GEODATA_MIN_EVERY_SECS)
+    {
         problems.push(format!(
             "cron \"{cron}\" runs every {seconds} s — Xray-core v26.10.29+ needs at least 1 minute; \
              use \"Fix config\" for @every 1m"
@@ -385,11 +393,15 @@ fn is_https_request_uri(url: &str) -> bool {
     let Some((scheme, rest)) = url.split_once("://") else {
         return false;
     };
-    if !scheme.eq_ignore_ascii_case("https") || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    if !scheme.eq_ignore_ascii_case("https")
+        || url.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
         return false;
     }
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
     !host.is_empty() && !host.starts_with(':')
 }
 
@@ -442,7 +454,9 @@ fn parse_go_duration(text: &str) -> Option<i128> {
         if int_part.is_empty() && frac_part.is_empty() {
             return None;
         }
-        let unit_len = after.find(|c: char| c == '.' || c.is_ascii_digit()).unwrap_or(after.len());
+        let unit_len = after
+            .find(|c: char| c == '.' || c.is_ascii_digit())
+            .unwrap_or(after.len());
         let (unit, after) = after.split_at(unit_len);
         let scale: i128 = match unit {
             "ns" => 1,
@@ -453,9 +467,17 @@ fn parse_go_duration(text: &str) -> Option<i128> {
             "h" => 3_600_000_000_000,
             _ => return None,
         };
-        let whole: i128 = if int_part.is_empty() { 0 } else { int_part.parse().ok()? };
+        let whole: i128 = if int_part.is_empty() {
+            0
+        } else {
+            int_part.parse().ok()?
+        };
         let digits = &frac_part[..frac_part.len().min(18)];
-        let fraction: i128 = if digits.is_empty() { 0 } else { digits.parse().ok()? };
+        let fraction: i128 = if digits.is_empty() {
+            0
+        } else {
+            digits.parse().ok()?
+        };
         let fraction = fraction * scale / 10_i128.pow(digits.len() as u32);
         total = total.checked_add(whole.checked_mul(scale)?.checked_add(fraction)?)?;
         if total > i128::from(i64::MAX) {
@@ -544,7 +566,10 @@ mod tests {
                 { "url": "https://example.com/geoip.dat", "file": "geoip.dat", "futureField": 42 }
             ]
         }))));
-        assert_eq!(settings.assets[0].extra.get("futureField"), Some(&json!(42)));
+        assert_eq!(
+            settings.assets[0].extra.get("futureField"),
+            Some(&json!(42))
+        );
     }
 
     #[test]
@@ -684,19 +709,36 @@ mod tests {
     }
 
     fn asset(url: &str, file: &str) -> GeodataAssetEntry {
-        GeodataAssetEntry { url: url.to_owned(), file: file.to_owned(), extra: Map::new() }
+        GeodataAssetEntry {
+            url: url.to_owned(),
+            file: file.to_owned(),
+            extra: Map::new(),
+        }
     }
 
     fn with_cron(cron: Option<&str>, assets: Vec<GeodataAssetEntry>) -> GeodataSettings {
-        GeodataSettings { cron: cron.map(str::to_owned), assets, ..GeodataSettings::defaults() }
+        GeodataSettings {
+            cron: cron.map(str::to_owned),
+            assets,
+            ..GeodataSettings::defaults()
+        }
     }
 
     #[test]
     fn go_durations_parse_like_time_parse_duration() {
         for (text, nanos) in [
-            ("0", 0), ("1m", 60_000_000_000), ("1m30s", 90_000_000_000), ("59.9s", 59_900_000_000),
-            (".5s", 500_000_000), ("5.s", 5_000_000_000), ("1h", 3_600_000_000_000), ("-1m", -60_000_000_000),
-            ("1µs", 1_000), ("1μs", 1_000), ("300ms", 300_000_000), ("1m0.5s", 60_500_000_000),
+            ("0", 0),
+            ("1m", 60_000_000_000),
+            ("1m30s", 90_000_000_000),
+            ("59.9s", 59_900_000_000),
+            (".5s", 500_000_000),
+            ("5.s", 5_000_000_000),
+            ("1h", 3_600_000_000_000),
+            ("-1m", -60_000_000_000),
+            ("1µs", 1_000),
+            ("1μs", 1_000),
+            ("300ms", 300_000_000),
+            ("1m0.5s", 60_500_000_000),
         ] {
             assert_eq!(parse_go_duration(text), Some(nanos), "{text}");
         }
@@ -713,29 +755,61 @@ mod tests {
             ("@every 30s", vec![dat()]),
             ("@every 59.9s", vec![dat()]),
             ("TZ=Europe/Berlin @every 10s", vec![dat()]),
-            ("0 4 * * *", vec![asset("https://example.com/geoip.txt", "geoip.txt")]),
+            (
+                "0 4 * * *",
+                vec![asset("https://example.com/geoip.txt", "geoip.txt")],
+            ),
             ("0 4 * * *", vec![asset("https://example.com/x", "geoip")]),
             ("0 4 * * *", vec![dat(); 101]),
         ] {
-            assert!(!geodata_core_problems(&with_cron(Some(cron), assets)).is_empty(), "{cron}");
+            assert!(
+                !geodata_core_problems(&with_cron(Some(cron), assets)).is_empty(),
+                "{cron}"
+            );
         }
         // … accepted otherwise (case-insensitive .dat, 100 assets, 1 minute, a 5-field spec).
         for (cron, assets) in [
             ("@every 1m", vec![dat()]),
             ("@every 1m30s", vec![dat()]),
             ("*/1 * * * *", vec![dat()]),
-            ("0 4 * * *", vec![asset("https://example.com/g.dat", "GEOIP.DAT")]),
+            (
+                "0 4 * * *",
+                vec![asset("https://example.com/g.dat", "GEOIP.DAT")],
+            ),
             ("0 4 * * *", vec![dat(); 100]),
         ] {
-            assert!(geodata_core_problems(&with_cron(Some(cron), assets)).is_empty(), "{cron}");
+            assert!(
+                geodata_core_problems(&with_cron(Some(cron), assets)).is_empty(),
+                "{cron}"
+            );
         }
         // Without a cron `geodata.New()` returns before its checks.
-        assert!(geodata_core_problems(&with_cron(None, vec![asset("https://example.com/a", "geoip.txt"); 101])).is_empty());
+        assert!(
+            geodata_core_problems(&with_cron(
+                None,
+                vec![asset("https://example.com/a", "geoip.txt"); 101]
+            ))
+            .is_empty()
+        );
         // The https check of `Build()` holds with or without a cron.
-        for url in ["http://example.com/geoip.dat", "https:///geoip.dat", "ftp://example.com/x.dat", " https://example.com/x.dat"] {
-            assert!(!geodata_core_problems(&with_cron(None, vec![asset(url, "geoip.dat")])).is_empty(), "{url}");
+        for url in [
+            "http://example.com/geoip.dat",
+            "https:///geoip.dat",
+            "ftp://example.com/x.dat",
+            " https://example.com/x.dat",
+        ] {
+            assert!(
+                !geodata_core_problems(&with_cron(None, vec![asset(url, "geoip.dat")])).is_empty(),
+                "{url}"
+            );
         }
-        assert!(geodata_core_problems(&with_cron(None, vec![asset("HTTPS://example.com:8443/geoip.dat?x=1", "geoip.dat")])).is_empty());
+        assert!(
+            geodata_core_problems(&with_cron(
+                None,
+                vec![asset("HTTPS://example.com:8443/geoip.dat?x=1", "geoip.dat")]
+            ))
+            .is_empty()
+        );
         assert!(validate_geodata_settings(&with_cron(Some("@every 30s"), vec![dat()])).is_err());
     }
 
@@ -743,7 +817,10 @@ mod tests {
     fn fix_config_raises_a_short_every_interval_to_one_minute() {
         let fix = |cron: &str| geodata_cron_fix(&with_cron(Some(cron), Vec::new()));
         assert_eq!(fix("@every 30s").as_deref(), Some("@every 1m"));
-        assert_eq!(fix("CRON_TZ=UTC @every 1s").as_deref(), Some("CRON_TZ=UTC @every 1m"));
+        assert_eq!(
+            fix("CRON_TZ=UTC @every 1s").as_deref(),
+            Some("CRON_TZ=UTC @every 1m")
+        );
         assert_eq!(fix("@every 1m"), None);
         assert_eq!(fix("0 4 * * *"), None);
         assert_eq!(geodata_cron_fix(&with_cron(None, Vec::new())), None);

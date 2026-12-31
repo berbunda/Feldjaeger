@@ -57,9 +57,7 @@ where
                 detail = %crate::logging::redact::sanitize_detail(error.message().as_str()),
                 "Xray version settings validation failed"
             );
-            return VersionSettingsMutationOutcome {
-                result: Err(error),
-            };
+            return VersionSettingsMutationOutcome { result: Err(error) };
         }
     };
 
@@ -100,9 +98,7 @@ where
                 result: Ok(VersionSettingsMutationSuccess { editable }),
             }
         }
-        Err(error) => VersionSettingsMutationOutcome {
-            result: Err(error),
-        },
+        Err(error) => VersionSettingsMutationOutcome { result: Err(error) },
     }
 }
 

@@ -10,7 +10,8 @@
 use crate::app::inbounds::LoadedConfigSnapshot;
 use crate::app::status::SshStatus;
 use crate::xray::{
-    DiscoveryState, GeodataSettings, geodata_core_problems, geodata_cron_fix, geodata_settings_change_summary,
+    DiscoveryState, GeodataSettings, geodata_core_problems, geodata_cron_fix,
+    geodata_settings_change_summary,
 };
 
 /// High-level state shown by the GeoData Settings page.

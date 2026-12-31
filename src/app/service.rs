@@ -1,9 +1,9 @@
 //! Application service facade for upper layers.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -28,32 +28,15 @@ use super::api_ops::{
 };
 use super::api_settings::{ApiSettingsPageModel, build_api_settings_page_model};
 use super::api_settings_ops::{ApiSettingsMutationOutcome, run_update_api_settings};
-use super::dns_settings_ops::{DnsSettingsMutationOutcome, run_update_dns_settings};
-use super::fakedns_settings_ops::{FakeDnsSettingsMutationOutcome, run_update_fakedns_settings};
-use super::routing_settings_ops::{RoutingSettingsMutationOutcome, run_update_routing_settings};
-use super::policy_settings_ops::{PolicySettingsMutationOutcome, run_update_policy_settings};
-use super::observatory_settings_ops::{
-    ObservatorySettingsMutationOutcome, run_update_observatory_settings,
-};
-use super::burst_observatory_settings_ops::{
-    BurstObservatorySettingsMutationOutcome, run_update_burst_observatory_settings,
-};
-use super::stats_settings_ops::{StatsSettingsMutationOutcome, run_update_stats_settings};
-use super::stats_settings::{StatsSettingsPageModel, build_stats_settings_page_model};
-use super::metrics_settings_ops::{MetricsSettingsMutationOutcome, run_update_metrics_settings};
-use super::metrics_settings::{MetricsSettingsPageModel, build_metrics_settings_page_model};
-use super::env_settings_ops::{EnvSettingsMutationOutcome, run_update_env_settings};
-use super::env_settings::{EnvSettingsPageModel, build_env_settings_page_model};
-use super::version_settings_ops::{VersionSettingsMutationOutcome, run_update_version_settings};
-use super::version_settings::{VersionSettingsPageModel, build_version_settings_page_model};
-use super::geodata_settings_ops::{GeodataSettingsMutationOutcome, run_update_geodata_settings};
-use super::geodata_settings::{GeodataSettingsPageModel, build_geodata_settings_page_model};
 use super::backup_ops::{
     BackupContentOutcome, BackupListOutcome, BackupRestoreOutcome, run_fetch_backup_content,
     run_list_backups, run_restore_backup,
 };
 use super::backups::{BackupsPageModel, build_backups_page_model};
 use super::burst_observatory::{BurstObservatoryPageModel, build_burst_observatory_page_model};
+use super::burst_observatory_settings_ops::{
+    BurstObservatorySettingsMutationOutcome, run_update_burst_observatory_settings,
+};
 use super::confdir_files::{ConfdirFilesPageModel, build_confdir_files_page_model};
 use super::connection_secrets::ConnectionSecrets;
 use super::connection_test::{
@@ -62,22 +45,22 @@ use super::connection_test::{
 };
 use super::discovery::{DiscoveryOutcome, run_discovery};
 use super::dns::{DnsPageModel, build_dns_page_model};
+use super::dns_settings_ops::{DnsSettingsMutationOutcome, run_update_dns_settings};
+use super::env_settings::{EnvSettingsPageModel, build_env_settings_page_model};
+use super::env_settings_ops::{EnvSettingsMutationOutcome, run_update_env_settings};
 use super::fakedns::{FakeDnsPageModel, build_fakedns_page_model};
+use super::fakedns_settings_ops::{FakeDnsSettingsMutationOutcome, run_update_fakedns_settings};
 use super::geodata::{
-    GeoDataOperation, GeoDataOutcome, GeoDataPageModel, GeoDataUiState,
-    build_geodata_page_model, hints_from_discovery, run_geodata_operation,
-    user_facing_geodata_error,
+    GeoDataOperation, GeoDataOutcome, GeoDataPageModel, GeoDataUiState, build_geodata_page_model,
+    hints_from_discovery, run_geodata_operation, user_facing_geodata_error,
 };
-use super::warp::{
-    WarpOperation, WarpOutcome, WarpOutcomePayload, WarpPageModel, WarpPendingConfirm,
-    WarpUiState, WarpWorkerContext, build_warp_page_model, default_preferred_tag,
-    run_warp_operation, user_facing_warp_error,
-};
+use super::geodata_settings::{GeodataSettingsPageModel, build_geodata_settings_page_model};
+use super::geodata_settings_ops::{GeodataSettingsMutationOutcome, run_update_geodata_settings};
 use super::inbound_import::{ImportPreview, build_import_preview};
-    use super::inbound_ops::{
+use super::inbound_ops::{
     InboundEditorSession, InboundMutationKind, InboundMutationOutcome, InboundMutationSuccess,
     InboundShellDrafts, InboundShellMutationKind, InboundShellMutationOutcome, Mldsa65Result,
-    X25519Result, VlessEncResult, run_add_inbound, run_delete_inbound, run_duplicate_inbound,
+    VlessEncResult, X25519Result, run_add_inbound, run_delete_inbound, run_duplicate_inbound,
     run_fetch_cert_pin, run_generate_mldsa65, run_generate_vlessenc, run_generate_x25519,
     run_replace_inbound_raw_json, run_update_inbound_general, run_update_inbound_shell,
     run_update_inbound_sniffing,
@@ -92,17 +75,19 @@ use super::metrics_console::{
     MetricsPageModel, MetricsScrapeSnapshot, build_metrics_page_model, resolve_metrics_listen,
 };
 use super::metrics_ops::{MetricsScrapeOutcome, run_metrics_scrape_op};
+use super::metrics_settings::{MetricsSettingsPageModel, build_metrics_settings_page_model};
+use super::metrics_settings_ops::{MetricsSettingsMutationOutcome, run_update_metrics_settings};
 use super::observatory::{ObservatoryPageModel, build_observatory_page_model};
-use super::target_lookup::{
-    TargetLookupPageModel, TargetLookupSnapshot, TargetScanPageModel, TargetScanSnapshot,
-    build_target_lookup_page_model, build_target_scan_page_model, candidate_prefix,
+use super::observatory_settings_ops::{
+    ObservatorySettingsMutationOutcome, run_update_observatory_settings,
 };
-use super::target_scan_ops::{ScanEvent, run_target_scan};
 use super::outbounds::{
     OutboundsPageModel, OutboundsSort, OutboundsSortColumn, build_outbounds_page_model,
 };
 use super::policy::{PolicyPageModel, PolicySort, PolicySortColumn, build_policy_page_model};
+use super::policy_settings_ops::{PolicySettingsMutationOutcome, run_update_policy_settings};
 use super::routing::{RoutingPageModel, RoutingSort, RoutingSortColumn, build_routing_page_model};
+use super::routing_settings_ops::{RoutingSettingsMutationOutcome, run_update_routing_settings};
 use super::service_control::{
     ServiceControlState, ServiceOperation, ServiceOperationOutcome, ServicePageModel,
     UnitApplyOutcome, UnitApplyRequest, build_service_page_model, run_service_operation,
@@ -112,60 +97,70 @@ use super::stats_console::{
     StatsPageModel, StatsQuerySnapshot, StatsSysSnapshot, build_stats_page_model,
     record_stats_sample,
 };
+use super::stats_settings::{StatsSettingsPageModel, build_stats_settings_page_model};
+use super::stats_settings_ops::{StatsSettingsMutationOutcome, run_update_stats_settings};
 use super::status::{CurrentOperation, OperationProgress, SshStatus, StatusSnapshot, XrayStatus};
+use super::target_lookup::{
+    TargetLookupPageModel, TargetLookupSnapshot, TargetScanPageModel, TargetScanSnapshot,
+    build_target_lookup_page_model, build_target_scan_page_model, candidate_prefix,
+};
+use super::target_scan_ops::{ScanEvent, run_target_scan};
 use super::user_ops::{
     UserMutationKind, UserMutationOutcome, run_add_user, run_delete_user, run_update_user,
 };
 use super::users::{UsersPageModel, UsersSort, UsersSortColumn, build_users_page_model};
-use super::xray_management::{
-    XrayLifecycleOperation, XrayLifecycleOutcome, XrayLifecycleState, XrayManagementPageModel,
-    VersionCheckOutcome, build_xray_management_page_model, lifecycle_snapshot_from_discovery,
-    run_version_check, run_xray_lifecycle, user_facing_installer_error,
+use super::version_settings::{VersionSettingsPageModel, build_version_settings_page_model};
+use super::version_settings_ops::{VersionSettingsMutationOutcome, run_update_version_settings};
+use super::warp::{
+    WarpOperation, WarpOutcome, WarpOutcomePayload, WarpPageModel, WarpPendingConfirm, WarpUiState,
+    WarpWorkerContext, build_warp_page_model, default_preferred_tag, run_warp_operation,
+    user_facing_warp_error,
 };
 use super::xray_logs::{
     XrayLogsPageModel, XrayLogsRuntime, XrayLogsUiState, apply_xray_log_event,
     build_xray_logs_page_model, spawn_xray_log_follow, spawn_xray_log_probe, spawn_xray_log_read,
     xray_log_event_channel, xray_log_probe_channel,
 };
+use super::xray_management::{
+    VersionCheckOutcome, XrayLifecycleOperation, XrayLifecycleOutcome, XrayLifecycleState,
+    XrayManagementPageModel, build_xray_management_page_model, lifecycle_snapshot_from_discovery,
+    run_version_check, run_xray_lifecycle, user_facing_installer_error,
+};
 use crate::xray::{
     AddInboundRequest, AddOutboundShellRequest, AddUserRequest, ApiSettings, AvailableVersions,
-    BurstObservatorySummary, DebugVars, DeleteInboundRequest, DeleteUserRequest, DiscoveryState,
-    DnsSettings, DnsSummary,
-    DuplicateInboundRequest, EditableXrayConfig, FakeDnsSettings, FakeDnsSummary, InboundClientProtocol,
-    InboundGeneral, InboundProtocolDraft, InboundRef, InboundSecurityDraft, InboundSecurityMode,
-    InboundStreamDraft, InboundSummary, InstallChannel, LogSettings, ObservatorySummary,
-    OutboundGeneral, OutboundRef, OutboundSettingsDraft, OutboundSummary, PolicySummary,
-    RemoteCliError, RemoteCliErrorKind, RemoteCliResult,
-    RoutingSummary, SniffingSettings, StatCounter, StreamMethod, SysStats,
-    UpdateInboundGeneralRequest,
-    UpdateApiSettingsRequest, UpdateDnsSettingsRequest, UpdateFakeDnsSettingsRequest, UpdateInboundShellRequest,
-    UpdateInboundSniffingRequest, UpdateLogSettingsRequest,
-    UpdateOutboundShellRequest, UpdateUserRequest, UserSummary, VlessClientSummary, XrayInstaller,
-    XrayLogLineLimit, XrayLogService, XrayLogSourceKind, add_inbound, is_shell_editable_protocol,
-    parse_debug_vars_stdout,
-    parse_inbound_general, parse_inbound_protocol, parse_inbound_security, parse_inbound_stream,
-    outbound_shell_blocker, parse_outbound_general, parse_outbound_settings, parse_sniffing_settings,
-    parse_stats_query_stdout, parse_stats_sys_stdout,
-    port_is_shell_editable, raw_port_display, update_api_settings, update_dns_settings,
-    update_fakedns_settings, update_routing_settings, update_policy_settings,
-    update_inbound_shell, build_add_inbound_value, compose_inbound_shell, inbound_warnings,
-    outbound_warnings, with_warning_suffix, CompatibilityWarning, LegacyDomainStrategyMigration,
-    ProxySettingsMigration, XrayCoreVersion,
-    apply_outbound_general, apply_outbound_settings, apply_outbound_stream, parse_outbound_stream,
-    OutboundStreamDraft, DialerProxyProblem, dialer_proxy_problem, LoopbackRouting, loopback_routing,
-    validate_api_settings_for_config, validate_dns_settings, validate_fakedns_settings,
-    validate_log_settings,
-    validate_routing_settings, RoutingSettings, UpdateRoutingSettingsRequest,
-    validate_policy_settings, PolicySettings, UpdatePolicySettingsRequest,
-    update_observatory_settings, validate_observatory_settings, ObservatorySettings,
-    UpdateObservatorySettingsRequest,
-    update_burst_observatory_settings, validate_burst_observatory_settings,
-    BurstObservatorySettings, UpdateBurstObservatorySettingsRequest,
-    update_stats_settings, validate_stats_settings, StatsSettings, UpdateStatsSettingsRequest,
-    update_metrics_settings, validate_metrics_settings, MetricsSettings, UpdateMetricsSettingsRequest,
-    update_env_settings, validate_env_settings, EnvSettings, UpdateEnvSettingsRequest,
-    update_version_settings, validate_version_settings, VersionSettings, UpdateVersionSettingsRequest,
-    update_geodata_settings, validate_geodata_settings, GeodataSettings, UpdateGeodataSettingsRequest,
+    BurstObservatorySettings, BurstObservatorySummary, CompatibilityWarning, DebugVars,
+    DeleteInboundRequest, DeleteUserRequest, DialerProxyProblem, DiscoveryState, DnsSettings,
+    DnsSummary, DuplicateInboundRequest, EditableXrayConfig, EnvSettings, FakeDnsSettings,
+    FakeDnsSummary, GeodataSettings, InboundClientProtocol, InboundGeneral, InboundProtocolDraft,
+    InboundRef, InboundSecurityDraft, InboundSecurityMode, InboundStreamDraft, InboundSummary,
+    InstallChannel, LegacyDomainStrategyMigration, LogSettings, LoopbackRouting, MetricsSettings,
+    ObservatorySettings, ObservatorySummary, OutboundGeneral, OutboundRef, OutboundSettingsDraft,
+    OutboundStreamDraft, OutboundSummary, PolicySettings, PolicySummary, ProxySettingsMigration,
+    RemoteCliError, RemoteCliErrorKind, RemoteCliResult, RoutingSettings, RoutingSummary,
+    SniffingSettings, StatCounter, StatsSettings, StreamMethod, SysStats, UpdateApiSettingsRequest,
+    UpdateBurstObservatorySettingsRequest, UpdateDnsSettingsRequest, UpdateEnvSettingsRequest,
+    UpdateFakeDnsSettingsRequest, UpdateGeodataSettingsRequest, UpdateInboundGeneralRequest,
+    UpdateInboundShellRequest, UpdateInboundSniffingRequest, UpdateLogSettingsRequest,
+    UpdateMetricsSettingsRequest, UpdateObservatorySettingsRequest, UpdateOutboundShellRequest,
+    UpdatePolicySettingsRequest, UpdateRoutingSettingsRequest, UpdateStatsSettingsRequest,
+    UpdateUserRequest, UpdateVersionSettingsRequest, UserSummary, VersionSettings,
+    VlessClientSummary, XrayCoreVersion, XrayInstaller, XrayLogLineLimit, XrayLogService,
+    XrayLogSourceKind, add_inbound, apply_outbound_general, apply_outbound_settings,
+    apply_outbound_stream, build_add_inbound_value, compose_inbound_shell, dialer_proxy_problem,
+    inbound_warnings, is_shell_editable_protocol, loopback_routing, outbound_shell_blocker,
+    outbound_warnings, parse_debug_vars_stdout, parse_inbound_general, parse_inbound_protocol,
+    parse_inbound_security, parse_inbound_stream, parse_outbound_general, parse_outbound_settings,
+    parse_outbound_stream, parse_sniffing_settings, parse_stats_query_stdout,
+    parse_stats_sys_stdout, port_is_shell_editable, raw_port_display, update_api_settings,
+    update_burst_observatory_settings, update_dns_settings, update_env_settings,
+    update_fakedns_settings, update_geodata_settings, update_inbound_shell,
+    update_metrics_settings, update_observatory_settings, update_policy_settings,
+    update_routing_settings, update_stats_settings, update_version_settings,
+    validate_api_settings_for_config, validate_burst_observatory_settings, validate_dns_settings,
+    validate_env_settings, validate_fakedns_settings, validate_geodata_settings,
+    validate_log_settings, validate_metrics_settings, validate_observatory_settings,
+    validate_policy_settings, validate_routing_settings, validate_stats_settings,
+    validate_version_settings, with_warning_suffix,
 };
 
 /// How long [`CurrentOperation::Message`] stays active (drives idle repaint);
@@ -306,6 +301,7 @@ pub struct ApplicationService {
     ssh_client: RusshClient,
     connection_draft: ConnectionDraft,
     connection_secrets: ConnectionSecrets,
+    key_preview: super::key_preview::KeyPreview,
     connection_errors: ConnectionValidationErrors,
     connection_test: ConnectionTestState,
     connection_test_rx: Option<Receiver<ConnectionTestOutcome>>,
@@ -543,6 +539,8 @@ pub struct ApplicationService {
     version_check_busy: bool,
     geodata_summary: Option<crate::xray::GeoDataSummary>,
     geodata_ui: GeoDataUiState,
+    // Kept out of Debug, persisted settings and cloned page models.
+    geodata_sudo: Option<(ConnectionDraft, String)>,
     geodata_rx: Option<Receiver<GeoDataOutcome>>,
     warp_summary: Option<crate::xray::WarpSummary>,
     warp_ui: WarpUiState,
@@ -651,7 +649,10 @@ impl std::fmt::Debug for ApplicationService {
             )
             .field(
                 "log_settings_draft",
-                &self.log_settings_draft.as_ref().map(|_| "Some(LogSettings)"),
+                &self
+                    .log_settings_draft
+                    .as_ref()
+                    .map(|_| "Some(LogSettings)"),
             )
             .field("log_settings_error", &self.log_settings_error)
             .field("log_settings_saved_flash", &self.log_settings_saved_flash)
@@ -685,10 +686,7 @@ impl std::fmt::Debug for ApplicationService {
             )
             .field("warp_summary", &self.warp_summary)
             .field("warp_ui", &self.warp_ui)
-            .field(
-                "warp_rx",
-                &self.warp_rx.as_ref().map(|_| "Some(Receiver)"),
-            )
+            .field("warp_rx", &self.warp_rx.as_ref().map(|_| "Some(Receiver)"))
             .field("warp_generation", &self.warp_generation)
             .field("warp_preferred_tag", &self.warp_preferred_tag)
             .field("warp_pending_confirm", &self.warp_pending_confirm)
@@ -704,6 +702,17 @@ impl std::fmt::Debug for ApplicationService {
             .field("xray_status", &self.xray_status)
             .finish()
     }
+}
+
+/// Review token for a single endpoint conversion. Never contains the raw outbound.
+#[derive(Clone)]
+pub struct EndpointMigrationPreview {
+    index: usize,
+    fingerprint: String,
+    /// Nested setting removed on confirmation or the Blackhole protocol conversion.
+    pub key: &'static str,
+    /// Changes to the original source file, with secrets masked.
+    pub entries: Vec<crate::xray::JsonDiffEntry>,
 }
 
 impl ApplicationService {
@@ -738,7 +747,7 @@ impl ApplicationService {
             connect_timeout: Duration::from_secs(10),
         });
 
-        let service = Self {
+        Self {
             remote: RemoteAdmin::new(),
             xray: XrayManager::new("xray"),
             init: SystemdManager::new(),
@@ -747,6 +756,7 @@ impl ApplicationService {
             ssh_client,
             connection_draft,
             connection_secrets: ConnectionSecrets::new(),
+            key_preview: Default::default(),
             connection_errors: ConnectionValidationErrors::default(),
             connection_test: ConnectionTestState::Idle,
             connection_test_rx: None,
@@ -889,6 +899,7 @@ impl ApplicationService {
             version_check_busy: false,
             geodata_summary: None,
             geodata_ui: GeoDataUiState::Idle,
+            geodata_sudo: None,
             geodata_rx: None,
             warp_summary: None,
             warp_ui: WarpUiState::Idle,
@@ -905,8 +916,7 @@ impl ApplicationService {
             status_notification: None,
             ssh_status: SshStatus::Disconnected,
             xray_status: XrayStatus::unknown(),
-        };
-        service
+        }
     }
 
     /// Returns the remote administration facade.
@@ -918,10 +928,22 @@ impl ApplicationService {
     fn config_validate_hint(&self) -> super::config_write::RemoteConfigValidateHint {
         match &self.discovery {
             DiscoveryState::Succeeded(installation) => {
-                super::config_write::RemoteConfigValidateHint::from_installation(
+                let mut hint = super::config_write::RemoteConfigValidateHint::from_installation(
                     installation.binary_path.as_ref(),
                     &installation.config_source,
-                )
+                );
+                hint.core = self.xray_core_version();
+                if matches!(
+                    installation.config_source,
+                    crate::xray::ConfigSource::ConfigDirectory(_)
+                ) && installation
+                    .exec_start
+                    .as_deref()
+                    .is_some_and(|s| s.contains("-format"))
+                {
+                    hint.config_source = crate::xray::ConfigSource::Unknown;
+                }
+                hint
             }
             _ => super::config_write::RemoteConfigValidateHint::skip(),
         }
@@ -965,6 +987,15 @@ impl ApplicationService {
     /// Returns a mutable connection draft for UI binding.
     pub fn connection_draft_mut(&mut self) -> &mut ConnectionDraft {
         &mut self.connection_draft
+    }
+
+    /// Polls local key metadata. No result while the file is being inspected.
+    pub fn private_key_preview(
+        &mut self,
+        refresh: bool,
+    ) -> Option<Result<&feldjaeger_ssh::PrivateKeyInfo, &str>> {
+        self.key_preview
+            .poll(&self.connection_draft.private_key_path, refresh)
     }
 
     /// Returns in-memory connection secrets (never persisted).
@@ -1080,7 +1111,8 @@ impl ApplicationService {
             self.dns_settings_error.clone(),
             self.dns_settings_saved_flash,
         );
-        model.script_notes = crate::xray::dns_script_notes(&model.settings, self.xray_core_version());
+        model.script_notes =
+            crate::xray::dns_script_notes(&model.settings, self.xray_core_version());
         model
     }
 
@@ -1155,8 +1187,7 @@ impl ApplicationService {
             .ok_or_else(|| "Configuration not loaded.".to_owned())?
             .clone();
         let request = UpdateDnsSettingsRequest { settings: draft };
-        let outcome =
-            update_dns_settings(&mut editable, request).map_err(|e| e.message())?;
+        let outcome = update_dns_settings(&mut editable, request).map_err(|e| e.message())?;
         self.dns_settings_diff_preview = Some(crate::xray::redacted_json_diff_bytes(
             &outcome.original_serialized,
             &outcome.serialized,
@@ -1186,7 +1217,8 @@ impl ApplicationService {
             self.dns_settings_error = Some(error.message());
             return Err(error.message());
         }
-        if let Some(message) = crate::xray::dns_script_save_error(&draft, self.xray_core_version()) {
+        if let Some(message) = crate::xray::dns_script_save_error(&draft, self.xray_core_version())
+        {
             self.dns_settings_error = Some(message.clone());
             return Err(message);
         }
@@ -1406,8 +1438,7 @@ impl ApplicationService {
             .ok_or_else(|| "Configuration not loaded.".to_owned())?
             .clone();
         let request = UpdateFakeDnsSettingsRequest { settings: draft };
-        let outcome =
-            update_fakedns_settings(&mut editable, request).map_err(|e| e.message())?;
+        let outcome = update_fakedns_settings(&mut editable, request).map_err(|e| e.message())?;
         self.fakedns_settings_diff_preview = Some(crate::xray::redacted_json_diff_bytes(
             &outcome.original_serialized,
             &outcome.serialized,
@@ -2064,7 +2095,7 @@ impl ApplicationService {
 
     /// Read-only / edit model for the Env Settings page.
     pub fn env_settings_page_model(&self) -> EnvSettingsPageModel {
-        build_env_settings_page_model(
+        let mut model = build_env_settings_page_model(
             self.ssh_status,
             &self.discovery,
             &self.loaded_config,
@@ -2072,7 +2103,17 @@ impl ApplicationService {
             self.is_env_settings_mutation_busy(),
             self.env_settings_error.clone(),
             self.env_settings_saved_flash,
-        )
+        );
+        if self.december_core()
+            && model
+                .settings
+                .variables
+                .iter()
+                .any(|e| e.name == "XRAY_CONE_DISABLED")
+        {
+            model.settings.warnings.push("Xray 26.12.22 no longer reads XRAY_CONE_DISABLED. The entry is preserved until you remove it.".into());
+        }
+        model
     }
 
     /// `true` while an env-settings save is in flight.
@@ -2578,7 +2619,8 @@ impl ApplicationService {
             .geodata_settings_draft
             .as_mut()
             .ok_or_else(|| "Not in edit mode.".to_owned())?;
-        let fixed = crate::xray::geodata_cron_fix(draft).ok_or_else(|| "Nothing to fix in cron.".to_owned())?;
+        let fixed = crate::xray::geodata_cron_fix(draft)
+            .ok_or_else(|| "Nothing to fix in cron.".to_owned())?;
         draft.cron = Some(fixed);
         self.geodata_settings_error = None;
         self.geodata_settings_diff_preview = None;
@@ -2888,8 +2930,7 @@ impl ApplicationService {
             .ok_or_else(|| "Configuration not loaded.".to_owned())?
             .clone();
         let request = UpdateRoutingSettingsRequest { settings: draft };
-        let outcome =
-            update_routing_settings(&mut editable, request).map_err(|e| e.message())?;
+        let outcome = update_routing_settings(&mut editable, request).map_err(|e| e.message())?;
         self.routing_settings_diff_preview = Some(crate::xray::redacted_json_diff_bytes(
             &outcome.original_serialized,
             &outcome.serialized,
@@ -2919,7 +2960,9 @@ impl ApplicationService {
             self.routing_settings_error = Some(error.message());
             return Err(error.message());
         }
-        if let Some(message) = crate::xray::routing_script_save_error(&draft, self.xray_core_version()) {
+        if let Some(message) =
+            crate::xray::routing_script_save_error(&draft, self.xray_core_version())
+        {
             self.routing_settings_error = Some(message.clone());
             return Err(message);
         }
@@ -3126,8 +3169,7 @@ impl ApplicationService {
             .ok_or_else(|| "Configuration not loaded.".to_owned())?
             .clone();
         let request = UpdatePolicySettingsRequest { settings: draft };
-        let outcome =
-            update_policy_settings(&mut editable, request).map_err(|e| e.message())?;
+        let outcome = update_policy_settings(&mut editable, request).map_err(|e| e.message())?;
         self.policy_settings_diff_preview = Some(crate::xray::redacted_json_diff_bytes(
             &outcome.original_serialized,
             &outcome.serialized,
@@ -3593,7 +3635,9 @@ impl ApplicationService {
     }
 
     /// Mutable access to the burstObservatory-settings draft (edit mode only).
-    pub fn burst_observatory_settings_draft_mut(&mut self) -> Option<&mut BurstObservatorySettings> {
+    pub fn burst_observatory_settings_draft_mut(
+        &mut self,
+    ) -> Option<&mut BurstObservatorySettings> {
         self.burst_observatory_settings_draft.as_mut()
     }
 
@@ -3624,8 +3668,8 @@ impl ApplicationService {
             .ok_or_else(|| "Configuration not loaded.".to_owned())?
             .clone();
         let request = UpdateBurstObservatorySettingsRequest { settings: draft };
-        let outcome = update_burst_observatory_settings(&mut editable, request)
-            .map_err(|e| e.message())?;
+        let outcome =
+            update_burst_observatory_settings(&mut editable, request).map_err(|e| e.message())?;
         self.burst_observatory_settings_diff_preview = Some(crate::xray::redacted_json_diff_bytes(
             &outcome.original_serialized,
             &outcome.serialized,
@@ -3798,7 +3842,8 @@ impl ApplicationService {
             self.routing_settings_error.clone(),
             self.routing_settings_saved_flash,
         );
-        model.script_notes = crate::xray::routing_script_notes(&model.routing_settings, self.xray_core_version());
+        model.script_notes =
+            crate::xray::routing_script_notes(&model.routing_settings, self.xray_core_version());
         model
     }
 
@@ -3899,7 +3944,8 @@ impl ApplicationService {
         let general = parse_inbound_general(&inbound_value);
         let proto_draft = parse_inbound_protocol(&inbound_value)
             .ok_or_else(|| "Protocol not supported for shell edit.".to_owned())?;
-        let stream = parse_inbound_stream(&inbound_value);
+        let mut stream = parse_inbound_stream(&inbound_value);
+        stream.quic_params.decimal_units = self.december_core();
         let sniffing = parse_sniffing_settings(&inbound_value);
         let security = match protocol {
             InboundClientProtocol::Vless
@@ -3913,7 +3959,7 @@ impl ApplicationService {
             .get(general.tag.as_deref(), inbound_index)
             .cloned();
         self.inbound_editor_session = Some(InboundEditorSession {
-            xdrive_editor_id:uuid::Uuid::new_v4(),
+            xdrive_editor_id: uuid::Uuid::new_v4(),
             inbound_index,
             inbound_ref: Some(inbound_ref),
             general,
@@ -3939,7 +3985,8 @@ impl ApplicationService {
     /// editor session or to an existing inbound's Add User dialog happens in the GUI layer
     /// (mirrors `apply_inbound_preset`, Roadmap §3:123).
     pub fn preview_inbound_import(&self, uri_text: &str) -> Result<ImportPreview, String> {
-        let parsed = crate::xray::parse_share_uri(uri_text).map_err(|error| error.detail().to_owned())?;
+        let parsed =
+            crate::xray::parse_share_uri(uri_text).map_err(|error| error.detail().to_owned())?;
         Ok(build_import_preview(parsed))
     }
 
@@ -3970,7 +4017,7 @@ impl ApplicationService {
             }),
             InboundClientProtocol::Tunnel | InboundClientProtocol::Tun => None,
         };
-        let stream = match protocol {
+        let mut stream = match protocol {
             InboundClientProtocol::Hysteria => InboundStreamDraft {
                 method: Some(StreamMethod::Hysteria),
                 hysteria: crate::xray::config::HysteriaStreamSettings {
@@ -3985,8 +4032,9 @@ impl ApplicationService {
             },
             _ => InboundStreamDraft::default(),
         };
+        stream.quic_params.decimal_units = self.december_core();
         self.inbound_editor_session = Some(InboundEditorSession {
-            xdrive_editor_id:uuid::Uuid::new_v4(),
+            xdrive_editor_id: uuid::Uuid::new_v4(),
             inbound_index: usize::MAX,
             inbound_ref: None,
             general: InboundGeneral {
@@ -4169,11 +4217,12 @@ impl ApplicationService {
 
     /// Installed Xray-core version from the last successful Discovery (Roadmap §2.6 stage 0.7);
     /// `None` when unknown — warnings then assume the current core.
-    fn xray_core_version(&self) -> Option<XrayCoreVersion> {
+    pub(super) fn xray_core_version(&self) -> Option<XrayCoreVersion> {
         match &self.discovery {
-            DiscoveryState::Succeeded(installation) => {
-                installation.version.as_deref().and_then(XrayCoreVersion::parse)
-            }
+            DiscoveryState::Succeeded(installation) => installation
+                .version
+                .as_deref()
+                .and_then(XrayCoreVersion::parse),
             _ => None,
         }
     }
@@ -4225,8 +4274,12 @@ impl ApplicationService {
 
     /// Presentation of Mux limits based on Discovery, without changing the editor draft.
     pub fn outbound_mux_behavior(&self) -> crate::xray::MuxBehavior {
-        let mux = self.outbound_editor_session.as_ref()
-            .and_then(|session| session.general.mux.as_ref()).cloned().unwrap_or_default();
+        let mux = self
+            .outbound_editor_session
+            .as_ref()
+            .and_then(|session| session.general.mux.as_ref())
+            .cloned()
+            .unwrap_or_default();
         mux.behavior_for_core(self.xray_core_version())
     }
 
@@ -4245,9 +4298,9 @@ impl ApplicationService {
                 .and_then(|editable| editable.sections().outbounds().get(session.outbound_index))
                 .map(|outbound| outbound.value().clone())
         };
-        let mut outbound = base.unwrap_or_else(|| {
-            serde_json::json!({ "protocol": session.settings.protocol_name(), "settings": {} })
-        });
+        let mut outbound = base.unwrap_or_else(
+            || serde_json::json!({ "protocol": session.settings.protocol_name(), "settings": {} }),
+        );
         if apply_outbound_general(&mut outbound, &session.general).is_err()
             || apply_outbound_settings(&mut outbound, &session.settings).is_err()
             || apply_outbound_stream(&mut outbound, &session.stream).is_err()
@@ -4315,7 +4368,10 @@ impl ApplicationService {
             moved.push("fragment → streamSettings.finalmask.tcp".to_owned());
         }
         if migration.noises > 0 {
-            moved.push(format!("{} noise(s) → streamSettings.finalmask.udp", migration.noises));
+            moved.push(format!(
+                "{} noise(s) → streamSettings.finalmask.udp",
+                migration.noises
+            ));
         }
         let message = if moved.is_empty() {
             "The empty noises list will be removed — review the preview and Save.".to_owned()
@@ -4328,18 +4384,63 @@ impl ApplicationService {
     }
 
     /// Explicitly migrates a Freedom rule's effective `blockDelay` into `delay` in the draft.
-    pub fn migrate_outbound_freedom_final_rule_delay(&mut self, index: usize) -> Result<String, String> {
+    pub fn migrate_outbound_freedom_final_rule_delay(
+        &mut self,
+        index: usize,
+    ) -> Result<String, String> {
         self.edit_outbound_freedom_final_rule(index, |rule| rule.migrate_block_delay())?;
         Ok("blockDelay moved to delay and removed — review Preview changes and Save.".to_owned())
     }
 
     /// Explicitly removes all block-only fields from one Freedom rule in the draft.
-    pub fn remove_outbound_freedom_final_rule_block_fields(&mut self, index: usize) -> Result<String, String> {
+    pub fn remove_outbound_freedom_final_rule_block_fields(
+        &mut self,
+        index: usize,
+    ) -> Result<String, String> {
         self.edit_outbound_freedom_final_rule(index, |rule| {
             rule.remove_block_fields();
             Ok(())
         })?;
-        Ok("delay, blockDelay and logLevel removed from the draft — review Preview changes and Save.".to_owned())
+        Ok(
+            "Block-only fields removed from the draft — review Preview changes and Save."
+                .to_owned(),
+        )
+    }
+
+    /// Rebuild the preview atomically so a failed migration leaves the editor unchanged.
+    fn stage_freedom_change(
+        &mut self,
+        edit: impl FnOnce(
+            &mut crate::xray::FreedomSettingsDraft,
+            &mut OutboundStreamDraft,
+        ) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if self.is_any_remote_busy() || !self.supports_firewall() {
+            return Err("Requires an idle connection with Xray 26.12.22 or later.".into());
+        }
+        let mut candidate = self
+            .outbound_editor_session
+            .clone()
+            .ok_or("Not editing an outbound.")?;
+        let OutboundSettingsDraft::Freedom(draft) = &mut candidate.settings else {
+            return Err("Expected Freedom.".into());
+        };
+        edit(draft, &mut candidate.stream)?;
+        candidate.diff_preview = None;
+        let original = self.outbound_editor_session.replace(candidate);
+        if let Err(e) = self.preview_outbound_shell_diff() {
+            self.outbound_editor_session = original;
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    pub fn stage_firewall_migration(&mut self) -> Result<(), String> {
+        self.stage_freedom_change(|draft, _| draft.migrate_rules())
+    }
+
+    pub fn stage_proxy_mask(&mut self) -> Result<(), String> {
+        self.stage_freedom_change(|draft, stream| draft.append_proxy_mask(stream))
     }
 
     fn edit_outbound_freedom_final_rule(
@@ -4350,12 +4451,16 @@ impl ApplicationService {
         if self.is_any_remote_busy() {
             return Err("Another operation is already running.".to_owned());
         }
-        let session = self.outbound_editor_session.as_mut()
+        let session = self
+            .outbound_editor_session
+            .as_mut()
             .ok_or_else(|| "Not editing an outbound.".to_owned())?;
         let OutboundSettingsDraft::Freedom(settings) = &mut session.settings else {
             return Err("Only Freedom outbounds have finalRules.".to_owned());
         };
-        let rule = settings.final_rules.get_mut(index)
+        let rule = settings
+            .final_rules
+            .get_mut(index)
             .ok_or_else(|| "Final rule no longer exists.".to_owned())?;
         edit(rule)?;
         session.diff_preview = None;
@@ -4422,7 +4527,11 @@ impl ApplicationService {
     pub fn outbound_dialer_proxy_problem(&self) -> Option<DialerProxyProblem> {
         let session = self.outbound_editor_session.as_ref()?;
         let own_tag = session.general.tag.as_deref().unwrap_or_default();
-        dialer_proxy_problem(own_tag, &session.stream.sockopt.dialer_proxy, &self.other_outbounds_of_session())
+        dialer_proxy_problem(
+            own_tag,
+            &session.stream.sockopt.dialer_proxy,
+            &self.other_outbounds_of_session(),
+        )
     }
 
     /// Where routing sends the connections the edited Loopback outbound re-injects (Roadmap
@@ -4432,7 +4541,10 @@ impl ApplicationService {
         let OutboundSettingsDraft::Loopback(draft) = &session.settings else {
             return None;
         };
-        let routing = self.loaded_config.editable().and_then(|editable| editable.sections().routing());
+        let routing = self
+            .loaded_config
+            .editable()
+            .and_then(|editable| editable.sections().routing());
         Some(loopback_routing(
             routing.map(|routing| routing.value()),
             session.general.tag.as_deref().unwrap_or_default(),
@@ -4443,14 +4555,23 @@ impl ApplicationService {
     /// Tags routing rules match in `inboundTag`, in first-seen order — the names a Loopback
     /// outbound can re-inject traffic as (Roadmap §4.2).
     pub fn routing_inbound_tag_candidates(&self) -> Vec<String> {
-        let Some(routing) = self.loaded_config.editable().and_then(|editable| editable.sections().routing()) else {
+        let Some(routing) = self
+            .loaded_config
+            .editable()
+            .and_then(|editable| editable.sections().routing())
+        else {
             return Vec::new();
         };
         let mut tags: Vec<String> = Vec::new();
-        let rules = routing.value().get("rules").and_then(serde_json::Value::as_array);
+        let rules = routing
+            .value()
+            .get("rules")
+            .and_then(serde_json::Value::as_array);
         for rule in rules.into_iter().flatten() {
             let names: Vec<&str> = match rule.get("inboundTag") {
-                Some(serde_json::Value::Array(items)) => items.iter().filter_map(serde_json::Value::as_str).collect(),
+                Some(serde_json::Value::Array(items)) => {
+                    items.iter().filter_map(serde_json::Value::as_str).collect()
+                }
                 Some(serde_json::Value::String(text)) => text.split(',').collect(),
                 _ => Vec::new(),
             };
@@ -4477,7 +4598,10 @@ impl ApplicationService {
                 "proxySettings.tag \"{tag}\" moved to streamSettings.sockopt.dialerProxy — review \
                  the preview and Save."
             ),
-            ProxySettingsMigration::DialerProxyWins { legacy, dialer_proxy } => format!(
+            ProxySettingsMigration::DialerProxyWins {
+                legacy,
+                dialer_proxy,
+            } => format!(
                 "streamSettings.sockopt.dialerProxy \"{dialer_proxy}\" is kept; proxySettings \
                  (tag \"{legacy}\") will be removed — review the preview and Save."
             ),
@@ -4513,7 +4637,9 @@ impl ApplicationService {
             .as_mut()
             .ok_or_else(|| "Not editing an outbound.".to_owned())?;
         let message = match session.stream.migrate_legacy_udp_hop()? {
-            crate::xray::LegacyUdpHopMigration::Migrated { dropped_keys } if dropped_keys.is_empty() => {
+            crate::xray::LegacyUdpHopMigration::Migrated { dropped_keys }
+                if dropped_keys.is_empty() =>
+            {
                 "Moved quicParams.udpHop into a udphop layer at finalmask.udp[0].".to_owned()
             }
             crate::xray::LegacyUdpHopMigration::Migrated { dropped_keys } => format!(
@@ -4585,10 +4711,19 @@ impl ApplicationService {
     /// derived locally from `realitySettings.privateKey`. VLESS client encryption
     /// still requires Generate when inbound `decryption` is not `none`.
     /// XDRIVE has no official Share URI schema; applies to the active draft and saved config.
-    pub fn inbound_xdrive_share_blocked_reason(&self,index:usize)->Option<&'static str>{
-        let active=if let Some(session)=self.inbound_editor_session.as_ref().filter(|s|!s.is_add && s.inbound_index==index){
-            session.stream.method==Some(crate::xray::StreamMethod::Xdrive)
-        }else{self.loaded_config.editable().and_then(|e|e.sections().inbounds().get(index)).is_some_and(|i|crate::xray::xdrive_is_active(i.value()))};
+    pub fn inbound_xdrive_share_blocked_reason(&self, index: usize) -> Option<&'static str> {
+        let active = if let Some(session) = self
+            .inbound_editor_session
+            .as_ref()
+            .filter(|s| !s.is_add && s.inbound_index == index)
+        {
+            session.stream.method == Some(crate::xray::StreamMethod::Xdrive)
+        } else {
+            self.loaded_config
+                .editable()
+                .and_then(|e| e.sections().inbounds().get(index))
+                .is_some_and(|i| crate::xray::xdrive_is_active(i.value()))
+        };
         active.then_some("XDRIVE Share URI/QR is unavailable: no official format has been defined.")
     }
 
@@ -4597,7 +4732,9 @@ impl ApplicationService {
         inbound_index: usize,
         client_index: usize,
     ) -> Result<String, String> {
-        if let Some(reason)=self.inbound_xdrive_share_blocked_reason(inbound_index){return Err(reason.to_owned());}
+        if let Some(reason) = self.inbound_xdrive_share_blocked_reason(inbound_index) {
+            return Err(reason.to_owned());
+        }
         use crate::xray::{
             ShareProtocol, ShareSecurity, ShareTransport, ShareUriRequest, StreamMethod,
             build_share_uri, parse_inbound_protocol, parse_inbound_security, parse_inbound_stream,
@@ -4752,25 +4889,17 @@ impl ApplicationService {
             .and_then(|m| m.cert_pin_sha256.clone())
             .filter(|s| !s.trim().is_empty());
 
-        if public_key.is_none() {
-            if let Some(private_key) = security_draft
+        if public_key.is_none()
+            && let Some(private_key) = security_draft
                 .as_ref()
                 .map(|s| s.reality.private_key.trim())
                 .filter(|s| !s.is_empty())
+        {
             {
-                match public_key_from_private_key(private_key) {
-                    Ok(derived) => {
-                        self.share_materials.merge(
-                            tag,
-                            inbound_index,
-                            Some(derived.clone()),
-                            None,
-                            None,
-                        );
-                        public_key = Some(derived);
-                    }
-                    Err(detail) => return Err(detail),
-                }
+                let derived = public_key_from_private_key(private_key)?;
+                self.share_materials
+                    .merge(tag, inbound_index, Some(derived.clone()), None, None);
+                public_key = Some(derived);
             }
         }
 
@@ -4862,7 +4991,12 @@ impl ApplicationService {
         }
 
         let transport = match stream_draft.method {
-            Some(StreamMethod::Xdrive) => return Err("XDRIVE Share URI/QR is unavailable: no official format has been defined.".to_owned()),
+            Some(StreamMethod::Xdrive) => {
+                return Err(
+                    "XDRIVE Share URI/QR is unavailable: no official format has been defined."
+                        .to_owned(),
+                );
+            }
             Some(StreamMethod::Tcp) => ShareTransport::Tcp,
             Some(StreamMethod::Xhttp) => {
                 use crate::xray::xhttp_extra_json;
@@ -4955,8 +5089,12 @@ impl ApplicationService {
         // VLESS / Trojan links carry the client's FinalMask as `fm` (Roadmap §2.6 stage 6.1).
         let finalmask = match protocol {
             InboundClientProtocol::Vless | InboundClientProtocol::Trojan => {
-                Self::client_finalmask_of(Some(inbound_value), &stream_draft, security_draft.as_ref())?
-                    .map(|finalmask| finalmask.compact_json())
+                Self::client_finalmask_of(
+                    Some(inbound_value),
+                    &stream_draft,
+                    security_draft.as_ref(),
+                )?
+                .map(|finalmask| finalmask.compact_json())
             }
             _ => None,
         };
@@ -5002,7 +5140,8 @@ impl ApplicationService {
             );
         }
         let http3 = security.is_some_and(|security| {
-            security.mode == InboundSecurityMode::Tls && crate::xray::alpn_selects_http3(&security.tls.alpn)
+            security.mode == InboundSecurityMode::Tls
+                && crate::xray::alpn_selects_http3(&security.tls.alpn)
         });
         let chain = match stream.method {
             Some(StreamMethod::Mkcp | StreamMethod::Hysteria) => FinalMaskChain::Udp,
@@ -5016,7 +5155,9 @@ impl ApplicationService {
             FinalMaskChain::Udp => (&stream.finalmask_udp, stream.write_finalmask_udp),
         };
         let on_disk_chain = on_disk
-            .and_then(|inbound| inbound.pointer(&format!("/streamSettings/finalmask/{}", chain.key())))
+            .and_then(|inbound| {
+                inbound.pointer(&format!("/streamSettings/finalmask/{}", chain.key()))
+            })
             .is_some_and(|value| !value.is_null());
         if on_disk_chain && !typed {
             return Err(format!(
@@ -5031,7 +5172,10 @@ impl ApplicationService {
     /// finalmask JSON" (Roadmap §2.6 stage 6.1). `Ok(None)` when the client needs no masks or the
     /// protocol has no share link; `Err` when the chain can't be read (Share then says why).
     /// Like [`Self::build_client_share_uri`], prefers the open editor draft of that inbound.
-    pub fn client_share_finalmask(&self, inbound_index: usize) -> Result<Option<ClientShareFinalMask>, String> {
+    pub fn client_share_finalmask(
+        &self,
+        inbound_index: usize,
+    ) -> Result<Option<ClientShareFinalMask>, String> {
         let Some(inbound) = self
             .loaded_config
             .editable()
@@ -5054,7 +5198,11 @@ impl ApplicationService {
             .as_ref()
             .filter(|s| !s.is_add && s.inbound_index == inbound_index);
         let finalmask = match session {
-            Some(session) => Self::client_finalmask_of(Some(inbound), &session.stream, session.security.as_ref())?,
+            Some(session) => Self::client_finalmask_of(
+                Some(inbound),
+                &session.stream,
+                session.security.as_ref(),
+            )?,
             None => Self::client_finalmask_of(
                 Some(inbound),
                 &crate::xray::parse_inbound_stream(inbound),
@@ -5094,7 +5242,13 @@ impl ApplicationService {
     /// not Hysteria. Like [`Self::build_client_share_uri`], prefers the open editor draft of that
     /// inbound — the Users page shows it as a warning, so the missing Share is explained.
     pub fn hy2_share_blocked_reason(&self, inbound_index: usize) -> Option<String> {
-        let inbound = self.loaded_config.editable()?.sections().inbounds().get(inbound_index)?.value();
+        let inbound = self
+            .loaded_config
+            .editable()?
+            .sections()
+            .inbounds()
+            .get(inbound_index)?
+            .value();
         if inbound.get("protocol").and_then(serde_json::Value::as_str) != Some("hysteria") {
             return None;
         }
@@ -5185,7 +5339,9 @@ impl ApplicationService {
             .ok_or_else(|| "Not editing an inbound.".to_owned())?;
         let added = session.stream.migrate_kcp_legacy_obfuscation()?;
         session.dirty = true;
-        let moved = format!("Moved kcpSettings.header/seed into finalmask.udp ({added} mkcp-legacy layer(s)).");
+        let moved = format!(
+            "Moved kcpSettings.header/seed into finalmask.udp ({added} mkcp-legacy layer(s))."
+        );
         Ok(match self.preview_inbound_shell_diff() {
             Ok(()) => format!("{moved} Review the diff, then Save."),
             Err(error) => format!("{moved} Diff preview unavailable: {error}"),
@@ -5528,6 +5684,12 @@ impl ApplicationService {
 
     /// Duplicates a shell-editable outbound (Freedom/Blackhole/DNS) by merged index (Roadmap §2.4:98).
     pub fn start_duplicate_outbound(&mut self, outbound_index: usize) -> Result<(), String> {
+        if self.outbound_duplicate_requires_migration(outbound_index) {
+            return Err(
+                "Convert nested endpoint settings before duplicating on Xray 26.12.22 or later."
+                    .into(),
+            );
+        }
         if self.ssh_status != SshStatus::Connected {
             return Err("No SSH connection.".to_owned());
         }
@@ -5682,6 +5844,136 @@ impl ApplicationService {
         Some((pretty, fingerprint))
     }
 
+    /// Nested field present in an existing outbound, including null and malformed values.
+    pub fn outbound_nested_key(&self, index: usize) -> Option<&'static str> {
+        let row = self
+            .loaded_config
+            .editable()?
+            .sections()
+            .outbounds()
+            .get(index)?;
+        crate::xray::config::legacy_endpoint_key(row.value())
+    }
+
+    /// The old core can still duplicate legacy objects without changing their representation.
+    pub fn outbound_duplicate_requires_migration(&self, index: usize) -> bool {
+        self.xray_core_version()
+            .is_some_and(|v| v >= crate::xray::config::DECEMBER_RELEASE)
+            && self.outbound_nested_key(index).is_some()
+    }
+
+    pub fn december_core(&self) -> bool {
+        self.xray_core_version()
+            .is_some_and(|v| v >= crate::xray::config::DECEMBER_RELEASE)
+    }
+    pub fn supports_firewall(&self) -> bool {
+        self.december_core()
+    }
+
+    fn endpoint_replacement(&self, index: usize) -> Result<(serde_json::Value, String), String> {
+        self.outbound_conversion(index, false)
+    }
+
+    fn outbound_conversion(
+        &self,
+        index: usize,
+        blackhole: bool,
+    ) -> Result<(serde_json::Value, String), String> {
+        let editable = self
+            .loaded_config
+            .editable()
+            .ok_or("Configuration not loaded.")?;
+        let original = editable
+            .sections()
+            .outbounds()
+            .get(index)
+            .ok_or("Outbound not found.")?
+            .value();
+        let flat = if blackhole {
+            if !self.supports_firewall() {
+                return Err("Freedom firewall requires Xray 26.12.22 or later.".into());
+            }
+            crate::xray::config::convert_blackhole(original)?
+        } else {
+            crate::xray::config::flatten_legacy_endpoint(original)?
+                .ok_or("Already using flat settings.")?
+        };
+        let fingerprint = editable
+            .outbound_object_fingerprint(index)
+            .map_err(|e| e.message())?;
+        Ok((flat, fingerprint))
+    }
+
+    /// Dry-run only. Only supported protocols with a lossless mapping reach the confirm step.
+    pub fn preview_endpoint_migration(
+        &self,
+        index: usize,
+    ) -> Result<EndpointMigrationPreview, String> {
+        let key = self
+            .outbound_nested_key(index)
+            .ok_or("No nested endpoint.")?;
+        self.preview_outbound_conversion(index, key)
+    }
+
+    pub fn preview_blackhole_conversion(
+        &self,
+        index: usize,
+    ) -> Result<EndpointMigrationPreview, String> {
+        self.preview_outbound_conversion(index, "blackhole")
+    }
+
+    fn preview_outbound_conversion(
+        &self,
+        index: usize,
+        key: &'static str,
+    ) -> Result<EndpointMigrationPreview, String> {
+        let (flat, fingerprint) = if key == "blackhole" {
+            self.outbound_conversion(index, true)?
+        } else {
+            self.endpoint_replacement(index)?
+        };
+        let mut copy = self
+            .loaded_config
+            .editable()
+            .ok_or("Configuration not loaded.")?
+            .clone();
+        let outcome = crate::xray::replace_outbound_raw_json(
+            &mut copy,
+            crate::xray::ReplaceOutboundRawJsonRequest {
+                outbound_index: index,
+                expected_fingerprint: Some(fingerprint.clone()),
+                new_value: flat,
+            },
+        )
+        .map_err(|e| e.message())?;
+        let entries = crate::xray::redacted_json_diff_bytes(
+            &outcome.original_serialized,
+            &outcome.serialized,
+        );
+        Ok(EndpointMigrationPreview {
+            index,
+            fingerprint,
+            key,
+            entries,
+        })
+    }
+
+    /// Rebuild the proposed object from the reviewed snapshot before entering the shared write path.
+    pub fn start_endpoint_migration(
+        &mut self,
+        preview: &EndpointMigrationPreview,
+    ) -> Result<(), String> {
+        let (flat, fingerprint) =
+            self.outbound_conversion(preview.index, preview.key == "blackhole")?;
+        if fingerprint != preview.fingerprint {
+            return Err("Outbound changed. Preview the conversion again.".into());
+        }
+        if self.config_validate_hint().binary_path.is_none() {
+            return Err("Run discovery to locate Xray before converting settings.".into());
+        }
+        self.start_outbound_replacement(preview.index, flat, fingerprint)
+    }
+
     /// Dry-runs a raw JSON outbound replace and returns a redacted structural diff preview,
     /// without mutating the loaded config or touching the remote (Roadmap §3:126).
     pub fn preview_replace_outbound_raw_json_diff(
@@ -5744,6 +6036,12 @@ impl ApplicationService {
         &self,
         outbound_index: usize,
     ) -> Result<Vec<crate::xray::JsonDiffEntry>, String> {
+        if self.outbound_duplicate_requires_migration(outbound_index) {
+            return Err(
+                "Convert nested endpoint settings before duplicating on Xray 26.12.22 or later."
+                    .into(),
+            );
+        }
         let mut editable = self
             .loaded_config
             .editable()
@@ -5766,16 +6064,25 @@ impl ApplicationService {
         raw_text: &str,
         expected_fingerprint: String,
     ) -> Result<(), String> {
+        let new_value: serde_json::Value =
+            serde_json::from_str(raw_text).map_err(|error| format!("Invalid JSON: {error}"))?;
+        if !new_value.is_object() {
+            return Err("Outbound must be a JSON object.".to_owned());
+        }
+        self.start_outbound_replacement(outbound_index, new_value, expected_fingerprint)
+    }
+
+    fn start_outbound_replacement(
+        &mut self,
+        outbound_index: usize,
+        new_value: serde_json::Value,
+        expected_fingerprint: String,
+    ) -> Result<(), String> {
         if self.ssh_status != SshStatus::Connected {
             return Err("No SSH connection.".to_owned());
         }
         if self.is_any_remote_busy() {
             return Err("Another operation is already running.".to_owned());
-        }
-        let new_value: serde_json::Value =
-            serde_json::from_str(raw_text).map_err(|error| format!("Invalid JSON: {error}"))?;
-        if !new_value.is_object() {
-            return Err("Outbound must be a JSON object.".to_owned());
         }
         let editable = self
             .loaded_config
@@ -5989,7 +6296,9 @@ impl ApplicationService {
             Err(TryRecvError::Disconnected) => {
                 self.confdir_file_mutation_rx = None;
                 self.operation = CurrentOperation::Ready;
-                self.show_status_message("Confdir file operation failed: worker ended unexpectedly");
+                self.show_status_message(
+                    "Confdir file operation failed: worker ended unexpectedly",
+                );
             }
         }
     }
@@ -6009,7 +6318,10 @@ impl ApplicationService {
     /// Last listing result for `original_path`, if one was requested (`None` before the first
     /// `start_list_backups` call for this file, or while a *different* file's listing is
     /// in flight and this one hasn't been requested yet).
-    pub fn backup_list_result(&self, original_path: &str) -> Option<&Result<Vec<ConfigBackup>, String>> {
+    pub fn backup_list_result(
+        &self,
+        original_path: &str,
+    ) -> Option<&Result<Vec<ConfigBackup>, String>> {
         if self.backup_list_target.as_deref() == Some(original_path) {
             self.backup_list_result.as_ref()
         } else {
@@ -6053,8 +6365,13 @@ impl ApplicationService {
                 Ok(rt) => rt,
                 Err(_) => return,
             };
-            let outcome =
-                runtime.block_on(run_list_backups(&client, &profile, &secrets, &remote, original_path));
+            let outcome = runtime.block_on(run_list_backups(
+                &client,
+                &profile,
+                &secrets,
+                &remote,
+                original_path,
+            ));
             let _ = tx.send(outcome);
         });
         Ok(())
@@ -6085,7 +6402,8 @@ impl ApplicationService {
 
     /// `true` while a backup's content is being fetched for the pre-restore diff preview.
     pub fn is_fetching_backup_content(&self, backup_path: &str) -> bool {
-        self.backup_content_rx.is_some() && self.backup_content_target.as_deref() == Some(backup_path)
+        self.backup_content_rx.is_some()
+            && self.backup_content_target.as_deref() == Some(backup_path)
     }
 
     /// Last content-fetch result for `backup_path`, if one was requested.
@@ -6130,7 +6448,12 @@ impl ApplicationService {
                 Ok(rt) => rt,
                 Err(_) => return,
             };
-            let outcome = runtime.block_on(run_fetch_backup_content(&client, &profile, &secrets, backup_path));
+            let outcome = runtime.block_on(run_fetch_backup_content(
+                &client,
+                &profile,
+                &secrets,
+                backup_path,
+            ));
             let _ = tx.send(outcome);
         });
         Ok(())
@@ -6142,7 +6465,10 @@ impl ApplicationService {
             return;
         };
         match rx.try_recv() {
-            Ok(BackupContentOutcome { backup_path, result }) => {
+            Ok(BackupContentOutcome {
+                backup_path,
+                result,
+            }) => {
                 self.backup_content_rx = None;
                 if self.backup_content_target.as_deref() == Some(backup_path.as_str()) {
                     self.backup_content_result = Some(result);
@@ -6243,9 +6569,7 @@ impl ApplicationService {
                         // in ways no local patch can safely reproduce — reload everything from
                         // remote, the same recovery path `start_unit_apply` uses after a
                         // successful unit Apply.
-                        self.show_status_message(
-                            "Backup restored. Reloading configuration...",
-                        );
+                        self.show_status_message("Backup restored. Reloading configuration...");
                         let _ = self.start_discovery();
                         // Listings/content for the restored file are now stale.
                         self.backup_list_result = None;
@@ -6295,9 +6619,7 @@ impl ApplicationService {
         self.loaded_config
             .editable()
             .and_then(|editable| super::api_console::resolve_api_listen(editable.sections()))
-            .ok_or_else(|| {
-                "No `api.listen` address in the loaded configuration.".to_owned()
-            })
+            .ok_or_else(|| "No `api.listen` address in the loaded configuration.".to_owned())
     }
 
     /// Identity of a live API call for read caching — subcommand + args, not the display label
@@ -6655,7 +6977,8 @@ impl ApplicationService {
         match rx.try_recv() {
             Ok(ApiCallOutcome { result, .. }) => {
                 self.stats_sys_rx = None;
-                self.stats_sys_result = Some(result.and_then(|stdout| parse_stats_sys_stdout(&stdout)));
+                self.stats_sys_result =
+                    Some(result.and_then(|stdout| parse_stats_sys_stdout(&stdout)));
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
@@ -6749,7 +7072,11 @@ impl ApplicationService {
                 match result {
                     Ok(body) => match parse_debug_vars_stdout(&body) {
                         Ok(vars) => {
-                            record_stats_sample(&mut self.metrics_history, &vars.stats, Instant::now());
+                            record_stats_sample(
+                                &mut self.metrics_history,
+                                &vars.stats,
+                                Instant::now(),
+                            );
                             self.metrics_scrape_result = Some(Ok(vars));
                         }
                         Err(error) => self.metrics_scrape_result = Some(Err(error)),
@@ -6829,7 +7156,10 @@ impl ApplicationService {
     /// Read-only model for the AS-range scan section (below the ASN lookup result on the same
     /// page).
     pub fn target_scan_page_model(&self) -> TargetScanPageModel {
-        let asn_result = self.target_lookup_result.as_ref().and_then(|r| r.as_ref().ok());
+        let asn_result = self
+            .target_lookup_result
+            .as_ref()
+            .and_then(|r| r.as_ref().ok());
         build_target_scan_page_model(
             asn_result,
             TargetScanSnapshot {
@@ -6891,7 +7221,14 @@ impl ApplicationService {
 
         info!(target: "app", "starting target scan");
         thread::spawn(move || {
-            run_target_scan(cidr_hosts.hosts, tls_config, cancel, tx, pause, thread_count);
+            run_target_scan(
+                cidr_hosts.hosts,
+                tls_config,
+                cancel,
+                tx,
+                pause,
+                thread_count,
+            );
         });
         Ok(())
     }
@@ -7019,8 +7356,7 @@ impl ApplicationService {
             .clone();
         validate_api_settings_for_config(&editable, &draft).map_err(|e| e.message())?;
         let request = UpdateApiSettingsRequest { settings: draft };
-        let outcome =
-            update_api_settings(&mut editable, request).map_err(|e| e.message())?;
+        let outcome = update_api_settings(&mut editable, request).map_err(|e| e.message())?;
         self.api_settings_diff_preview = Some(crate::xray::redacted_json_diff_bytes(
             &outcome.original_serialized,
             &outcome.serialized,
@@ -7241,12 +7577,15 @@ impl ApplicationService {
         self.begin_add_outbound(OutboundSettingsDraft::socks_default())
     }
 
-    fn begin_add_outbound(&mut self, settings: OutboundSettingsDraft) -> Result<(), String> {
+    fn begin_add_outbound(&mut self, mut settings: OutboundSettingsDraft) -> Result<(), String> {
+        if let OutboundSettingsDraft::Freedom(draft) = &mut settings {
+            draft.use_firewall = self.supports_firewall();
+        }
         if self.is_any_remote_busy() {
             return Err("Another operation is already running.".to_owned());
         }
         self.outbound_editor_session = Some(super::outbound_ops::OutboundEditorSession {
-            xdrive_editor_id:uuid::Uuid::new_v4(),
+            xdrive_editor_id: uuid::Uuid::new_v4(),
             outbound_index: usize::MAX,
             outbound_ref: None,
             general: OutboundGeneral {
@@ -7256,7 +7595,12 @@ impl ApplicationService {
                 migrate_proxy_settings: false,
                 mux: Some(crate::xray::OutboundMux::default()),
             },
-            stream: OutboundStreamDraft::default_for_protocol(settings.protocol_name()),
+            stream: {
+                let mut stream =
+                    OutboundStreamDraft::default_for_protocol(settings.protocol_name());
+                stream.quic_params.decimal_units = self.december_core();
+                stream
+            },
             settings,
             is_add: true,
             diff_preview: None,
@@ -7281,16 +7625,25 @@ impl ApplicationService {
             .ok_or_else(|| "Outbound not found.".to_owned())?
             .value()
             .clone();
-        let settings = parse_outbound_settings(&outbound_value).ok_or_else(|| {
-            match outbound_shell_blocker(&outbound_value) {
-                Some(reason) => format!("{reason}. Use Raw JSON."),
-                None => "Protocol not supported for shell edit.".to_owned(),
-            }
-        })?;
+        let mut settings =
+            parse_outbound_settings(&outbound_value).ok_or_else(
+                || match outbound_shell_blocker(&outbound_value) {
+                    Some(reason) => format!("{reason}. Use Raw JSON."),
+                    None => "Protocol not supported for shell edit.".to_owned(),
+                },
+            )?;
+        if let OutboundSettingsDraft::Freedom(draft) = &mut settings {
+            draft.select_core(
+                self.xray_core_version()
+                    .map(|v| v >= crate::xray::config::DECEMBER_RELEASE),
+                &outbound_value,
+            );
+        }
         let general = parse_outbound_general(&outbound_value);
-        let stream = parse_outbound_stream(&outbound_value);
+        let mut stream = parse_outbound_stream(&outbound_value);
+        stream.quic_params.decimal_units = self.december_core();
         self.outbound_editor_session = Some(super::outbound_ops::OutboundEditorSession {
-            xdrive_editor_id:uuid::Uuid::new_v4(),
+            xdrive_editor_id: uuid::Uuid::new_v4(),
             outbound_index,
             outbound_ref: Some(outbound_ref),
             general,
@@ -7345,7 +7698,11 @@ impl ApplicationService {
             if !session.is_add {
                 return Err("Use start_save_outbound_shell for Edit mode.".to_owned());
             }
-            (session.general.clone(), session.settings.clone(), session.stream.clone())
+            (
+                session.general.clone(),
+                session.settings.clone(),
+                session.stream.clone(),
+            )
         };
         let editable = self
             .loaded_config
@@ -7414,6 +7771,11 @@ impl ApplicationService {
                 .ok_or_else(|| "Not editing an outbound.".to_owned())?;
             if session.is_add {
                 return Err("Use start_add_outbound_shell for Add mode.".to_owned());
+            }
+            if self.outbound_nested_key(session.outbound_index).is_some()
+                && session.diff_preview.is_none()
+            {
+                return Err("Preview the conversion to flat settings before saving.".into());
             }
             let outbound_ref = session
                 .outbound_ref
@@ -7507,8 +7869,7 @@ impl ApplicationService {
         }
         if !self.inbound_shell_edit_enabled(inbound_index) {
             return Err(
-                "Duplicate is available for VLESS, Trojan, Hysteria, and Tunnel only."
-                    .to_owned(),
+                "Duplicate is available for VLESS, Trojan, Hysteria, and Tunnel only.".to_owned(),
             );
         }
         let editable = self
@@ -7596,8 +7957,12 @@ impl ApplicationService {
                 .enable_all()
                 .build()
                 .expect("tokio runtime");
-            let outcome = runtime
-                .block_on(run_generate_x25519(&client, &profile, &secrets, binary_path));
+            let outcome = runtime.block_on(run_generate_x25519(
+                &client,
+                &profile,
+                &secrets,
+                binary_path,
+            ));
             let _ = tx.send(outcome);
         });
         Ok(())
@@ -7643,8 +8008,12 @@ impl ApplicationService {
                 .enable_all()
                 .build()
                 .expect("tokio runtime");
-            let outcome = runtime
-                .block_on(run_generate_mldsa65(&client, &profile, &secrets, binary_path));
+            let outcome = runtime.block_on(run_generate_mldsa65(
+                &client,
+                &profile,
+                &secrets,
+                binary_path,
+            ));
             let _ = tx.send(outcome);
         });
         Ok(())
@@ -7781,8 +8150,10 @@ impl ApplicationService {
                         wrote_remote,
                         stale_references,
                     }) => {
-                        let saved_index =
-                            self.inbound_editor_session.as_ref().map(|s| s.inbound_index);
+                        let saved_index = self
+                            .inbound_editor_session
+                            .as_ref()
+                            .map(|s| s.inbound_index);
                         self.retain_share_material_from_session();
                         self.schedule_share_material_persist();
                         self.replace_loaded_editable(editable);
@@ -7790,7 +8161,8 @@ impl ApplicationService {
                         let message = if !wrote_remote {
                             "Inbound saved (no remote change required).".to_owned()
                         } else if stale_references.is_empty() {
-                            "Inbound saved. Configuration updated. Xray restart required.".to_owned()
+                            "Inbound saved. Configuration updated. Xray restart required."
+                                .to_owned()
                         } else {
                             format!(
                                 "Inbound saved. Configuration updated. Xray restart required. Tag renamed — still referenced in routing (update manually): {}",
@@ -7820,13 +8192,8 @@ impl ApplicationService {
                                 .rposition(|row| row.tag == tag)
                                 .unwrap_or_else(|| inbounds.len().saturating_sub(1));
                             added_index = Some(index);
-                            self.share_materials.merge(
-                                tag.as_deref(),
-                                index,
-                                pk,
-                                enc,
-                                verify,
-                            );
+                            self.share_materials
+                                .merge(tag.as_deref(), index, pk, enc, verify);
                             self.schedule_share_material_persist();
                         }
                         self.inbound_editor_session = None;
@@ -8079,7 +8446,10 @@ impl ApplicationService {
                         ));
                     }
                     Ok(super::outbound_ops::OutboundMutationSuccess::Update { editable }) => {
-                        let index = self.outbound_editor_session.as_ref().map(|s| s.outbound_index);
+                        let index = self
+                            .outbound_editor_session
+                            .as_ref()
+                            .map(|s| s.outbound_index);
                         self.replace_loaded_editable(editable);
                         self.outbound_editor_session = None;
                         let warnings = index
@@ -8185,19 +8555,15 @@ impl ApplicationService {
                 | CurrentOperation::GeneratingMldsa65
                 | CurrentOperation::GeneratingVlessEnc
                 | CurrentOperation::FetchingCertPin
-        )
-            || self
-                .inbound_mutation_rx
-                .as_ref()
-                .is_some_and(|_| {
-                    matches!(
-                        self.operation,
-                        CurrentOperation::GeneratingX25519
-                            | CurrentOperation::GeneratingMldsa65
-                            | CurrentOperation::GeneratingVlessEnc
-                            | CurrentOperation::FetchingCertPin
-                    )
-                })
+        ) || self.inbound_mutation_rx.as_ref().is_some_and(|_| {
+            matches!(
+                self.operation,
+                CurrentOperation::GeneratingX25519
+                    | CurrentOperation::GeneratingMldsa65
+                    | CurrentOperation::GeneratingVlessEnc
+                    | CurrentOperation::FetchingCertPin
+            )
+        })
     }
 
     /// Whether shell edit (General/Sniffing) is allowed for the selected inbound.
@@ -8277,8 +8643,8 @@ impl ApplicationService {
             expected_fingerprint: Some(expected_fingerprint),
             new_value,
         };
-        let outcome =
-            crate::xray::replace_inbound_raw_json(&mut editable, request).map_err(|e| e.message())?;
+        let outcome = crate::xray::replace_inbound_raw_json(&mut editable, request)
+            .map_err(|e| e.message())?;
         Ok(crate::xray::redacted_json_diff_bytes(
             &outcome.original_serialized,
             &outcome.serialized,
@@ -8384,7 +8750,9 @@ impl ApplicationService {
             .and_then(|inbound| inbound.value().get("protocol"))
             .and_then(|value| value.as_str())
             .and_then(InboundClientProtocol::from_wire)
-            .ok_or_else(|| "Shell editing is not supported for this inbound protocol.".to_owned())?;
+            .ok_or_else(|| {
+                "Shell editing is not supported for this inbound protocol.".to_owned()
+            })?;
         protocol
             .require_shell_edit_enabled()
             .map_err(|error| error.message())?;
@@ -9136,6 +9504,7 @@ impl ApplicationService {
         self.geodata_summary = None;
         self.geodata_ui = GeoDataUiState::Idle;
         self.geodata_rx = None;
+        self.geodata_sudo = None;
         self.clear_warp_state();
         self.xray_logs.reset();
         self.status_message_until = None;
@@ -9357,7 +9726,10 @@ impl ApplicationService {
     /// Returns `true` when install/update/remove is in progress.
     pub fn is_xray_lifecycle_busy(&self) -> bool {
         self.xray_lifecycle.is_busy()
-            || matches!(self.operation, CurrentOperation::ManagingXrayLifecycle { .. })
+            || matches!(
+                self.operation,
+                CurrentOperation::ManagingXrayLifecycle { .. }
+            )
     }
 
     /// Returns `true` when any exclusive remote operation is running.
@@ -9433,13 +9805,10 @@ impl ApplicationService {
                 create,
             )
             .map_err(|e| e.message()),
-            DiscoveryState::NotFound { .. } => UnitSpec::from_discovery(
-                None,
-                None,
-                &ConfigSource::NotFound,
-                true,
-            )
-            .map_err(|e| e.message()),
+            DiscoveryState::NotFound { .. } => {
+                UnitSpec::from_discovery(None, None, &ConfigSource::NotFound, true)
+                    .map_err(|e| e.message())
+            }
             _ => Err("Run discovery on the Connection page first.".to_owned()),
         }
     }
@@ -9474,7 +9843,7 @@ impl ApplicationService {
                 Ok(rt) => rt,
                 Err(_) => return,
             };
-            let _ = rt.block_on(async move {
+            rt.block_on(async move {
                 let connect = build_connect_request(&profile, &secrets);
                 let Ok(session) = client.connect(&connect).await else {
                     return;
@@ -9601,7 +9970,11 @@ impl ApplicationService {
                 }
             };
             let outcome = rt.block_on(run_unit_apply(
-                &client, &profile, &secrets, request, was_running,
+                &client,
+                &profile,
+                &secrets,
+                request,
+                was_running,
             ));
             let _ = tx.send(outcome);
         });
@@ -9610,13 +9983,74 @@ impl ApplicationService {
 
     /// Read-only model for the Xray Management page.
     pub fn xray_management_page_model(&self) -> XrayManagementPageModel {
-        build_xray_management_page_model(
+        let mut model = build_xray_management_page_model(
             &self.discovery,
             &self.xray_lifecycle,
             self.install_channel,
             &self.available_versions,
             self.version_check_busy,
-        )
+        );
+        if model.can_update && self.release_report(true).0 {
+            model.can_update = false;
+            model.blocked_reason =
+                Some("Update blocked. Resolve the configuration errors below first.");
+        }
+        model
+    }
+
+    /// Read-only diagnostics against the selected release or the discovered editor version.
+    pub fn core_compatibility_messages(&self, candidate: bool) -> Vec<String> {
+        self.release_report(candidate).1
+    }
+
+    fn release_report(&self, candidate: bool) -> (bool, Vec<String>) {
+        let core = if candidate {
+            self.available_versions
+                .tag_for(self.install_channel)
+                .and_then(XrayCoreVersion::parse)
+        } else {
+            self.xray_core_version()
+        };
+        let Some(config) = self
+            .loaded_config
+            .editable()
+            .filter(|c| !c.file_roots().is_empty())
+        else {
+            return (
+                false,
+                vec!["Configuration not loaded. No local compatibility check performed.".into()],
+            );
+        };
+        let Some(version) = core else {
+            return (
+                false,
+                vec![
+                    if candidate {
+                        "Target version unknown. Check versions first."
+                    } else {
+                        "Installed version unknown. Compatibility is uncertain."
+                    }
+                    .into(),
+                ],
+            );
+        };
+        let (blocked, mut lines) = crate::xray::config::preflight(config.file_roots(), version);
+        if let DiscoveryState::Succeeded(installation) = &self.discovery
+            && installation
+                .config_files
+                .iter()
+                .any(|f| !config.file_roots().contains_key(f.as_str()))
+        {
+            lines.insert(
+                0,
+                "Incomplete local configuration. Reload all files before relying on this report."
+                    .into(),
+            );
+        }
+        if candidate && lines.is_empty() {
+            lines.push(format!("{version} · No known release conflicts in loaded files. The candidate must still validate the remote configuration."));
+        }
+        (blocked, lines)
     }
 
     /// Session-only Stable/Beta preference for Xray Management.
@@ -9742,8 +10176,7 @@ impl ApplicationService {
                         self.show_status_message("Xray service updated.");
                     }
                     Err(error) => {
-                        let technical =
-                            crate::logging::redact::sanitize_detail(error.detail());
+                        let technical = crate::logging::redact::sanitize_detail(error.detail());
                         error!(
                             target: "app",
                             kind = ?error.kind(),
@@ -9824,8 +10257,7 @@ impl ApplicationService {
                         let _ = self.start_discovery();
                     }
                     Err(error) => {
-                        let technical =
-                            crate::logging::redact::sanitize_detail(error.detail());
+                        let technical = crate::logging::redact::sanitize_detail(error.detail());
                         error!(
                             target: "app",
                             kind = ?error.kind(),
@@ -9855,10 +10287,51 @@ impl ApplicationService {
         }
     }
 
+    fn year_end_update(&self) -> bool {
+        self.available_versions
+            .tag_for(self.install_channel)
+            .and_then(XrayCoreVersion::parse)
+            .is_some_and(|v| v >= XrayCoreVersion::YEAR_END)
+    }
+
+    /// Requests are scoped to this dialog and never copied to application logs.
+    pub fn migration_inputs(&self) -> Vec<super::MigrationInput> {
+        if !self.year_end_update() {
+            return Vec::new();
+        }
+        self.loaded_config
+            .editable()
+            .map(|c| crate::xray::config::year_end::inputs(c.file_roots()))
+            .unwrap_or_default()
+    }
+
+    pub fn migration_preview(
+        &self,
+        fields: &[super::MigrationInput],
+    ) -> Result<Vec<String>, String> {
+        if !self.year_end_update() {
+            return Ok(vec![]);
+        }
+        let config = self
+            .loaded_config
+            .editable()
+            .ok_or("Load the configuration before updating.")?;
+        crate::xray::config::year_end::Migration::prepare(config.file_roots(), fields)
+            .map(|(_, lines)| lines)
+    }
+
     /// Starts remote Xray install / update / remove.
     pub fn start_xray_lifecycle(
         &mut self,
         operation: XrayLifecycleOperation,
+    ) -> Result<(), String> {
+        self.start_reviewed_lifecycle(operation, &[])
+    }
+
+    pub fn start_reviewed_lifecycle(
+        &mut self,
+        operation: XrayLifecycleOperation,
+        fields: &[super::MigrationInput],
     ) -> Result<(), String> {
         if self.ssh_status != SshStatus::Connected {
             return Err("No SSH connection.".to_owned());
@@ -9867,11 +10340,30 @@ impl ApplicationService {
             return Err("Another operation is already running.".to_owned());
         }
 
-        let snapshot = match lifecycle_snapshot_from_discovery(&self.discovery) {
+        let mut snapshot = match lifecycle_snapshot_from_discovery(&self.discovery) {
             Some(snapshot) => snapshot,
             None => return Err("Run discovery on the Connection page first.".to_owned()),
         };
 
+        if operation == XrayLifecycleOperation::Update {
+            let model = self.xray_management_page_model();
+            if !model.can_update {
+                return Err(model
+                    .blocked_reason
+                    .unwrap_or("Check the selected update version first.")
+                    .into());
+            }
+            snapshot.target_version = model.available_version;
+            if self.year_end_update() {
+                let config = self
+                    .loaded_config
+                    .editable()
+                    .ok_or("Load the configuration before updating.")?;
+                let (migration, _) =
+                    crate::xray::config::year_end::Migration::prepare(config.file_roots(), fields)?;
+                snapshot.migration = Some(migration);
+            }
+        }
         if !snapshot.init_system.supports_service_control() {
             return Err("Unsupported system.".to_owned());
         }
@@ -9939,13 +10431,7 @@ impl ApplicationService {
             };
 
             let outcome = runtime.block_on(run_xray_lifecycle(
-                &client,
-                &profile,
-                &secrets,
-                &installer,
-                &snapshot,
-                operation,
-                channel,
+                &client, &profile, &secrets, &installer, &snapshot, operation, channel,
             ));
             let _ = tx.send(outcome);
         });
@@ -9969,8 +10455,7 @@ impl ApplicationService {
                         let _ = self.start_discovery();
                     }
                     Err(error) => {
-                        let technical =
-                            crate::logging::redact::sanitize_detail(error.detail());
+                        let technical = crate::logging::redact::sanitize_detail(error.detail());
                         error!(
                             target: "app",
                             kind = ?error.kind(),
@@ -10106,8 +10591,7 @@ impl ApplicationService {
                         self.show_status_message(msg);
                     }
                     Err(error) => {
-                        let technical =
-                            crate::logging::redact::sanitize_detail(error.detail());
+                        let technical = crate::logging::redact::sanitize_detail(error.detail());
                         warn!(
                             target: "app",
                             kind = ?error.kind(),
@@ -10140,15 +10624,53 @@ impl ApplicationService {
 
     /// Starts a background GeoData status refresh (read-only).
     pub fn start_geodata_refresh(&mut self) -> Result<(), String> {
-        self.start_geodata_operation(GeoDataOperation::Refresh)
+        self.start_geodata_operation(GeoDataOperation::Refresh, None)
     }
 
     /// Starts a background GeoData download / update.
     pub fn start_geodata_update(&mut self) -> Result<(), String> {
-        self.start_geodata_operation(GeoDataOperation::Update)
+        self.start_geodata_operation(GeoDataOperation::Update, None)
     }
 
-    fn start_geodata_operation(&mut self, operation: GeoDataOperation) -> Result<(), String> {
+    /// First attempt without a password, including cached sudo credentials.
+    pub fn start_geodata_update_with_sudo(&mut self) -> Result<(), String> {
+        self.start_geodata_operation(GeoDataOperation::UpdateWithSudo, None)
+    }
+
+    /// Binds the masked field only to the connection which received the prompt.
+    pub fn geodata_sudo_password_mut(&mut self) -> Option<&mut String> {
+        if !matches!(self.geodata_ui, GeoDataUiState::AwaitingSudo { .. }) {
+            return None;
+        }
+        let (draft, password) = self.geodata_sudo.as_mut()?;
+        (draft == &self.connection_draft).then_some(password)
+    }
+
+    /// Discards an unanswered sudo request.
+    pub fn cancel_geodata_sudo(&mut self) {
+        if matches!(self.geodata_ui, GeoDataUiState::AwaitingSudo { .. }) {
+            self.geodata_sudo = None;
+            self.geodata_ui = GeoDataUiState::Idle;
+        }
+    }
+
+    /// Sends one password attempt to the worker, never reusing the SSH password.
+    pub fn submit_geodata_sudo(&mut self) -> Result<(), String> {
+        let password = self
+            .geodata_sudo_password_mut()
+            .ok_or("Connection changed. Restart the update.")?;
+        if password.is_empty() || password.len() >= 4096 || password.contains(['\n', '\r', '\0']) {
+            return Err("Enter a single-line sudo password.".into());
+        }
+        let password = std::mem::take(password);
+        self.start_geodata_operation(GeoDataOperation::UpdateWithSudo, Some(password))
+    }
+
+    fn start_geodata_operation(
+        &mut self,
+        operation: GeoDataOperation,
+        sudo_password: Option<String>,
+    ) -> Result<(), String> {
         if self.ssh_status != SshStatus::Connected {
             return Err("No SSH connection.".to_owned());
         }
@@ -10175,6 +10697,8 @@ impl ApplicationService {
 
         let (tx, rx) = mpsc::channel();
         self.geodata_rx = Some(rx);
+        self.geodata_sudo = (operation == GeoDataOperation::UpdateWithSudo)
+            .then(|| (self.connection_draft.clone(), String::new()));
         self.geodata_ui = GeoDataUiState::Busy(operation);
         self.status_message_until = None;
         self.operation = CurrentOperation::ManagingGeoData {
@@ -10209,7 +10733,12 @@ impl ApplicationService {
             };
 
             let outcome = runtime.block_on(run_geodata_operation(
-                &client, &profile, &secrets, hints, operation,
+                &client,
+                &profile,
+                &secrets,
+                hints,
+                operation,
+                sudo_password.as_deref(),
             ));
             let _ = tx.send(outcome);
         });
@@ -10226,19 +10755,36 @@ impl ApplicationService {
         match rx.try_recv() {
             Ok(outcome) => {
                 self.geodata_rx = None;
+                if let Err(error) = &outcome.result
+                    && matches!(
+                        error.kind(),
+                        crate::xray::GeoDataErrorKind::SudoPasswordRequired
+                            | crate::xray::GeoDataErrorKind::SudoPasswordRejected
+                    )
+                    && self.geodata_sudo.is_some()
+                {
+                    self.geodata_ui = GeoDataUiState::AwaitingSudo {
+                        rejected: error.kind()
+                            == crate::xray::GeoDataErrorKind::SudoPasswordRejected,
+                    };
+                    self.show_status_message(error.kind().label());
+                    return;
+                }
+                self.geodata_sudo = None;
                 match outcome.result {
                     Ok(summary) => {
                         self.geodata_summary = Some(summary);
                         self.geodata_ui = GeoDataUiState::Idle;
                         let message = match outcome.operation {
-                            GeoDataOperation::Update => "GeoData updated successfully.",
+                            GeoDataOperation::Update | GeoDataOperation::UpdateWithSudo => {
+                                "GeoData updated successfully."
+                            }
                             GeoDataOperation::Refresh => "GeoData refreshed.",
                         };
                         self.show_status_message(message);
                     }
                     Err(error) => {
-                        let technical =
-                            crate::logging::redact::sanitize_detail(error.detail());
+                        let technical = crate::logging::redact::sanitize_detail(error.detail());
                         error!(
                             target: "app",
                             kind = ?error.kind(),
@@ -10257,6 +10803,7 @@ impl ApplicationService {
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
                 self.geodata_rx = None;
+                self.geodata_sudo = None;
                 if self.geodata_ui.is_busy() {
                     self.geodata_ui = GeoDataUiState::Failed {
                         kind: crate::xray::GeoDataErrorKind::CommandFailed,
@@ -10428,8 +10975,7 @@ impl ApplicationService {
                 match outcome.result {
                     Ok(payload) => self.apply_warp_success(outcome.operation, payload),
                     Err(error) => {
-                        let technical =
-                            crate::logging::redact::sanitize_detail(error.detail());
+                        let technical = crate::logging::redact::sanitize_detail(error.detail());
                         error!(
                             target: "app",
                             kind = ?error.kind(),
@@ -10620,10 +11166,7 @@ impl ApplicationService {
                     "Xray configuration was updated.\nRestart Xray to apply the change.",
                 );
             }
-            WarpOutcomePayload::Adopted {
-                summary,
-                ownership,
-            } => {
+            WarpOutcomePayload::Adopted { summary, ownership } => {
                 self.warp_summary = Some(summary);
                 self.warp_ownership = Some(ownership);
                 self.show_status_message("WARP outbound adopted.");
@@ -10652,10 +11195,7 @@ impl ApplicationService {
                     "Xray configuration was updated.\nRestart Xray to apply the change.",
                 );
             }
-            WarpOutcomePayload::Removed {
-                summary,
-                editable,
-            } => {
+            WarpOutcomePayload::Removed { summary, editable } => {
                 self.replace_loaded_editable(editable);
                 self.warp_summary = Some(summary);
                 self.warp_ownership = None;
@@ -10766,8 +11306,8 @@ impl ApplicationService {
             .editable()
             .ok_or_else(|| "Configuration not loaded.".to_owned())?
             .clone();
-        let outcome = crate::xray::update_inbound_client(&mut editable, request)
-            .map_err(|e| e.message())?;
+        let outcome =
+            crate::xray::update_inbound_client(&mut editable, request).map_err(|e| e.message())?;
         Ok(crate::xray::redacted_json_diff_bytes(
             &outcome.original_serialized,
             &outcome.serialized,
@@ -10838,11 +11378,11 @@ impl ApplicationService {
     }
 
     /// Application action: Delete Trojan client (same request as VLESS).
-    pub fn start_delete_trojan_client(
-        &mut self,
-        request: DeleteUserRequest,
-    ) -> Result<(), String> {
-        self.start_user_mutation(UserMutationKind::Delete, UserMutationRequest::Delete(request))
+    pub fn start_delete_trojan_client(&mut self, request: DeleteUserRequest) -> Result<(), String> {
+        self.start_user_mutation(
+            UserMutationKind::Delete,
+            UserMutationRequest::Delete(request),
+        )
     }
 
     /// Application action: Add Hysteria user (Wave A).
@@ -10892,7 +11432,10 @@ impl ApplicationService {
         &mut self,
         request: DeleteUserRequest,
     ) -> Result<(), String> {
-        self.start_user_mutation(UserMutationKind::Delete, UserMutationRequest::Delete(request))
+        self.start_user_mutation(
+            UserMutationKind::Delete,
+            UserMutationRequest::Delete(request),
+        )
     }
 
     fn start_user_mutation(
@@ -11684,11 +12227,7 @@ impl ApplicationService {
     /// Polls probe and stream workers for the Xray Logs page.
     pub fn poll_xray_logs(&mut self) {
         if self.xray_logs.probe_rx.is_some() {
-            let next = self
-                .xray_logs
-                .probe_rx
-                .as_ref()
-                .map(|rx| rx.try_recv());
+            let next = self.xray_logs.probe_rx.as_ref().map(|rx| rx.try_recv());
             match next {
                 Some(Ok(outcome)) => {
                     self.xray_logs.probe_rx = None;
@@ -11728,11 +12267,7 @@ impl ApplicationService {
         }
 
         loop {
-            let next = self
-                .xray_logs
-                .event_rx
-                .as_ref()
-                .map(|rx| rx.try_recv());
+            let next = self.xray_logs.event_rx.as_ref().map(|rx| rx.try_recv());
             let event = match next {
                 None => break,
                 Some(Ok(event)) => event,
@@ -12299,6 +12834,33 @@ mod tests {
     }
 
     #[test]
+    fn geodata_sudo_prompt_is_private_and_bound_to_the_connection() {
+        let mut service = service_with_temp_config("geodata-sudo");
+        fill_valid_password_profile(&mut service);
+        let (tx, rx) = mpsc::channel();
+        service.geodata_rx = Some(rx);
+        service.geodata_sudo = Some((service.connection_draft.clone(), String::new()));
+        tx.send(GeoDataOutcome {
+            operation: GeoDataOperation::UpdateWithSudo,
+            result: Err(crate::xray::GeoDataError::new(
+                crate::xray::GeoDataErrorKind::SudoPasswordRequired,
+                "password required",
+            )),
+        })
+        .unwrap();
+        service.poll_geodata();
+        assert!(service.submit_geodata_sudo().is_err());
+        *service.geodata_sudo_password_mut().unwrap() = "private-test-value".into();
+        assert!(!format!("{service:?}").contains("private-test-value"));
+        service.connection_draft.host = "other.example".into();
+        assert!(service.submit_geodata_sudo().is_err());
+        service.cancel_geodata_sudo();
+        assert!(service.geodata_sudo.is_none());
+        assert!(matches!(service.geodata_ui, GeoDataUiState::Idle));
+        let _ = fs::remove_dir_all(service.config.path().parent().unwrap());
+    }
+
+    #[test]
     fn geodata_requires_connected_ssh() {
         let mut service = service_with_temp_config("geodata-need-ssh");
         fill_valid_password_profile(&mut service);
@@ -12834,9 +13396,7 @@ mod tests {
         let uri = service
             .build_client_share_uri(0, 0)
             .expect("share uri without ephemeral Generate");
-        assert!(uri.starts_with(
-            "vless://11111111-1111-1111-1111-111111111111@203.0.113.10:443?"
-        ));
+        assert!(uri.starts_with("vless://11111111-1111-1111-1111-111111111111@203.0.113.10:443?"));
         assert!(uri.contains("security=reality"));
         assert!(uri.contains("pbk=RGhjWSrEM-rYV-nrfeDNswssqctjn8GFalDEuEcII1c"));
         assert!(uri.contains("sid=abcd"));
@@ -12892,7 +13452,10 @@ mod tests {
         )
         .expect("plain salamander is shareable");
         assert!(uri.starts_with("hy2://secret@203.0.113.10:443"), "{uri}");
-        assert!(uri.contains("obfs=salamander") && uri.contains("obfs-password=cat"), "{uri}");
+        assert!(
+            uri.contains("obfs=salamander") && uri.contains("obfs-password=cat"),
+            "{uri}"
+        );
 
         let uri = share("hy2-obfs-none", "[]").expect("no udp layers");
         assert!(!uri.contains("obfs="), "{uri}");
@@ -12903,17 +13466,35 @@ mod tests {
         );
         assert!(gecko.unwrap_err().contains("Gecko"));
 
-        let unreadable = share("hy2-obfs-unreadable", r#"[{"settings":{"password":"cat"}}]"#);
+        let unreadable = share(
+            "hy2-obfs-unreadable",
+            r#"[{"settings":{"password":"cat"}}]"#,
+        );
         assert!(unreadable.unwrap_err().contains("can't be read"));
 
         // The same reason is offered as a warning (Users page, Stream tab); the open editor draft
         // wins over disk, as in Share itself.
-        let gecko_udp = r#"[{"type":"salamander","settings":{"password":"cat","packetSize":"512-1200"}}]"#;
+        let gecko_udp =
+            r#"[{"type":"salamander","settings":{"password":"cat","packetSize":"512-1200"}}]"#;
         let mut service = loaded_service_from_json("hy2-obfs-reason", &hysteria_json(gecko_udp));
-        assert!(service.hy2_share_blocked_reason(0).expect("blocked").contains("Gecko"));
-        assert_eq!(service.editor_hy2_share_blocked_reason(), None, "no editor session");
+        assert!(
+            service
+                .hy2_share_blocked_reason(0)
+                .expect("blocked")
+                .contains("Gecko")
+        );
+        assert_eq!(
+            service.editor_hy2_share_blocked_reason(),
+            None,
+            "no editor session"
+        );
         service.begin_edit_inbound_shell(0).expect("edit session");
-        assert!(service.editor_hy2_share_blocked_reason().expect("blocked").contains("Gecko"));
+        assert!(
+            service
+                .editor_hy2_share_blocked_reason()
+                .expect("blocked")
+                .contains("Gecko")
+        );
         let session = service.inbound_editor_session_mut().expect("session");
         session.stream.finalmask_udp[0].settings = serde_json::json!({"password": "cat"});
         assert_eq!(service.editor_hy2_share_blocked_reason(), None);
@@ -12945,7 +13526,10 @@ mod tests {
         let share = |name: &str, stream: String| {
             let mut service = loaded_service_from_json(name, &vless_json(&stream));
             service.connection_draft_mut().host = "203.0.113.10".to_owned();
-            let result = (service.build_client_share_uri(0, 0), service.client_share_finalmask(0));
+            let result = (
+                service.build_client_share_uri(0, 0),
+                service.client_share_finalmask(0),
+            );
             let _ = fs::remove_dir_all(service.config.path().parent().unwrap());
             result
         };
@@ -12953,13 +13537,19 @@ mod tests {
         // RAW dials through `tcp[]`: `fragment` is dropped, `udp[]` is not the client's business.
         let (uri, copied) = share(
             "share-fm-raw",
-            format!(r#"{{"network":"raw","security":"none","finalmask":{{"tcp":{tcp},"udp":{udp}}}}}"#),
+            format!(
+                r#"{{"network":"raw","security":"none","finalmask":{{"tcp":{tcp},"udp":{udp}}}}}"#
+            ),
         );
         let uri = uri.expect("raw share");
-        let expected = serde_json::json!({"tcp": [{"type": "sudoku", "settings": {"password": "p"}}]});
+        let expected =
+            serde_json::json!({"tcp": [{"type": "sudoku", "settings": {"password": "p"}}]});
         assert_eq!(fm_of(&uri), Some(expected.clone()), "{uri}");
         let copied = copied.expect("readable").expect("client masks");
-        assert_eq!(serde_json::from_str::<serde_json::Value>(&copied.json).expect("json"), expected);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&copied.json).expect("json"),
+            expected
+        );
         assert_eq!(copied.layer_types, ["sudoku"]);
         assert!(copied.in_share_uri && copied.notes.is_empty());
 
@@ -12975,14 +13565,17 @@ mod tests {
         let uri = uri.expect("h3 share");
         assert_eq!(
             fm_of(&uri),
-            Some(serde_json::json!({"udp": [{"type": "salamander", "settings": {"password": "cat"}}]})),
+            Some(
+                serde_json::json!({"udp": [{"type": "salamander", "settings": {"password": "cat"}}]})
+            ),
             "{uri}"
         );
 
         // Only one-sided layers: no `fm`, nothing to copy.
         let (uri, copied) = share(
             "share-fm-none",
-            r#"{"network":"raw","finalmask":{"tcp":[{"type":"fragment","settings":{}}]}}"#.to_owned(),
+            r#"{"network":"raw","finalmask":{"tcp":[{"type":"fragment","settings":{}}]}}"#
+                .to_owned(),
         );
         assert_eq!(fm_of(&uri.expect("share")), None);
         assert_eq!(copied, Ok(None));
@@ -13009,10 +13602,17 @@ mod tests {
         );
         service.connection_draft_mut().host = "203.0.113.10".to_owned();
         assert!(service.build_client_share_uri(0, 0).is_err());
-        let copied = service.client_share_finalmask(0).expect("readable").expect("client masks");
+        let copied = service
+            .client_share_finalmask(0)
+            .expect("readable")
+            .expect("client masks");
         assert!(!copied.in_share_uri);
         assert_eq!(copied.layer_types, ["sudoku"]);
-        assert_eq!(service.client_share_finalmask(7), Ok(None), "no such inbound");
+        assert_eq!(
+            service.client_share_finalmask(7),
+            Ok(None),
+            "no such inbound"
+        );
         let _ = fs::remove_dir_all(service.config.path().parent().unwrap());
     }
 
@@ -13024,8 +13624,11 @@ mod tests {
         let outcome = parser.parse_single_file("/etc/xray/config.json", json);
         assert!(outcome.is_success(), "{:?}", outcome.errors());
         let root: serde_json::Value = serde_json::from_str(json).expect("json");
-        let editable =
-            EditableXrayConfig::from_single_file("/etc/xray/config.json", root, outcome.into_sections());
+        let editable = EditableXrayConfig::from_single_file(
+            "/etc/xray/config.json",
+            root,
+            outcome.into_sections(),
+        );
         let inbounds = editable.inbound_summaries();
         service.loaded_config = LoadedConfigSnapshot::Loaded {
             inbounds,
@@ -13060,14 +13663,16 @@ mod tests {
         );
 
         let entries = service
-            .preview_add_user_diff(crate::xray::AddInboundClientRequest::Vless(AddUserRequest {
-                inbound_index: 0,
-                email: "new@example.com".to_owned(),
-                id: Some("11111111-1111-1111-1111-111111111111".to_owned()),
-                flow: None,
-                level: 0,
-                reverse: None,
-            }))
+            .preview_add_user_diff(crate::xray::AddInboundClientRequest::Vless(
+                AddUserRequest {
+                    inbound_index: 0,
+                    email: "new@example.com".to_owned(),
+                    id: Some("11111111-1111-1111-1111-111111111111".to_owned()),
+                    flow: None,
+                    level: 0,
+                    reverse: None,
+                },
+            ))
             .expect("preview add");
 
         let joined = format!("{entries:?}");
@@ -13147,7 +13752,12 @@ mod tests {
         let joined = format!("{entries:?}");
         assert!(joined.contains("vless-in-renamed"));
 
-        let inbound = &service.loaded_config.editable().unwrap().sections().inbounds()[0];
+        let inbound = &service
+            .loaded_config
+            .editable()
+            .unwrap()
+            .sections()
+            .inbounds()[0];
         assert_eq!(
             inbound.value().get("tag").and_then(|v| v.as_str()),
             Some("vless-in")
@@ -13166,16 +13776,17 @@ mod tests {
             .current_source_file_bytes("/etc/xray/config.json")
             .expect("source file bytes");
         let value: serde_json::Value = serde_json::from_slice(&bytes).expect("valid json");
-        assert_eq!(
-            value["inbounds"][0]["tag"].as_str(),
-            Some("vless-in")
-        );
+        assert_eq!(value["inbounds"][0]["tag"].as_str(), Some("vless-in"));
     }
 
     #[test]
     fn current_source_file_bytes_none_when_config_not_loaded() {
         let service = service_with_temp_config("current-source-file-bytes-unloaded");
-        assert!(service.current_source_file_bytes("/etc/xray/config.json").is_none());
+        assert!(
+            service
+                .current_source_file_bytes("/etc/xray/config.json")
+                .is_none()
+        );
     }
 
     #[test]
@@ -13185,7 +13796,11 @@ mod tests {
         let mut service = service_with_outbound("backup-list-result-scoping");
         service.backup_list_target = Some("/etc/xray/config.json".to_owned());
         service.backup_list_result = Some(Ok(Vec::new()));
-        assert!(service.backup_list_result("/etc/xray/config.json").is_some());
+        assert!(
+            service
+                .backup_list_result("/etc/xray/config.json")
+                .is_some()
+        );
         assert!(service.backup_list_result("/etc/xray/other.json").is_none());
     }
 
@@ -13204,7 +13819,7 @@ mod tests {
         // Roadmap §3:126: same dry-run contract as the inbound Shell Preview (IB-L5).
         let mut service = service_with_outbound("preview-outbound-shell-add");
         service.outbound_editor_session = Some(crate::app::outbound_ops::OutboundEditorSession {
-            xdrive_editor_id:uuid::Uuid::new_v4(),
+            xdrive_editor_id: uuid::Uuid::new_v4(),
             outbound_index: usize::MAX,
             outbound_ref: None,
             general: crate::xray::OutboundGeneral {
@@ -13256,7 +13871,12 @@ mod tests {
             .expect("tag change entry");
         assert_eq!(tag_entry.after.as_deref(), Some("\"renamed\""));
 
-        let outbound = &service.loaded_config.editable().unwrap().sections().outbounds()[0];
+        let outbound = &service
+            .loaded_config
+            .editable()
+            .unwrap()
+            .sections()
+            .outbounds()[0];
         assert_eq!(
             outbound.value().get("tag").and_then(|v| v.as_str()),
             Some("direct")
@@ -13269,7 +13889,11 @@ mod tests {
         let entries = service
             .preview_duplicate_outbound_diff(0)
             .expect("preview duplicate");
-        assert!(entries.iter().any(|e| e.kind == crate::xray::JsonDiffKind::Added));
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.kind == crate::xray::JsonDiffKind::Added)
+        );
 
         assert_eq!(
             service
@@ -13297,7 +13921,12 @@ mod tests {
         let joined = format!("{entries:?}");
         assert!(joined.contains("UseIP"));
 
-        let outbound = &service.loaded_config.editable().unwrap().sections().outbounds()[0];
+        let outbound = &service
+            .loaded_config
+            .editable()
+            .unwrap()
+            .sections()
+            .outbounds()[0];
         assert!(outbound.value()["settings"].get("domainStrategy").is_none());
     }
 
@@ -13317,10 +13946,20 @@ mod tests {
         let entries = service
             .preview_duplicate_inbound_diff(0)
             .expect("preview duplicate inbound");
-        assert!(entries.iter().any(|e| e.kind == crate::xray::JsonDiffKind::Added));
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.kind == crate::xray::JsonDiffKind::Added)
+        );
 
         assert_eq!(
-            service.loaded_config.editable().unwrap().sections().inbounds().len(),
+            service
+                .loaded_config
+                .editable()
+                .unwrap()
+                .sections()
+                .inbounds()
+                .len(),
             1
         );
     }
@@ -13409,7 +14048,10 @@ mod tests {
     #[test]
     fn editor_warnings_follow_the_unsaved_draft() {
         let mut service = loaded_service_from_json("warnings-draft", KCP_IGNORED_FIELD_INBOUND);
-        assert!(service.inbound_editor_warnings().is_empty(), "no session yet");
+        assert!(
+            service.inbound_editor_warnings().is_empty(),
+            "no session yet"
+        );
 
         service.begin_edit_inbound_shell(0).expect("begin edit");
         assert_eq!(service.inbound_editor_warnings().len(), 1);
@@ -13470,7 +14112,9 @@ mod tests {
         };
 
         discover(&mut service, "26.5.9");
-        let reason = service.editor_kcp_legacy_migration_blocked_reason().expect("blocked");
+        let reason = service
+            .editor_kcp_legacy_migration_blocked_reason()
+            .expect("blocked");
         assert!(reason.contains("v26.6.1"), "{reason}");
         let before = service.inbound_editor_session().expect("session").clone();
         assert_eq!(service.migrate_editor_kcp_legacy_obfuscation(), Err(reason));
@@ -13478,12 +14122,22 @@ mod tests {
 
         discover(&mut service, "26.9.30");
         assert_eq!(service.editor_kcp_legacy_migration_blocked_reason(), None);
-        let message = service.migrate_editor_kcp_legacy_obfuscation().expect("migrated");
-        assert!(message.contains("2 mkcp-legacy layer(s)") && message.contains("Review the diff"), "{message}");
+        let message = service
+            .migrate_editor_kcp_legacy_obfuscation()
+            .expect("migrated");
+        assert!(
+            message.contains("2 mkcp-legacy layer(s)") && message.contains("Review the diff"),
+            "{message}"
+        );
         let session = service.inbound_editor_session().expect("session");
         assert!(session.dirty);
         assert!(!session.stream.kcp.has_legacy_obfuscation());
-        assert!(session.diff_preview.as_ref().is_some_and(|entries| !entries.is_empty()));
+        assert!(
+            session
+                .diff_preview
+                .as_ref()
+                .is_some_and(|entries| !entries.is_empty())
+        );
         // Nothing to migrate any more: no button, no reason.
         assert_eq!(service.editor_kcp_legacy_migration_blocked_reason(), None);
         // Only the draft changed; the loaded config still has the legacy keys.
@@ -13503,8 +14157,13 @@ mod tests {
         service.begin_edit_inbound_shell(0).expect("begin edit");
         assert_eq!(service.inbound_editor_warnings().len(), 1);
         // A layer without a type fails `apply_inbound_stream`; Save reports that error itself.
-        let stream = &mut service.inbound_editor_session_mut().expect("session").stream;
-        stream.finalmask_udp.push(crate::xray::FinalMaskLayerDraft::default());
+        let stream = &mut service
+            .inbound_editor_session_mut()
+            .expect("session")
+            .stream;
+        stream
+            .finalmask_udp
+            .push(crate::xray::FinalMaskLayerDraft::default());
         stream.write_finalmask_udp = true;
         assert!(service.inbound_editor_warnings().is_empty());
     }
@@ -13517,42 +14176,289 @@ mod tests {
         let mut service = loaded_service_from_json("freedom-final-rule-actions", json);
         let original = service.loaded_config.editable().unwrap().clone();
         service.begin_edit_outbound_shell(0).unwrap();
-        service.migrate_outbound_freedom_final_rule_delay(0).unwrap();
+        service
+            .migrate_outbound_freedom_final_rule_delay(0)
+            .unwrap();
         let session = service.outbound_editor_session().unwrap();
         let preview = format!("{:?}", session.diff_preview.as_ref().unwrap());
         assert!(preview.contains("blockDelay") && preview.contains("delay"));
         assert_eq!(service.loaded_config.editable().unwrap(), &original);
         service.cancel_outbound_editor_session();
         service.begin_edit_outbound_shell(0).unwrap();
-        let OutboundSettingsDraft::Freedom(draft) = &mut service.outbound_editor_session_mut().unwrap().settings else { panic!("Freedom expected"); };
+        let OutboundSettingsDraft::Freedom(draft) =
+            &mut service.outbound_editor_session_mut().unwrap().settings
+        else {
+            panic!("Freedom expected");
+        };
         draft.final_rules[0].action = "allow".to_owned();
-        service.remove_outbound_freedom_final_rule_block_fields(0).unwrap();
-        assert!(service.outbound_editor_session().unwrap().diff_preview.is_some());
+        service
+            .remove_outbound_freedom_final_rule_block_fields(0)
+            .unwrap();
+        assert!(
+            service
+                .outbound_editor_session()
+                .unwrap()
+                .diff_preview
+                .is_some()
+        );
         assert_eq!(service.loaded_config.editable().unwrap(), &original);
         service.cancel_outbound_editor_session();
         assert_eq!(service.loaded_config.editable().unwrap(), &original);
-        assert!(service.migrate_outbound_freedom_final_rule_delay(0).is_err());
+        assert!(
+            service
+                .migrate_outbound_freedom_final_rule_delay(0)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn freedom_migrations_are_version_gated_and_preview_only() {
+        let mut service = loaded_service_from_json(
+            "freedom-upgrade",
+            r#"{"outbounds":[
+            {"protocol":"direct","tag":"direct","settings":{"finalRules":[{"action":"block"}],"proxyProtocol":1}},
+            {"protocol":"block","tag":"deny","settings":{"response":{"type":"custom","customResponseData":"QUJD"}}}],
+            "routing":{"rules":[{"network":"tcp","outboundTag":"deny"}]}}"#,
+        );
+        let before = service.loaded_config.editable().unwrap().clone();
+        assert!(service.preview_blackhole_conversion(1).is_err());
+        service.begin_edit_outbound_shell(0).unwrap();
+        assert!(service.stage_firewall_migration().is_err());
+        assert!(service.stage_proxy_mask().is_err());
+        service.discovery = DiscoveryState::Succeeded(crate::xray::XrayInstallation {
+            operating_system: "Debian".into(),
+            architecture: "x86_64".into(),
+            init_system: crate::xray::InitSystemKind::Systemd,
+            binary_path: None,
+            version: Some("26.12.22".into()),
+            service_name: None,
+            service_state: None,
+            exec_start: None,
+            config_source: crate::xray::ConfigSource::NotFound,
+            config_readable: false,
+            config_files: vec![],
+            discovery_warnings: vec![],
+        });
+        service.stage_firewall_migration().unwrap();
+        service.stage_proxy_mask().unwrap();
+        let text = format!(
+            "{:?}",
+            service.outbound_editor_session().unwrap().diff_preview
+        );
+        assert!(text.contains("firewall") && text.contains("finalmask"));
+        service.cancel_outbound_editor_session();
+        let preview = service.preview_blackhole_conversion(1).unwrap();
+        let text = format!("{:?}", preview.entries);
+        assert!(text.contains("REDACTED") && !text.contains("QUJD") && !text.contains("routing"));
+        assert_eq!(service.loaded_config.editable(), Some(&before));
+        let _ = fs::remove_dir_all(service.config.path().parent().unwrap());
+    }
+
+    #[test]
+    fn endpoint_preview_is_redacted_and_rejects_stale_confirmation() {
+        let mut service = loaded_service_from_json(
+            "endpoint-preview",
+            r#"{
+          "outbounds":[{"protocol":"socks","tag":"proxy","settings":{"future":null,
+          "servers":[{"address":"127.0.0.1","port":1080,"users":[{"user":"test","pass":"private-password"}]}]}}],
+          "routing":{"rules":[{"type":"field","outboundTag":"proxy","network":"tcp"}]}}"#,
+        );
+        let before = service.loaded_config.editable().unwrap().clone();
+        let mut preview = service.preview_endpoint_migration(0).unwrap();
+        assert_eq!(preview.key, "servers");
+        let text = format!("{:?}", preview.entries);
+        assert!(text.contains("REDACTED") && !text.contains("private-password"));
+        assert!(!text.contains("routing") && !text.contains("future"));
+        assert_eq!(service.loaded_config.editable(), Some(&before));
+        let (flat, fingerprint) = service.endpoint_replacement(0).unwrap();
+        let mut copy = before.clone();
+        let outcome = crate::xray::replace_outbound_raw_json(
+            &mut copy,
+            crate::xray::ReplaceOutboundRawJsonRequest {
+                outbound_index: 0,
+                expected_fingerprint: Some(fingerprint),
+                new_value: flat,
+            },
+        )
+        .unwrap();
+        let after: serde_json::Value = serde_json::from_slice(&outcome.serialized).unwrap();
+        assert_eq!(after["routing"]["rules"][0]["outboundTag"], "proxy");
+        assert_eq!(after["outbounds"][0]["tag"], "proxy");
+        assert_eq!(
+            after["outbounds"][0]["settings"]["pass"],
+            "private-password"
+        );
+        assert!(after["outbounds"][0]["settings"].get("servers").is_none());
+        assert_eq!(
+            after["outbounds"][0]["settings"].get("future"),
+            Some(&serde_json::Value::Null)
+        );
+        preview.fingerprint.push('x');
+        assert!(
+            service
+                .start_endpoint_migration(&preview)
+                .unwrap_err()
+                .contains("changed")
+        );
+        assert_eq!(service.loaded_config.editable(), Some(&before));
+        let _ = fs::remove_dir_all(service.config.path().parent().unwrap());
+    }
+
+    #[test]
+    fn preflight_uses_selected_version_without_changing_editor() {
+        let mut service = loaded_service_from_json(
+            "release-report",
+            r#"{"reverse":{},"outbounds":[{"tag":"proxy","protocol":"trojan","settings":{"servers":[{"address":"127.0.0.1","port":443,"password":"test"}]}}]}"#,
+        );
+        let before = service.loaded_config.editable().unwrap().clone();
+        assert!(service.core_compatibility_messages(false)[0].contains("unknown"));
+        let path = feldjaeger_ssh::RemotePath::new("/etc/xray/config.json").unwrap();
+        service.discovery = DiscoveryState::Succeeded(crate::xray::XrayInstallation {
+            operating_system: "Debian".into(),
+            architecture: "x86_64".into(),
+            init_system: crate::xray::InitSystemKind::Systemd,
+            binary_path: Some(feldjaeger_ssh::RemotePath::new("/usr/local/bin/xray").unwrap()),
+            version: Some("26.10.31".into()),
+            service_name: Some("xray.service".into()),
+            service_state: None,
+            exec_start: None,
+            config_source: crate::xray::ConfigSource::SingleFile(path.clone()),
+            config_readable: true,
+            config_files: vec![path],
+            discovery_warnings: Vec::new(),
+        });
+        service.available_versions.stable = Some("26.11.9".into());
+        service.available_versions.beta = Some("26.12.22".into());
+        service.set_install_channel(crate::xray::InstallChannel::Stable);
+        assert!(!service.release_report(true).0);
+        assert!(service.xray_management_page_model().can_update);
+        service.set_install_channel(crate::xray::InstallChannel::Beta);
+        assert!(service.release_report(true).0);
+        assert!(!service.xray_management_page_model().can_update);
+        assert!(service.core_compatibility_messages(false).is_empty());
+        assert!(service.preview_duplicate_outbound_diff(0).is_ok());
+        if let DiscoveryState::Succeeded(installation) = &mut service.discovery {
+            installation.version = Some("26.12.22".into());
+        }
+        assert!(service.preview_duplicate_outbound_diff(0).is_err());
+        assert!(service.outbound_duplicate_requires_migration(0));
+
+        assert_eq!(service.loaded_config.editable(), Some(&before));
+        service.loaded_config = LoadedConfigSnapshot::NotLoaded;
+        assert!(service.core_compatibility_messages(true)[0].contains("not loaded"));
+        let _ = fs::remove_dir_all(service.config.path().parent().unwrap());
+    }
+
+    #[test]
+    fn multiplex_migration_stages_only_the_requested_change() {
+        use crate::app::MuxMigration;
+        let mut service = loaded_service_from_json(
+            "multiplex-stage",
+            r#"{
+          "outbounds":[{"protocol":"vless","tag":"proxy","settings":{
+            "address":"127.0.0.1","port":443,"id":"27848739-7e62-4138-9fd3-098a63964b6b","encryption":"none","future":1},
+            "mux":{"enabled":true,"concurrency":8,"xudpConcurrency":14}}]}"#,
+        );
+        let before = service.loaded_config.editable().unwrap().clone();
+        service.begin_edit_outbound_shell(0).unwrap();
+        service
+            .stage_mux_migration(MuxMigration::FromNovember)
+            .unwrap();
+        let prepared = service.outbound_editor_session().unwrap().clone();
+        let crate::xray::OutboundSettingsDraft::Vless(v) = &prepared.settings else {
+            panic!("VLESS")
+        };
+        assert_eq!(v.multiplex.values().unwrap(), [128, 14, 1024, 1024]);
+        assert!(!v.remove_legacy_mux);
+        assert!(
+            prepared
+                .diff_preview
+                .as_ref()
+                .unwrap()
+                .iter()
+                .all(|d| d.path.contains("multiplex"))
+        );
+        assert!(
+            service
+                .stage_mux_migration(MuxMigration::FromEarlier)
+                .is_err()
+        );
+        assert_eq!(service.outbound_editor_session(), Some(&prepared));
+        service.discovery = DiscoveryState::Succeeded(crate::xray::XrayInstallation {
+            operating_system: "Debian".into(),
+            architecture: "x86_64".into(),
+            init_system: crate::xray::InitSystemKind::Systemd,
+            binary_path: None,
+            version: Some("26.12.22".into()),
+            service_name: None,
+            service_state: None,
+            exec_start: None,
+            config_source: crate::xray::ConfigSource::NotFound,
+            config_readable: false,
+            config_files: vec![],
+            discovery_warnings: vec![],
+        });
+        service
+            .stage_mux_migration(MuxMigration::RemoveLegacy)
+            .unwrap();
+        let edit = service.outbound_editor_session().unwrap();
+        assert!(
+            edit.diff_preview
+                .as_ref()
+                .unwrap()
+                .iter()
+                .any(|d| d.path.ends_with(".mux"))
+        );
+        assert!(service.multiplex_view().unwrap().removing);
+        assert!(
+            service
+                .stage_mux_migration(MuxMigration::RemoveLegacy)
+                .is_err()
+        );
+        service.cancel_outbound_editor_session();
+        assert_eq!(service.loaded_config.editable(), Some(&before));
+        service.begin_edit_outbound_shell(0).unwrap();
+        service
+            .stage_mux_migration(MuxMigration::FromEarlier)
+            .unwrap();
+        let crate::xray::OutboundSettingsDraft::Vless(v) =
+            &service.outbound_editor_session().unwrap().settings
+        else {
+            panic!("VLESS")
+        };
+        assert_eq!(v.multiplex.values().unwrap(), [8, 14, 128, 128]);
+        assert!(v.remove_legacy_mux);
+        let _ = fs::remove_dir_all(service.config.path().parent().unwrap());
     }
 
     #[test]
     fn mux_presentation_uses_discovery_without_changing_editor_or_loaded_config() {
-        let mut service = loaded_service_from_json("mux-core-behavior", r#"{
+        let mut service = loaded_service_from_json(
+            "mux-core-behavior",
+            r#"{
             "outbounds": [{"protocol":"socks", "tag":"local", "settings":{
                 "address":"127.0.0.1", "port":1080},
                 "mux":{"enabled":true,"concurrency":8,"future":true}}]
-        }"#);
+        }"#,
+        );
         service.begin_edit_outbound_shell(0).expect("edit");
         let before = service.outbound_editor_session().unwrap().clone();
         let loaded = service.loaded_config.editable().unwrap().clone();
         assert!(!service.outbound_mux_behavior().version_known);
         for (version, effective, reuse) in [("26.10.31", 8, 128), ("26.11.9", 128, 1024)] {
             service.discovery = DiscoveryState::Succeeded(crate::xray::XrayInstallation {
-                operating_system: "Debian".to_owned(), architecture: "x86_64".to_owned(),
+                operating_system: "Debian".to_owned(),
+                architecture: "x86_64".to_owned(),
                 init_system: crate::xray::InitSystemKind::Systemd,
-                binary_path: None, version: Some(version.to_owned()), service_name: None,
-                service_state: None, exec_start: None,
-                config_source: crate::xray::ConfigSource::NotFound, config_readable: false,
-                config_files: Vec::new(), discovery_warnings: Vec::new(),
+                binary_path: None,
+                version: Some(version.to_owned()),
+                service_name: None,
+                service_state: None,
+                exec_start: None,
+                config_source: crate::xray::ConfigSource::NotFound,
+                config_readable: false,
+                config_files: Vec::new(),
+                discovery_warnings: Vec::new(),
             });
             let behavior = service.outbound_mux_behavior();
             assert!(behavior.version_known);
@@ -13565,10 +14471,12 @@ mod tests {
     }
 
     fn xdrive_editor_root() -> serde_json::Value {
-        let pair=crate::xray::parse_vlessenc_stdout(include_str!("../xray/remote_cli/fixtures/vlessenc.stdout.txt"));
+        let pair = crate::xray::parse_vlessenc_stdout(include_str!(
+            "../xray/remote_cli/fixtures/vlessenc.stdout.txt"
+        ));
         // Fixture lives under src/xray, alongside the official generation parser.
-        let pair=pair.unwrap().x25519;
-        let storage=serde_json::json!({"service":"google-drive","remoteFolder":"folder-id",
+        let pair = pair.unwrap().x25519;
+        let storage = serde_json::json!({"service":"google-drive","remoteFolder":"folder-id",
             "secrets":["client-canary","secret-canary","refresh-canary"],"eagerWindowMs":0,"future":{"keep":true}});
         serde_json::json!({"inbounds":[{"tag":"drive-in","protocol":"vless","port":443,
             "settings":{"decryption":pair.decryption,"clients":[{"id":"b5cef9a0-8321-47f4-9909-d72ba3d37d94"}]},
@@ -13580,111 +14488,311 @@ mod tests {
 
     #[test]
     fn xdrive_forms_open_without_changes_and_cancel_preserves_all_config() {
-        use super::super::XdriveEditorSide::{Inbound,Outbound};
-        let root=xdrive_editor_root();let mut service=loaded_service_from_json("xdrive-open",&root.to_string());
-        let original=service.loaded_config.editable().unwrap().clone();
-        service.begin_edit_inbound_shell(0).unwrap();service.begin_edit_outbound_shell(0).unwrap();
-        let inbound=service.inbound_editor_session().unwrap().clone();let outbound=service.outbound_editor_session().unwrap().clone();
-        for side in [Inbound,Outbound]{let view=service.xdrive_editor_view(side).unwrap();assert!(view.editable);assert!(view.problem.is_none());}
-        let context=egui::Context::default();
-        for side in [Inbound,Outbound]{for _ in 0..2 {
-            let output=context.run_ui(egui::RawInput::default(),|ui|crate::gui::render_xdrive_for_test(ui,&mut service,side));
-            let drawn=format!("{:?}",output.shapes);
-            for secret in ["client-canary","secret-canary","refresh-canary"]{assert!(!drawn.contains(secret));}
-            output.drop_without_applying_deltas();
-        }}
-        assert_eq!(service.inbound_editor_session(),Some(&inbound));assert_eq!(service.outbound_editor_session(),Some(&outbound));
-        service.preview_inbound_shell_diff().unwrap();service.preview_outbound_shell_diff().unwrap();
-        assert!(service.inbound_editor_session().unwrap().diff_preview.as_ref().unwrap().is_empty());
-        assert!(service.outbound_editor_session().unwrap().diff_preview.as_ref().unwrap().is_empty());
-        service.set_xdrive_field(Inbound,"secret1","new-secret-canary".to_owned()).unwrap();
-        assert!(service.inbound_editor_session().unwrap().dirty);
-        assert_eq!(service.inbound_editor_session().unwrap().stream.xdrive.secrets.as_ref().unwrap()[2],"refresh-canary");
-        service.cancel_inbound_editor_session();service.cancel_outbound_editor_session();
-        assert_eq!(service.loaded_config.editable(),Some(&original));
+        use super::super::XdriveEditorSide::{Inbound, Outbound};
+        let root = xdrive_editor_root();
+        let mut service = loaded_service_from_json("xdrive-open", &root.to_string());
+        let original = service.loaded_config.editable().unwrap().clone();
         service.begin_edit_inbound_shell(0).unwrap();
-        assert_ne!(service.inbound_editor_session().unwrap().xdrive_editor_id,inbound.xdrive_editor_id,"new session resets reveal state");
-        let _=fs::remove_dir_all(service.config.path().parent().unwrap());
+        service.begin_edit_outbound_shell(0).unwrap();
+        let inbound = service.inbound_editor_session().unwrap().clone();
+        let outbound = service.outbound_editor_session().unwrap().clone();
+        for side in [Inbound, Outbound] {
+            let view = service.xdrive_editor_view(side).unwrap();
+            assert!(view.editable);
+            assert!(view.problem.is_none());
+        }
+        let context = egui::Context::default();
+        for side in [Inbound, Outbound] {
+            for _ in 0..2 {
+                let output = context.run_ui(egui::RawInput::default(), |ui| {
+                    crate::gui::render_xdrive_for_test(ui, &mut service, side)
+                });
+                let drawn = format!("{:?}", output.shapes);
+                for secret in ["client-canary", "secret-canary", "refresh-canary"] {
+                    assert!(!drawn.contains(secret));
+                }
+                output.drop_without_applying_deltas();
+            }
+        }
+        assert_eq!(service.inbound_editor_session(), Some(&inbound));
+        assert_eq!(service.outbound_editor_session(), Some(&outbound));
+        service.preview_inbound_shell_diff().unwrap();
+        service.preview_outbound_shell_diff().unwrap();
+        assert!(
+            service
+                .inbound_editor_session()
+                .unwrap()
+                .diff_preview
+                .as_ref()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            service
+                .outbound_editor_session()
+                .unwrap()
+                .diff_preview
+                .as_ref()
+                .unwrap()
+                .is_empty()
+        );
+        service
+            .set_xdrive_field(Inbound, "secret1", "new-secret-canary".to_owned())
+            .unwrap();
+        assert!(service.inbound_editor_session().unwrap().dirty);
+        assert_eq!(
+            service
+                .inbound_editor_session()
+                .unwrap()
+                .stream
+                .xdrive
+                .secrets
+                .as_ref()
+                .unwrap()[2],
+            "refresh-canary"
+        );
+        service.cancel_inbound_editor_session();
+        service.cancel_outbound_editor_session();
+        assert_eq!(service.loaded_config.editable(), Some(&original));
+        service.begin_edit_inbound_shell(0).unwrap();
+        assert_ne!(
+            service.inbound_editor_session().unwrap().xdrive_editor_id,
+            inbound.xdrive_editor_id,
+            "new session resets reveal state"
+        );
+        let _ = fs::remove_dir_all(service.config.path().parent().unwrap());
     }
 
     #[test]
     fn xdrive_template_and_numeric_text_keep_invalid_input_but_block_preview() {
         use super::super::XdriveEditorSide::Outbound;
-        let root=xdrive_editor_root();let mut service=loaded_service_from_json("xdrive-template",&root.to_string());
+        let root = xdrive_editor_root();
+        let mut service = loaded_service_from_json("xdrive-template", &root.to_string());
         service.begin_edit_outbound_shell(0).unwrap();
-        service.set_xdrive_field(Outbound,"segmentBytes","4294967296".to_owned()).unwrap();
+        service
+            .set_xdrive_field(Outbound, "segmentBytes", "4294967296".to_owned())
+            .unwrap();
         assert!(service.preview_outbound_shell_diff().is_err());
-        assert_eq!(service.xdrive_editor_view(Outbound).unwrap().fields.iter().find(|f|f.id=="segmentBytes").unwrap().text,"4294967296");
-        service.set_xdrive_field(Outbound,"segmentBytes","0".to_owned()).unwrap();
-        service.set_xdrive_field(Outbound,"service","template".to_owned()).unwrap();
-        service.set_xdrive_field(Outbound,"template","{invalid-secret-canary".to_owned()).unwrap();
+        assert_eq!(
+            service
+                .xdrive_editor_view(Outbound)
+                .unwrap()
+                .fields
+                .iter()
+                .find(|f| f.id == "segmentBytes")
+                .unwrap()
+                .text,
+            "4294967296"
+        );
+        service
+            .set_xdrive_field(Outbound, "segmentBytes", "0".to_owned())
+            .unwrap();
+        service
+            .set_xdrive_field(Outbound, "service", "template".to_owned())
+            .unwrap();
+        service
+            .set_xdrive_field(Outbound, "template", "{invalid-secret-canary".to_owned())
+            .unwrap();
         assert!(service.preview_outbound_shell_diff().is_err());
-        assert_eq!(service.xdrive_editor_view(Outbound).unwrap().template.as_deref(),Some("{invalid-secret-canary"));
-        assert!(!service.xdrive_editor_view(Outbound).unwrap().problem.unwrap().contains("invalid-secret-canary"));
-        service.set_xdrive_field(Outbound,"template",r#"{"get":{"headers":{"X-Custom-Key":"template-secret-canary"}}}"#.to_owned()).unwrap();
+        assert_eq!(
+            service
+                .xdrive_editor_view(Outbound)
+                .unwrap()
+                .template
+                .as_deref(),
+            Some("{invalid-secret-canary")
+        );
+        assert!(
+            !service
+                .xdrive_editor_view(Outbound)
+                .unwrap()
+                .problem
+                .unwrap()
+                .contains("invalid-secret-canary")
+        );
+        service
+            .set_xdrive_field(
+                Outbound,
+                "template",
+                r#"{"get":{"headers":{"X-Custom-Key":"template-secret-canary"}}}"#.to_owned(),
+            )
+            .unwrap();
         service.preview_outbound_shell_diff().unwrap();
-        let diff=format!("{:?}",service.outbound_editor_session().unwrap().diff_preview);
-        assert!(!diff.contains("template-secret-canary"));assert!(diff.contains("REDACTED"));
-        let context=egui::Context::default();
-        let output=context.run_ui(egui::RawInput::default(),|ui|crate::gui::render_xdrive_for_test(ui,&mut service,Outbound));
-        assert!(!format!("{:?}",output.shapes).contains("template-secret-canary"));
+        let diff = format!(
+            "{:?}",
+            service.outbound_editor_session().unwrap().diff_preview
+        );
+        assert!(!diff.contains("template-secret-canary"));
+        assert!(diff.contains("REDACTED"));
+        let context = egui::Context::default();
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            crate::gui::render_xdrive_for_test(ui, &mut service, Outbound)
+        });
+        assert!(!format!("{:?}", output.shapes).contains("template-secret-canary"));
         output.drop_without_applying_deltas();
-        assert!(service.outbound_editor_session().unwrap().stream.xdrive.extras.contains_key("future"));
-        let _=fs::remove_dir_all(service.config.path().parent().unwrap());
+        assert!(
+            service
+                .outbound_editor_session()
+                .unwrap()
+                .stream
+                .xdrive
+                .extras
+                .contains_key("future")
+        );
+        let _ = fs::remove_dir_all(service.config.path().parent().unwrap());
     }
 
     #[test]
     fn xdrive_preset_is_explicit_and_never_replaces_existing_storage() {
-        use super::super::XdriveEditorSide::{Inbound,Outbound};
-        let mut root=xdrive_editor_root();
-        for key in ["inbounds","outbounds"]{let s=root[key][0]["streamSettings"].as_object_mut().unwrap();s.remove("xdriveSettings");s.remove("tlsSettings");s.insert("network".to_owned(),serde_json::json!("tcp"));s.insert("security".to_owned(),serde_json::json!("none"));}
-        let mut service=loaded_service_from_json("xdrive-preset",&root.to_string());
-        service.begin_edit_inbound_shell(0).unwrap();service.begin_edit_outbound_shell(0).unwrap();
-        service.inbound_editor_session_mut().unwrap().stream.method=Some(crate::xray::StreamMethod::Xdrive);
-        service.outbound_editor_session_mut().unwrap().stream.select_transport(crate::xray::OutboundTransport::Xdrive);
-        for side in [Inbound,Outbound]{
+        use super::super::XdriveEditorSide::{Inbound, Outbound};
+        let mut root = xdrive_editor_root();
+        for key in ["inbounds", "outbounds"] {
+            let s = root[key][0]["streamSettings"].as_object_mut().unwrap();
+            s.remove("xdriveSettings");
+            s.remove("tlsSettings");
+            s.insert("network".to_owned(), serde_json::json!("tcp"));
+            s.insert("security".to_owned(), serde_json::json!("none"));
+        }
+        let mut service = loaded_service_from_json("xdrive-preset", &root.to_string());
+        service.begin_edit_inbound_shell(0).unwrap();
+        service.begin_edit_outbound_shell(0).unwrap();
+        service.inbound_editor_session_mut().unwrap().stream.method =
+            Some(crate::xray::StreamMethod::Xdrive);
+        service
+            .outbound_editor_session_mut()
+            .unwrap()
+            .stream
+            .select_transport(crate::xray::OutboundTransport::Xdrive);
+        for side in [Inbound, Outbound] {
             service.apply_xdrive_google_preset(side).unwrap();
-            let fields=service.xdrive_editor_view(side).unwrap().fields;
-            assert_eq!(fields.iter().find(|f|f.id=="eagerWindowMs").unwrap().text,"10000");
-            for (id,text) in [("remoteFolder","new-folder"),("secret0","a"),("secret1","b"),("secret2","c")]{service.set_xdrive_field(side,id,text.to_owned()).unwrap();}
+            let fields = service.xdrive_editor_view(side).unwrap().fields;
+            assert_eq!(
+                fields
+                    .iter()
+                    .find(|f| f.id == "eagerWindowMs")
+                    .unwrap()
+                    .text,
+                "10000"
+            );
+            for (id, text) in [
+                ("remoteFolder", "new-folder"),
+                ("secret0", "a"),
+                ("secret1", "b"),
+                ("secret2", "c"),
+            ] {
+                service.set_xdrive_field(side, id, text.to_owned()).unwrap();
+            }
             assert!(service.apply_xdrive_google_preset(side).is_err());
         }
-        service.preview_inbound_shell_diff().unwrap();service.preview_outbound_shell_diff().unwrap();
-        assert_eq!(service.inbound_editor_session().unwrap().stream.xdrive_security.tls.alpn,["h2"]);
-        assert!(service.outbound_editor_session().unwrap().general.mux.as_ref().unwrap().enabled);
-        assert_eq!(service.loaded_config.editable().unwrap().sections().inbounds()[0].value()["streamSettings"]["network"],"tcp");
-        let _=fs::remove_dir_all(service.config.path().parent().unwrap());
+        service.preview_inbound_shell_diff().unwrap();
+        service.preview_outbound_shell_diff().unwrap();
+        assert_eq!(
+            service
+                .inbound_editor_session()
+                .unwrap()
+                .stream
+                .xdrive_security
+                .tls
+                .alpn,
+            ["h2"]
+        );
+        assert!(
+            service
+                .outbound_editor_session()
+                .unwrap()
+                .general
+                .mux
+                .as_ref()
+                .unwrap()
+                .enabled
+        );
+        assert_eq!(
+            service
+                .loaded_config
+                .editable()
+                .unwrap()
+                .sections()
+                .inbounds()[0]
+                .value()["streamSettings"]["network"],
+            "tcp"
+        );
+        let _ = fs::remove_dir_all(service.config.path().parent().unwrap());
     }
 
     #[test]
     fn xdrive_share_is_disabled_before_resolving_certificates_or_generation_material() {
-        let root=xdrive_editor_root();let mut service=loaded_service_from_json("xdrive-share",&root.to_string());
+        let root = xdrive_editor_root();
+        let mut service = loaded_service_from_json("xdrive-share", &root.to_string());
         assert!(service.inbound_xdrive_share_blocked_reason(0).is_some());
-        assert!(service.build_client_share_uri(0,0).unwrap_err().contains("no official format"));
+        assert!(
+            service
+                .build_client_share_uri(0, 0)
+                .unwrap_err()
+                .contains("no official format")
+        );
         service.begin_edit_inbound_shell(0).unwrap();
-        assert!(service.build_client_share_uri(0,0).unwrap_err().contains("no official format"));
-        let _=fs::remove_dir_all(service.config.path().parent().unwrap());
+        assert!(
+            service
+                .build_client_share_uri(0, 0)
+                .unwrap_err()
+                .contains("no official format")
+        );
+        let _ = fs::remove_dir_all(service.config.path().parent().unwrap());
     }
 
     #[test]
     fn xdrive_s3_and_xmux_fields_preserve_credentials_and_validate_conflicts() {
         use super::super::XdriveEditorSide::Outbound;
-        let root=xdrive_editor_root();let mut service=loaded_service_from_json("xdrive-s3-fields",&root.to_string());
+        let root = xdrive_editor_root();
+        let mut service = loaded_service_from_json("xdrive-s3-fields", &root.to_string());
         service.begin_edit_outbound_shell(0).unwrap();
-        for (field,text) in [("service","s3"),("s3.endpoint","https://s3.example.com/base"),("s3.region","us-east-1"),
-            ("s3.bucket","bucket"),("s3.pathStyle","false"),("secret0","access-id"),("xmux.maxConnections","1"),("xmux.maxConcurrency","1")] {
-            service.set_xdrive_field(Outbound,field,text.to_owned()).unwrap();
+        for (field, text) in [
+            ("service", "s3"),
+            ("s3.endpoint", "https://s3.example.com/base"),
+            ("s3.region", "us-east-1"),
+            ("s3.bucket", "bucket"),
+            ("s3.pathStyle", "false"),
+            ("secret0", "access-id"),
+            ("xmux.maxConnections", "1"),
+            ("xmux.maxConcurrency", "1"),
+        ] {
+            service
+                .set_xdrive_field(Outbound, field, text.to_owned())
+                .unwrap();
         }
         assert!(service.preview_outbound_shell_diff().is_err());
-        service.set_xdrive_field(Outbound,"xmux.maxConcurrency",String::new()).unwrap();
+        service
+            .set_xdrive_field(Outbound, "xmux.maxConcurrency", String::new())
+            .unwrap();
         service.preview_outbound_shell_diff().unwrap();
-        let settings=&service.outbound_editor_session().unwrap().stream.xdrive;
-        assert_eq!(settings.secrets.as_ref().unwrap(),&["access-id","secret-canary","refresh-canary"]);
-        assert_eq!(settings.s3.as_ref().unwrap().path_style,Some(false));
-        service.set_xdrive_field(Outbound,"service","local".to_owned()).unwrap();
-        assert!(service.outbound_editor_session().unwrap().stream.xdrive.s3.is_some());
-        assert!(service.outbound_editor_session().unwrap().stream.xdrive.extras.contains_key("future"));
-        let _=fs::remove_dir_all(service.config.path().parent().unwrap());
+        let settings = &service.outbound_editor_session().unwrap().stream.xdrive;
+        assert_eq!(
+            settings.secrets.as_ref().unwrap(),
+            &["access-id", "secret-canary", "refresh-canary"]
+        );
+        assert_eq!(settings.s3.as_ref().unwrap().path_style, Some(false));
+        service
+            .set_xdrive_field(Outbound, "service", "local".to_owned())
+            .unwrap();
+        assert!(
+            service
+                .outbound_editor_session()
+                .unwrap()
+                .stream
+                .xdrive
+                .s3
+                .is_some()
+        );
+        assert!(
+            service
+                .outbound_editor_session()
+                .unwrap()
+                .stream
+                .xdrive
+                .extras
+                .contains_key("future")
+        );
+        let _ = fs::remove_dir_all(service.config.path().parent().unwrap());
     }
 
     const LEGACY_FREEDOM_OUTBOUND: &str = r#"{
@@ -13707,7 +14815,10 @@ mod tests {
             crate::xray::CompatibilityWarningId::FreedomSettingsDomainStrategyIgnored
         );
         assert!(service.outbound_warnings_at(5).is_empty());
-        assert!(service.outbound_editor_warnings().is_empty(), "no session yet");
+        assert!(
+            service.outbound_editor_warnings().is_empty(),
+            "no session yet"
+        );
         assert!(service.migrate_outbound_legacy_domain_strategy().is_err());
 
         service.begin_edit_outbound_shell(0).expect("edit session");
@@ -13723,10 +14834,17 @@ mod tests {
             panic!("freedom draft expected");
         };
         assert!(draft.remove_legacy_domain_strategy);
-        assert_eq!(session.stream.sockopt.domain_strategy, "UseIPv4", "lands in the socket options draft");
+        assert_eq!(
+            session.stream.sockopt.domain_strategy, "UseIPv4",
+            "lands in the socket options draft"
+        );
         let preview = format!("{:?}", session.diff_preview.as_ref().expect("preview"));
         assert!(preview.contains("sockopt"), "{preview}");
-        assert_eq!(service.outbound_warnings_at(0).len(), 1, "nothing saved yet");
+        assert_eq!(
+            service.outbound_warnings_at(0).len(),
+            1,
+            "nothing saved yet"
+        );
         assert!(
             service.migrate_outbound_legacy_domain_strategy().is_err(),
             "second migration is a no-op"

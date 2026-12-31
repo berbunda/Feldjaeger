@@ -57,9 +57,7 @@ where
                 detail = %crate::logging::redact::sanitize_detail(error.message().as_str()),
                 "Xray env settings validation failed"
             );
-            return EnvSettingsMutationOutcome {
-                result: Err(error),
-            };
+            return EnvSettingsMutationOutcome { result: Err(error) };
         }
     };
 
@@ -100,9 +98,7 @@ where
                 result: Ok(EnvSettingsMutationSuccess { editable }),
             }
         }
-        Err(error) => EnvSettingsMutationOutcome {
-            result: Err(error),
-        },
+        Err(error) => EnvSettingsMutationOutcome { result: Err(error) },
     }
 }
 

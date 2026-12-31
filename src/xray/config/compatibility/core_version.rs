@@ -24,8 +24,13 @@ pub struct XrayCoreVersion {
 }
 
 impl XrayCoreVersion {
+    pub const YEAR_END: Self = Self::new(26, 12, 31);
     pub const fn new(major: u64, minor: u64, patch: u64) -> Self {
-        Self { major, minor, patch }
+        Self {
+            major,
+            minor,
+            patch,
+        }
     }
 
     /// Loose parse of the Discovery version string: `"26.9.30"`, `"v26.9.30"`, `"Xray 26.9.30 (…)"`.
@@ -48,7 +53,21 @@ impl fmt::Display for XrayCoreVersion {
 }
 
 /// The Xray-core release Feldjäger is developed and verified against (shown in the About dialog).
-pub const BASELINE_XRAY_CORE: XrayCoreVersion = XrayCoreVersion::new(26, 11, 9);
+pub const BASELINE_XRAY_CORE: XrayCoreVersion = XrayCoreVersion::YEAR_END;
+
+pub(crate) const DECEMBER_RELEASE: XrayCoreVersion = XrayCoreVersion::new(26, 12, 22);
+
+/// Effect of a release boundary on an existing configuration.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReleaseEffect {
+    Introduced,
+    Deprecated,
+    Ignored,
+    Removed,
+    PeerChange,
+    Invalid,
+    Caution,
+}
 
 /// A config feature (or a schema change) that appeared in a specific Xray-core release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -132,6 +151,10 @@ pub enum CoreFeature {
     Chrome155Fingerprint,
     /// Public XDRIVE beta and its transport constraints (#7352).
     XdriveBeta,
+    /// VLESS and VMess protocol-level Multiplex.
+    ProtocolMultiplex,
+    FreedomFirewall,
+    ProxyProtocolMask,
 }
 
 /// The table of Roadmap §2.6 stage 0.7, oldest first.
@@ -162,6 +185,9 @@ pub const CORE_FEATURES: &[CoreFeature] = &[
     CoreFeature::TunWfpLeakSelectors,
     CoreFeature::Chrome155Fingerprint,
     CoreFeature::XdriveBeta,
+    CoreFeature::ProtocolMultiplex,
+    CoreFeature::FreedomFirewall,
+    CoreFeature::ProxyProtocolMask,
 ];
 
 impl CoreFeature {
@@ -171,6 +197,9 @@ impl CoreFeature {
             Self::KcpHeaderSeedRemoved => XrayCoreVersion::new(26, 1, 31),
             Self::MkcpLegacyMask => XrayCoreVersion::new(26, 6, 1),
             Self::KcpConfigSlimmed => XrayCoreVersion::new(26, 9, 9),
+            Self::ProtocolMultiplex | Self::FreedomFirewall | Self::ProxyProtocolMask => {
+                DECEMBER_RELEASE
+            }
             Self::XmcTcpMask => XrayCoreVersion::new(26, 7, 11),
             Self::PlaintextOutboundForbidden => XrayCoreVersion::new(26, 7, 11),
             Self::XmcProfilesSchema => XrayCoreVersion::new(26, 7, 28),
@@ -191,7 +220,9 @@ impl CoreFeature {
             Self::FinalMaskFilter => XrayCoreVersion::new(26, 10, 21),
             Self::TunWfpBlockLeakPorts => XrayCoreVersion::new(26, 10, 31),
             Self::FreedomFinalRuleDelayAndLogLevel => XrayCoreVersion::new(26, 11, 9),
-            Self::TunWfpLeakSelectors | Self::Chrome155Fingerprint | Self::XdriveBeta => XrayCoreVersion::new(26, 11, 9),
+            Self::TunWfpLeakSelectors | Self::Chrome155Fingerprint | Self::XdriveBeta => {
+                XrayCoreVersion::new(26, 11, 9)
+            }
         }
     }
 
@@ -224,37 +255,62 @@ impl CoreFeature {
             Self::TunWfpLeakSelectors => 7315,
             Self::Chrome155Fingerprint => 7135,
             Self::XdriveBeta => 7352,
+            Self::ProtocolMultiplex => 4231,
+            Self::FreedomFirewall | Self::ProxyProtocolMask => 7281,
         }
     }
 
     /// What the config uses, as the user sees it in JSON.
     pub const fn label(self) -> &'static str {
         match self {
-            Self::KcpHeaderSeedRemoved => "mKCP obfuscation in finalmask (kcpSettings.header / seed removed)",
+            Self::KcpHeaderSeedRemoved => {
+                "mKCP obfuscation in finalmask (kcpSettings.header / seed removed)"
+            }
             Self::MkcpLegacyMask => "`mkcp-legacy` UDP mask",
             Self::KcpConfigSlimmed => "slimmed kcpSettings (legacy keys ignored)",
             Self::XmcTcpMask => "`xmc` TCP mask",
-            Self::PlaintextOutboundForbidden => "unencrypted VLESS / Trojan outbounds only to private addresses",
+            Self::PlaintextOutboundForbidden => {
+                "unencrypted VLESS / Trojan outbounds only to private addresses"
+            }
             Self::XmcProfilesSchema => "`xmc` profiles[] (signed Minecraft profiles)",
-            Self::OutboundProxySettingsRemoved => "outbound chaining via `sockopt.dialerProxy` only (`proxySettings` removed)",
-            Self::FreedomAddressPortStrategyForbidden => "Freedom without `sockopt.addressPortStrategy`",
+            Self::OutboundProxySettingsRemoved => {
+                "outbound chaining via `sockopt.dialerProxy` only (`proxySettings` removed)"
+            }
+            Self::FreedomAddressPortStrategyForbidden => {
+                "Freedom without `sockopt.addressPortStrategy`"
+            }
             Self::UdpHopUdpMask => "`udphop` UDP mask",
             Self::UdpHopSockoptRemoved => "`udphop` without `sockopt`",
             Self::NoiseExpPacket => "`noise` item `type: \"exp\"`",
             Self::XdnsObjectSchema => "`xdns` object schema (domains[] / resolvers[] objects)",
-            Self::TunAutoSystemDnsAndLeakBlock => "TUN `autoSystemDnsToGateway` / `autoSystemWfpBlockLeak`",
-            Self::WireGuardRemoteDnsIpOnly => "WireGuard outbound without `domainStrategy`, `remoteDNS` IPs only",
+            Self::TunAutoSystemDnsAndLeakBlock => {
+                "TUN `autoSystemDnsToGateway` / `autoSystemWfpBlockLeak`"
+            }
+            Self::WireGuardRemoteDnsIpOnly => {
+                "WireGuard outbound without `domainStrategy`, `remoteDNS` IPs only"
+            }
             Self::XdnsNamesAddrsSchema => "`xdns` names[] / addrs[] schema",
             Self::LuaScript => "Lua `script` in `routing` / `dns`, `dns.servers[].id`",
             Self::TlsUseSystemCa => "TLS `useSystemCA` (OS root CAs instead of the built-in set)",
-            Self::LuaScriptExclusive => "Lua `script` instead of `routing` rules / `dns` fallback options, `.lua` only",
-            Self::XdnsDohResolver => "`xdns` DoH resolvers (https://, tlsConfig / quicConfig / worker)",
+            Self::LuaScriptExclusive => {
+                "Lua `script` instead of `routing` rules / `dns` fallback options, `.lua` only"
+            }
+            Self::XdnsDohResolver => {
+                "`xdns` DoH resolvers (https://, tlsConfig / quicConfig / worker)"
+            }
             Self::NoiseLuaScript => "`noise` Lua `script` (HandleNoise)",
             Self::FinalMaskFilter => "`filter` mask (source-IP filtering)",
-            Self::TunWfpBlockLeakPorts => "TUN `autoSystemWfpBlockLeak` `windnsclient` / `tcp/PORT` / `udp/PORT`",
-            Self::FreedomFinalRuleDelayAndLogLevel => "Freedom `finalRules.delay` / `logLevel` (older cores ignore these fields)",
+            Self::TunWfpBlockLeakPorts => {
+                "TUN `autoSystemWfpBlockLeak` `windnsclient` / `tcp/PORT` / `udp/PORT`"
+            }
+            Self::FreedomFinalRuleDelayAndLogLevel => {
+                "Freedom `finalRules.delay` / `logLevel` (older cores ignore these fields)"
+            }
             Self::TunWfpLeakSelectors => "TUN WFP selectors (keywords, port ranges, CIDR prefixes)",
             Self::Chrome155Fingerprint => "TLS/REALITY fingerprint `hellochrome_155`",
+            Self::FreedomFirewall => "Freedom firewall and block reply",
+            Self::ProxyProtocolMask => "TCP proxy-protocol mask",
+            Self::ProtocolMultiplex => "VLESS / VMess settings.multiplex",
             Self::XdriveBeta => "XDRIVE public beta (use the same Xray version on both ends)",
         }
     }
@@ -274,7 +330,10 @@ mod tests {
         let v = XrayCoreVersion::new;
         assert_eq!(XrayCoreVersion::parse("26.9.30"), Some(v(26, 9, 30)));
         assert_eq!(XrayCoreVersion::parse("v26.7.11"), Some(v(26, 7, 11)));
-        assert_eq!(XrayCoreVersion::parse("Xray 25.7.1 (Xray, Penetrates Everything.)"), Some(v(25, 7, 1)));
+        assert_eq!(
+            XrayCoreVersion::parse("Xray 25.7.1 (Xray, Penetrates Everything.)"),
+            Some(v(25, 7, 1))
+        );
         assert_eq!(XrayCoreVersion::parse("1.8"), Some(v(1, 8, 0)));
         assert_eq!(XrayCoreVersion::parse("unknown"), None);
         assert_eq!(v(26, 9, 30).to_string(), "v26.9.30");
@@ -288,7 +347,11 @@ mod tests {
 
     #[test]
     fn table_is_sorted_and_boundaries_are_inclusive() {
-        assert!(CORE_FEATURES.windows(2).all(|w| w[0].min_version() <= w[1].min_version()));
+        assert!(
+            CORE_FEATURES
+                .windows(2)
+                .all(|w| w[0].min_version() <= w[1].min_version())
+        );
         let feature = CoreFeature::UdpHopUdpMask;
         assert!(feature.available_in(None));
         assert!(feature.available_in(Some(XrayCoreVersion::new(26, 9, 9))));

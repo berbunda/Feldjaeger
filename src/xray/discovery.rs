@@ -226,6 +226,10 @@ impl XrayDiscoveryService {
             session,
             &self.parser,
             config_from_service.as_ref(),
+            version
+                .as_deref()
+                .and_then(crate::xray::XrayCoreVersion::parse)
+                .is_some_and(|v| v >= crate::xray::XrayCoreVersion::YEAR_END),
             &mut warnings,
         )
         .await
@@ -538,6 +542,7 @@ async fn resolve_and_read_config<S: SshSession + Sync>(
     session: &S,
     parser: &XrayConfigParser,
     from_service: Option<&ExecStartConfigArg>,
+    modern: bool,
     warnings: &mut Vec<DiscoveryWarning>,
 ) -> AppResult<DiscoveredConfig> {
     if let Some(arg) = from_service {
@@ -546,7 +551,7 @@ async fn resolve_and_read_config<S: SshSession + Sync>(
                 return read_single_config(session, parser, path, warnings).await;
             }
             ExecStartConfigArg::Directory(path) => {
-                return read_config_directory(session, parser, path, warnings).await;
+                return read_config_directory(session, parser, path, modern, warnings).await;
             }
         }
     }
@@ -559,9 +564,9 @@ async fn resolve_and_read_config<S: SshSession + Sync>(
 
     for path in CONFIG_DIR_FALLBACKS {
         if remote_path_is_dir(session, path).await? {
-            let json_files = list_json_files(session, path).await?;
+            let json_files = list_json_files(session, path, modern).await?;
             if !json_files.is_empty() {
-                return read_config_directory(session, parser, path, warnings).await;
+                return read_config_directory(session, parser, path, modern, warnings).await;
             }
         }
     }
@@ -728,6 +733,7 @@ async fn read_config_directory<S: SshSession + Sync>(
     session: &S,
     parser: &XrayConfigParser,
     path: &str,
+    modern: bool,
     warnings: &mut Vec<DiscoveryWarning>,
 ) -> AppResult<DiscoveredConfig> {
     let remote = match RemotePath::new(path) {
@@ -740,7 +746,7 @@ async fn read_config_directory<S: SshSession + Sync>(
         }
     };
 
-    let files = list_json_files(session, remote.as_str()).await?;
+    let files = list_json_files(session, remote.as_str(), modern).await?;
     if files.is_empty() {
         warnings.push(DiscoveryWarning::ConfigNotFound);
         return Ok(DiscoveredConfig::empty(ConfigSource::NotFound));
@@ -883,7 +889,44 @@ async fn read_config_directory<S: SshSession + Sync>(
 async fn list_json_files<S: SshSession + Sync>(
     session: &S,
     directory: &str,
+    modern: bool,
 ) -> AppResult<Vec<RemotePath>> {
+    if modern {
+        let result = exec_program(
+            session,
+            "find",
+            vec![
+                "-H".into(),
+                directory.into(),
+                "-mindepth".into(),
+                "1".into(),
+                "-maxdepth".into(),
+                "1".into(),
+                "!".into(),
+                "-type".into(),
+                "d".into(),
+                "-print0".into(),
+            ],
+        )
+        .await?;
+        if result.exit_code != 0 || (!result.stdout.is_empty() && !result.stdout.ends_with(&[0])) {
+            return Err(AppError::new("Incomplete Xray directory listing."));
+        }
+        let mut files = Vec::new();
+        for path in std::str::from_utf8(&result.stdout)
+            .map_err(|_| AppError::new("Non-UTF8 Xray filename."))?
+            .split_terminator('\0')
+        {
+            if path.rsplit_once('/').is_some_and(|(dir, name)| {
+                dir == directory.trim_end_matches('/')
+                    && name.to_ascii_lowercase().ends_with(".json")
+            }) {
+                files.push(RemotePath::new(path).map_err(app_from_ssh)?);
+            }
+        }
+        files.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        return Ok(files);
+    }
     let result = exec_program(session, "ls", vec!["-1".to_owned(), directory.to_owned()]).await?;
 
     if result.exit_code != 0 {
@@ -1126,10 +1169,7 @@ mod tests {
             )))
         }
 
-        fn path_is_file(
-            &self,
-            _path: &RemotePath,
-        ) -> impl Future<Output = SshResult<bool>> + Send {
+        fn path_is_file(&self, _path: &RemotePath) -> impl Future<Output = SshResult<bool>> + Send {
             async { Ok(true) }
         }
 
@@ -1163,14 +1203,15 @@ mod tests {
             future::ready(Ok(result))
         }
 
-    fn exec_with_stdin(
-        &self,
-        command: &feldjaeger_ssh::RemoteCommand,
-        stdin: &[u8],
-    ) -> impl Future<Output = feldjaeger_ssh::SshResult<feldjaeger_ssh::ExecResult>> + Send {
-        let _ = stdin;
-        self.exec(command)
-    }
+        fn exec_with_stdin(
+            &self,
+            command: &feldjaeger_ssh::RemoteCommand,
+            stdin: &[u8],
+        ) -> impl Future<Output = feldjaeger_ssh::SshResult<feldjaeger_ssh::ExecResult>> + Send
+        {
+            let _ = stdin;
+            self.exec(command)
+        }
 
         fn disconnect(self) -> impl std::future::Future<Output = SshResult<()>> + Send {
             future::ready(Ok(()))

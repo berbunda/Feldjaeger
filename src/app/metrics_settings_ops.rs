@@ -57,9 +57,7 @@ where
                 detail = %crate::logging::redact::sanitize_detail(error.message().as_str()),
                 "Xray metrics settings validation failed"
             );
-            return MetricsSettingsMutationOutcome {
-                result: Err(error),
-            };
+            return MetricsSettingsMutationOutcome { result: Err(error) };
         }
     };
 
@@ -100,9 +98,7 @@ where
                 result: Ok(MetricsSettingsMutationSuccess { editable }),
             }
         }
-        Err(error) => MetricsSettingsMutationOutcome {
-            result: Err(error),
-        },
+        Err(error) => MetricsSettingsMutationOutcome { result: Err(error) },
     }
 }
 

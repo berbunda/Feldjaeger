@@ -13,25 +13,32 @@ pub(crate) fn local_xray_bin() -> Option<PathBuf> {
         return Some(PathBuf::from(path));
     }
     let name = if cfg!(windows) { "xray.exe" } else { "xray" };
-    let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("xray-bin").join(name);
-    bundled.is_file().then_some(bundled)
+    let bundled = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("xray-bin")
+        .join(name);
+    if bundled.is_file() {
+        return Some(bundled);
+    }
+    // Count unique test names even when several CLI checks share one test.
+    eprintln!(
+        "XRAY_UNAVAILABLE {}",
+        std::thread::current().name().unwrap_or("unnamed")
+    );
+    None
 }
 
 /// Stdout of `xray <args>` from the local executable, for CLI-parser tests; `None` (with a note)
 /// when there is no local Xray. Panics when the command fails — that is a test failure.
 pub(crate) fn local_xray_stdout(args: &[&str]) -> Option<String> {
-    let Some(xray) = local_xray_bin() else {
-        eprintln!("no local Xray (XRAY_BIN / xray-bin) — skipping `xray {}`", args.join(" "));
-        return None;
-    };
+    let xray = local_xray_bin()?;
     let output = Command::new(&xray)
         .args(args)
         .output()
         .unwrap_or_else(|error| panic!("cannot run {}: {error}", xray.display()));
     assert!(
         output.status.success(),
-        "xray {args:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
+        "local Xray command failed with status {}",
+        output.status
     );
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }

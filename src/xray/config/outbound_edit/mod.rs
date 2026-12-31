@@ -3,13 +3,17 @@
 
 use serde_json::{Map, Value};
 
-use crate::xray::config::modify_error::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
+use crate::xray::config::modify_error::{
+    ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult,
+};
 
+mod multiplex;
+pub use multiplex::MultiplexDraft;
 mod mux;
 pub use mux::{
-    MuxBehavior,
-    MUX_CONCURRENCY_EFFECTIVE_MAX, MUX_XUDP_CONCURRENCY_DOCUMENTED_MAX, MUX_XUDP_PROXY_UDP443_VALUES,
-    OutboundMux, parse_outbound_mux, validate_outbound_mux,
+    MUX_CONCURRENCY_EFFECTIVE_MAX, MUX_XUDP_CONCURRENCY_DOCUMENTED_MAX,
+    MUX_XUDP_PROXY_UDP443_VALUES, MuxBehavior, OutboundMux, parse_outbound_mux,
+    validate_outbound_mux,
 };
 
 /// `proxySettings` as found on disk — a removed feature since Xray-core v26.9.8
@@ -83,7 +87,9 @@ impl OutboundGeneral {
         if legacy.tag.is_empty() {
             ProxySettingsMigration::Removed
         } else if legacy.dialer_proxy.is_empty() {
-            ProxySettingsMigration::Moved { tag: legacy.tag.clone() }
+            ProxySettingsMigration::Moved {
+                tag: legacy.tag.clone(),
+            }
         } else {
             ProxySettingsMigration::DialerProxyWins {
                 legacy: legacy.tag.clone(),
@@ -105,7 +111,10 @@ pub struct OutboundRef {
 /// Reads General fields for UI drafts from an outbound value.
 pub fn parse_outbound_general(outbound: &Value) -> OutboundGeneral {
     OutboundGeneral {
-        tag: outbound.get("tag").and_then(Value::as_str).map(str::to_owned),
+        tag: outbound
+            .get("tag")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         send_through: outbound
             .get("sendThrough")
             .and_then(Value::as_str)
@@ -119,7 +128,9 @@ pub fn parse_outbound_general(outbound: &Value) -> OutboundGeneral {
 /// `Some` whenever the core would refuse the outbound: Go decodes a JSON `null` into a nil
 /// `*json.RawMessage`, every other value (even `{}` or a string) is non-nil.
 fn parse_legacy_proxy_settings(outbound: &Value) -> Option<LegacyProxySettings> {
-    let proxy_settings = outbound.get("proxySettings").filter(|value| !value.is_null())?;
+    let proxy_settings = outbound
+        .get("proxySettings")
+        .filter(|value| !value.is_null())?;
     Some(LegacyProxySettings {
         tag: proxy_settings
             .get("tag")
@@ -192,7 +203,10 @@ pub fn validate_send_through(value: &str) -> Result<(), String> {
 
 /// `net.ParseAddress` for the IP case: brackets around an IPv6 address are allowed, zones are not.
 fn parse_via_ip(text: &str) -> Option<std::net::IpAddr> {
-    let text = text.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')).unwrap_or(text);
+    let text = text
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(text);
     text.parse().ok()
 }
 
@@ -308,7 +322,10 @@ mod tests {
         apply_outbound_general(&mut outbound, &general_of(&original)).expect("unchanged");
         assert_eq!(outbound, original);
 
-        let untouched = OutboundGeneral { tag: Some("p".to_owned()), ..OutboundGeneral::default() };
+        let untouched = OutboundGeneral {
+            tag: Some("p".to_owned()),
+            ..OutboundGeneral::default()
+        };
         apply_outbound_general(&mut outbound, &untouched).expect("None");
         assert_eq!(outbound, original);
 
@@ -317,7 +334,10 @@ mod tests {
         mux.concurrency = "-1".to_owned();
         mux.xudp_concurrency = "16".to_owned();
         apply_outbound_general(&mut outbound, &general).expect("edited");
-        assert_eq!(outbound["mux"], json!({"x": 1, "enabled": true, "concurrency": -1, "xudpConcurrency": 16}));
+        assert_eq!(
+            outbound["mux"],
+            json!({"x": 1, "enabled": true, "concurrency": -1, "xudpConcurrency": 16})
+        );
 
         general.mux.as_mut().expect("parsed").xudp_proxy_udp443 = "Skip".to_owned();
         let error = apply_outbound_general(&mut outbound, &general).unwrap_err();
@@ -328,19 +348,43 @@ mod tests {
     #[test]
     fn send_through_forms_follow_the_core() {
         for valid in [
-            "", "  ", "0.0.0.0", " 10.0.0.2 ", "2001:db8::1", "[2001:db8::1]", "origin", "srcip",
-            "10.0.0.0/8", "2001:db8::/64", "[2001:db8::]/48", "1.2.3.4/32", "::ffff:1.2.3.4/24", "::/0",
+            "",
+            "  ",
+            "0.0.0.0",
+            " 10.0.0.2 ",
+            "2001:db8::1",
+            "[2001:db8::1]",
+            "origin",
+            "srcip",
+            "10.0.0.0/8",
+            "2001:db8::/64",
+            "[2001:db8::]/48",
+            "1.2.3.4/32",
+            "::ffff:1.2.3.4/24",
+            "::/0",
         ] {
             assert!(validate_send_through(valid).is_ok(), "{valid:?}");
         }
         // Refused by `Build()`: any domain but exactly origin / srcip.
         for refused in ["Origin", "SRCIP", "example.com", "env:BIND", "fe80::1%eth0"] {
             let error = validate_send_through(refused).unwrap_err();
-            assert!(error.contains("unable to send through"), "{refused}: {error}");
+            assert!(
+                error.contains("unable to send through"),
+                "{refused}: {error}"
+            );
         }
         // Loaded by the core, broken at run time.
-        for broken in ["origin/24", "example.com/24", "1.2.3.4/abc", "1.2.3.4/", "1.2.3.4/33",
-                       "2001:db8::/129", "::ffff:1.2.3.4/120", "10.0.0.0/8/9", "1.2.3.4/+8"] {
+        for broken in [
+            "origin/24",
+            "example.com/24",
+            "1.2.3.4/abc",
+            "1.2.3.4/",
+            "1.2.3.4/33",
+            "2001:db8::/129",
+            "::ffff:1.2.3.4/120",
+            "10.0.0.0/8/9",
+            "1.2.3.4/+8",
+        ] {
             let error = validate_send_through(broken).unwrap_err();
             assert!(error.contains("every connection"), "{broken}: {error}");
         }
@@ -368,7 +412,9 @@ mod tests {
             "proxySettings": {"tag": " chain-out ", "transportLayer": true},
             "streamSettings": {"sockopt": {"dialerProxy": "other"}}
         });
-        let legacy = general_of(&outbound).legacy_proxy_settings.expect("proxySettings");
+        let legacy = general_of(&outbound)
+            .legacy_proxy_settings
+            .expect("proxySettings");
         assert_eq!(legacy.tag, "chain-out");
         assert!(legacy.transport_layer);
         assert_eq!(legacy.dialer_proxy, "other");
@@ -376,7 +422,9 @@ mod tests {
         // The core refuses these too: only `null` decodes to a nil pointer.
         for shape in [json!({}), json!({"tag": ""}), json!("chain-out")] {
             let outbound = json!({"protocol": "freedom", "proxySettings": shape});
-            let legacy = general_of(&outbound).legacy_proxy_settings.expect("present");
+            let legacy = general_of(&outbound)
+                .legacy_proxy_settings
+                .expect("present");
             assert_eq!(legacy.tag, "");
         }
         let outbound = json!({"protocol": "freedom", "proxySettings": null});
@@ -385,7 +433,8 @@ mod tests {
 
     #[test]
     fn save_without_migration_keeps_proxy_settings_verbatim() {
-        let original = json!({"protocol": "freedom", "tag": "a", "proxySettings": {"tag": "", "x": 1}});
+        let original =
+            json!({"protocol": "freedom", "tag": "a", "proxySettings": {"tag": "", "x": 1}});
         let mut outbound = original.clone();
         apply_outbound_general(&mut outbound, &general_of(&original)).expect("apply");
         assert_eq!(outbound, original);
@@ -401,26 +450,38 @@ mod tests {
         let mut general = general_of(&original);
         assert_eq!(
             general.migrate_proxy_settings(),
-            ProxySettingsMigration::Moved { tag: "chain-out".to_owned() }
+            ProxySettingsMigration::Moved {
+                tag: "chain-out".to_owned()
+            }
         );
-        assert_eq!(general.migrate_proxy_settings(), ProxySettingsMigration::NothingToMigrate);
+        assert_eq!(
+            general.migrate_proxy_settings(),
+            ProxySettingsMigration::NothingToMigrate
+        );
 
         let mut outbound = original.clone();
         apply_outbound_general(&mut outbound, &general).expect("apply");
         assert!(outbound.get("proxySettings").is_none());
-        assert_eq!(outbound["streamSettings"]["sockopt"]["dialerProxy"], "chain-out");
+        assert_eq!(
+            outbound["streamSettings"]["sockopt"]["dialerProxy"],
+            "chain-out"
+        );
         assert_eq!(outbound["streamSettings"]["sockopt"]["mark"], 7);
         assert_eq!(outbound["streamSettings"]["network"], "raw");
     }
 
     #[test]
     fn migration_creates_stream_containers() {
-        let original = json!({"protocol": "freedom", "tag": "a", "proxySettings": {"tag": "chain-out"}});
+        let original =
+            json!({"protocol": "freedom", "tag": "a", "proxySettings": {"tag": "chain-out"}});
         let mut general = general_of(&original);
         general.migrate_proxy_settings();
         let mut outbound = original.clone();
         apply_outbound_general(&mut outbound, &general).expect("apply");
-        assert_eq!(outbound["streamSettings"], json!({"sockopt": {"dialerProxy": "chain-out"}}));
+        assert_eq!(
+            outbound["streamSettings"],
+            json!({"sockopt": {"dialerProxy": "chain-out"}})
+        );
     }
 
     #[test]
@@ -448,7 +509,10 @@ mod tests {
     fn tagless_proxy_settings_is_only_removed() {
         let original = json!({"protocol": "freedom", "tag": "a", "proxySettings": {}});
         let mut general = general_of(&original);
-        assert_eq!(general.migrate_proxy_settings(), ProxySettingsMigration::Removed);
+        assert_eq!(
+            general.migrate_proxy_settings(),
+            ProxySettingsMigration::Removed
+        );
         let mut outbound = original.clone();
         apply_outbound_general(&mut outbound, &general).expect("apply");
         assert!(outbound.get("proxySettings").is_none());
@@ -458,7 +522,10 @@ mod tests {
     #[test]
     fn nothing_to_migrate_without_proxy_settings() {
         let mut general = general_of(&json!({"protocol": "freedom"}));
-        assert_eq!(general.migrate_proxy_settings(), ProxySettingsMigration::NothingToMigrate);
+        assert_eq!(
+            general.migrate_proxy_settings(),
+            ProxySettingsMigration::NothingToMigrate
+        );
         assert!(!general.migrate_proxy_settings);
     }
 

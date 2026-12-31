@@ -183,7 +183,9 @@ fn missing_services_warning(services: &[String]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::xray::{ConfigSource, EditableXrayConfig, InitSystemKind, XrayConfigParser, XrayInstallation};
+    use crate::xray::{
+        ConfigSource, EditableXrayConfig, InitSystemKind, XrayConfigParser, XrayInstallation,
+    };
 
     fn succeeded(config_source: ConfigSource) -> DiscoveryState {
         DiscoveryState::Succeeded(XrayInstallation {

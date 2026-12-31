@@ -6,9 +6,9 @@
 use crate::app::inbounds::{LoadedConfigSnapshot, MISSING_FIELD, display_source_file};
 use crate::app::status::SshStatus;
 use crate::xray::{
-    DiscoveryState, HysteriaClientSummary, InboundClientSummary,
-    SupportedUserInbound, TrojanClientSummary, UserSummary, clients_for_inbound,
-    supported_user_inbounds, supported_vless_user_inbounds, vless_clients_for_inbound,
+    DiscoveryState, HysteriaClientSummary, InboundClientSummary, SupportedUserInbound,
+    TrojanClientSummary, UserSummary, clients_for_inbound, supported_user_inbounds,
+    supported_vless_user_inbounds, vless_clients_for_inbound,
 };
 
 /// Protocol-specific Users tab presentation (VLESS / Trojan / Hysteria).
@@ -345,7 +345,11 @@ pub struct TrojanRowDisplay<'a> {
 pub fn trojan_row_display(client: &TrojanClientSummary) -> TrojanRowDisplay<'_> {
     TrojanRowDisplay {
         email: display_optional_client_field(client.email.as_deref()),
-        password_masked: if client.has_password { "••••••" } else { MISSING_FIELD },
+        password_masked: if client.has_password {
+            "••••••"
+        } else {
+            MISSING_FIELD
+        },
         inbound_tag: display_optional_client_field(client.inbound_tag.as_deref()),
         source_file: display_source_file(&client.source_file),
     }
@@ -370,13 +374,16 @@ pub struct HysteriaRowDisplay<'a> {
 pub fn hysteria_row_display(client: &HysteriaClientSummary) -> HysteriaRowDisplay<'_> {
     HysteriaRowDisplay {
         email: display_optional_client_field(client.email.as_deref()),
-        auth_masked: if client.has_auth { "••••••" } else { MISSING_FIELD },
+        auth_masked: if client.has_auth {
+            "••••••"
+        } else {
+            MISSING_FIELD
+        },
         level: client.level.to_string(),
         inbound_tag: display_optional_client_field(client.inbound_tag.as_deref()),
         source_file: display_source_file(&client.source_file),
     }
 }
-
 
 #[cfg(test)]
 mod tests {

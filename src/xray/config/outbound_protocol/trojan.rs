@@ -12,6 +12,8 @@
 //!   Flow for Trojan has been removed").
 //! - Every load logs that Trojan is deprecated in favour of VLESS (non-removal warning).
 //!
+//! Since 26.12.22 any `settings.servers` key is rejected. Conflicts with flat
+//! fields require manual review, even when an older core ignored the array.
 //! The editor writes the flat form. A `servers[]` outbound the core reads (no flat `address`) with
 //! one server whose keys all exist in the flat form opens with
 //! [`TrojanOutboundSettings::legacy_servers`] set, and Save rewrites it into the flat form — same
@@ -20,7 +22,9 @@
 
 use serde_json::{Map, Value};
 
-use crate::xray::config::modify_error::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
+use crate::xray::config::modify_error::{
+    ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult,
+};
 
 /// `settings` keys of the flat form — and the only keys a `servers[0]` entry may have to be
 /// converted (they are the same fields of `TrojanServerTarget`).
@@ -48,9 +52,9 @@ pub struct TrojanOutboundSettings {
     pub legacy_servers: bool,
 }
 
-/// `true` when the core reads `servers[]`: no non-null flat `address`, and `servers` present.
+/// Since v26.12.22 even null and formerly shadowed entries are rejected.
 fn reads_servers(settings: &Map<String, Value>) -> bool {
-    settings.get("address").is_none_or(Value::is_null) && settings.get("servers").is_some_and(|s| !s.is_null())
+    settings.contains_key("servers")
 }
 
 /// Why a `servers[]` Trojan outbound cannot be converted to the flat form (and so is Raw JSON
@@ -65,6 +69,13 @@ pub fn legacy_servers_blocker(outbound: &Value) -> Option<String> {
 
 /// The single `servers[0]` entry, when every key has a flat-form equivalent of the right type.
 fn legacy_server_entry(settings: &Map<String, Value>) -> Result<&Map<String, Value>, String> {
+    for &key in FLAT_KEYS {
+        if settings.get(key).is_some_and(|v| !v.is_null()) {
+            return Err(format!(
+                "settings mixes servers[] with flat key `{key}`. Resolve the conflict in Raw JSON."
+            ));
+        }
+    }
     let servers = settings
         .get("servers")
         .and_then(Value::as_array)
@@ -96,7 +107,10 @@ fn legacy_server_entry(settings: &Map<String, Value>) -> Result<&Map<String, Val
 /// `None` for any other `servers[]` shape — see [`legacy_servers_blocker`].
 pub fn parse_trojan_outbound_settings(outbound: &Value) -> Option<TrojanOutboundSettings> {
     let empty = Map::new();
-    let settings = outbound.get("settings").and_then(Value::as_object).unwrap_or(&empty);
+    let settings = outbound
+        .get("settings")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
     let (entry, legacy_servers) = if reads_servers(settings) {
         (legacy_server_entry(settings).ok()?, true)
     } else {
@@ -105,7 +119,11 @@ pub fn parse_trojan_outbound_settings(outbound: &Value) -> Option<TrojanOutbound
     Some(TrojanOutboundSettings {
         address: string_field(entry.get("address")),
         port: numeric_or_string_field(entry.get("port")),
-        password: entry.get("password").and_then(Value::as_str).unwrap_or("").to_owned(),
+        password: entry
+            .get("password")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned(),
         level: numeric_or_string_field(entry.get("level")),
         email: string_field(entry.get("email")),
         flow: string_field(entry.get("flow")),
@@ -132,7 +150,9 @@ pub fn apply_trojan_outbound_settings(
         .filter(|port| *port != 0)
         .ok_or_else(|| invalid("Trojan outbound port must be a number from 1 to 65535"))?;
     if draft.password.is_empty() {
-        return Err(invalid("Trojan outbound password must not be empty — Xray-core refuses it"));
+        return Err(invalid(
+            "Trojan outbound password must not be empty — Xray-core refuses it",
+        ));
     }
     let level = match draft.level.trim() {
         "" => None,
@@ -190,7 +210,11 @@ fn invalid(message: &str) -> ConfigModifyError {
 }
 
 fn string_field(value: Option<&Value>) -> String {
-    value.and_then(Value::as_str).unwrap_or("").trim().to_owned()
+    value
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned()
 }
 
 fn numeric_or_string_field(value: Option<&Value>) -> String {
@@ -234,7 +258,10 @@ mod tests {
     fn apply_writes_numbers_and_drops_empty_optionals() {
         let mut outbound = json!({"protocol": "trojan", "settings": {"level": 3, "email": "x"}});
         apply_trojan_outbound_settings(&mut outbound, &draft()).expect("apply");
-        assert_eq!(outbound["settings"], json!({"address": "example.com", "port": 443, "password": " secret "}));
+        assert_eq!(
+            outbound["settings"],
+            json!({"address": "example.com", "port": 443, "password": " secret "})
+        );
         let mut with_level = draft();
         with_level.level = "255".to_owned();
         with_level.email = " user@example ".to_owned();
@@ -260,7 +287,11 @@ mod tests {
             edit(&mut draft);
             let mut outbound = json!({"protocol": "trojan", "settings": {}});
             let error = apply_trojan_outbound_settings(&mut outbound, &draft).unwrap_err();
-            assert_eq!(error.kind(), ConfigModifyErrorKind::ValidationFailed, "{name}");
+            assert_eq!(
+                error.kind(),
+                ConfigModifyErrorKind::ValidationFailed,
+                "{name}"
+            );
             assert_eq!(outbound["settings"], json!({}), "{name}: nothing written");
         }
     }
@@ -294,30 +325,40 @@ mod tests {
     }
 
     #[test]
-    fn flat_address_wins_over_servers_like_the_core() {
-        let outbound = json!({"protocol": "trojan", "settings": {"address": "a", "port": 1, "password": "p",
-            "servers": [{"address": "x"}, {"address": "y"}]}});
-        let parsed = parse_trojan_outbound_settings(&outbound).expect("flat");
-        assert!(!parsed.legacy_servers);
-        assert_eq!(parsed.address, "a");
-        assert!(legacy_servers_blocker(&outbound).is_none());
-        let mut written = outbound.clone();
-        apply_trojan_outbound_settings(&mut written, &parsed).expect("apply");
-        assert_eq!(written["settings"]["servers"], outbound["settings"]["servers"], "ignored, kept");
+    fn mixed_flat_and_nested_settings_are_read_only() {
+        let outbound = json!({"protocol":"trojan","settings":{"address":"a","port":1,"servers":[{"address":"other"}]}});
+        assert!(parse_trojan_outbound_settings(&outbound).is_none());
+        assert!(
+            legacy_servers_blocker(&outbound)
+                .unwrap()
+                .contains("flat key")
+        );
     }
 
     #[test]
     fn unconvertible_servers_are_raw_json_only() {
         for (settings, reason) in [
             (json!({"servers": []}), "exactly one"),
-            (json!({"servers": [{"address": "a"}, {"address": "b"}]}), "exactly one"),
-            (json!({"servers": [{"address": "a", "ota": true}]}), "servers[0].ota"),
-            (json!({"servers": [{"address": "a", "password": 5}]}), "not a string"),
+            (
+                json!({"servers": [{"address": "a"}, {"address": "b"}]}),
+                "exactly one",
+            ),
+            (
+                json!({"servers": [{"address": "a", "ota": true}]}),
+                "servers[0].ota",
+            ),
+            (
+                json!({"servers": [{"address": "a", "password": 5}]}),
+                "not a string",
+            ),
             (json!({"servers": ["a"]}), "not a JSON object"),
             (json!({"servers": {"address": "a"}}), "not a JSON array"),
         ] {
             let outbound = json!({"protocol": "trojan", "settings": settings});
-            assert!(parse_trojan_outbound_settings(&outbound).is_none(), "{settings}");
+            assert!(
+                parse_trojan_outbound_settings(&outbound).is_none(),
+                "{settings}"
+            );
             let blocker = legacy_servers_blocker(&outbound).expect("blocker");
             assert!(blocker.contains(reason), "{settings}: {blocker}");
         }

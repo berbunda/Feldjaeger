@@ -58,9 +58,7 @@ where
                 detail = %crate::logging::redact::sanitize_detail(error.message().as_str()),
                 "Xray stats settings validation failed"
             );
-            return StatsSettingsMutationOutcome {
-                result: Err(error),
-            };
+            return StatsSettingsMutationOutcome { result: Err(error) };
         }
     };
 
@@ -101,9 +99,7 @@ where
                 result: Ok(StatsSettingsMutationSuccess { editable }),
             }
         }
-        Err(error) => StatsSettingsMutationOutcome {
-            result: Err(error),
-        },
+        Err(error) => StatsSettingsMutationOutcome { result: Err(error) },
     }
 }
 

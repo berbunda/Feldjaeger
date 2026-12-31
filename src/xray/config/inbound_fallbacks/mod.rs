@@ -14,7 +14,9 @@ use serde_json::{Map, Number, Value};
 
 use crate::xray::config::compatibility::{effective_security, matrix_transport, normalized_method};
 use crate::xray::config::inbound_security::string_list;
-use crate::xray::config::modify_error::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
+use crate::xray::config::modify_error::{
+    ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult,
+};
 
 /// How `FallbackObject.dest` is represented in the GUI / draft.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -158,10 +160,7 @@ fn parse_fallback_object(value: &Value) -> Option<FallbackObject> {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_owned();
-    let xver = object
-        .get("xver")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
+    let xver = object.get("xver").and_then(Value::as_u64).unwrap_or(0);
     let mut extras = Map::new();
     for (key, value) in object {
         if !matches!(key.as_str(), "name" | "alpn" | "path" | "dest" | "xver") {
@@ -210,10 +209,7 @@ fn parse_dest(value: Option<&Value>) -> Option<FallbackDest> {
 pub fn validate_fallbacks(fallbacks: &[FallbackObject]) -> ConfigModifyResult<()> {
     for (idx, entry) in fallbacks.iter().enumerate() {
         validate_fallback_object(entry).map_err(|e| {
-            ConfigModifyError::new(
-                e.kind(),
-                format!("fallbacks[{idx}]: {}", e.message()),
-            )
+            ConfigModifyError::new(e.kind(), format!("fallbacks[{idx}]: {}", e.message()))
         })?;
     }
     Ok(())
@@ -227,7 +223,7 @@ fn validate_fallback_object(entry: &FallbackObject) -> ConfigModifyResult<()> {
             "path must be empty or start with /".to_owned(),
         ));
     }
-    if !matches!(entry.xver, 0 | 1 | 2) {
+    if !matches!(entry.xver, 0..=2) {
         return Err(ConfigModifyError::new(
             ConfigModifyErrorKind::ValidationFailed,
             "xver must be 0, 1, or 2".to_owned(),
@@ -338,13 +334,12 @@ pub fn reconcile_inbound_fallbacks(inbound: &mut Value) -> ConfigModifyResult<bo
 
     if !has_fallbacks {
         // Still drop empty array / null if present.
-        if let Some(settings) = inbound.get_mut("settings").and_then(Value::as_object_mut) {
-            if settings
+        if let Some(settings) = inbound.get_mut("settings").and_then(Value::as_object_mut)
+            && settings
                 .get("fallbacks")
                 .is_some_and(|v| v.as_array().is_some_and(|a| a.is_empty()) || v.is_null())
-            {
-                settings.remove("fallbacks");
-            }
+        {
+            settings.remove("fallbacks");
         }
         return Ok(false);
     }
@@ -442,7 +437,10 @@ mod tests {
         assert_eq!(list[2].path, "/");
         assert_eq!(list[2].alpn, "h2");
         assert_eq!(list[2].xver, 1);
-        assert_eq!(list[3].dest, FallbackDest::UnixSocket("/dev/shm/x.sock".into()));
+        assert_eq!(
+            list[3].dest,
+            FallbackDest::UnixSocket("/dev/shm/x.sock".into())
+        );
         assert_eq!(list[4].dest, FallbackDest::UnixSocket("@abstract".into()));
         assert_eq!(list[4].extras.get("extra"), Some(&json!(true)));
     }
@@ -496,7 +494,11 @@ mod tests {
         });
         let err = reconcile_inbound_fallbacks(&mut inbound).expect_err("alpn required");
         assert!(err.message().contains("alpn"));
-        assert!(inbound["streamSettings"]["tlsSettings"].get("alpn").is_none());
+        assert!(
+            inbound["streamSettings"]["tlsSettings"]
+                .get("alpn")
+                .is_none()
+        );
 
         inbound["streamSettings"]["tlsSettings"]["alpn"] = json!(["h2", "http/1.1"]);
         let stripped = reconcile_inbound_fallbacks(&mut inbound).expect("reconcile");
@@ -535,7 +537,11 @@ mod tests {
         reconcile_inbound_fallbacks(&mut inbound).expect("string StringList is a non-empty alpn");
         inbound["streamSettings"]["tlsSettings"]["alpn"] = json!(" , ");
         let err = reconcile_inbound_fallbacks(&mut inbound).expect_err("blank list");
-        assert!(err.message().contains("tlsSettings.alpn"), "{}", err.message());
+        assert!(
+            err.message().contains("tlsSettings.alpn"),
+            "{}",
+            err.message()
+        );
     }
 
     #[test]

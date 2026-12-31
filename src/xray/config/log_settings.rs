@@ -15,7 +15,8 @@ use super::sourced_section::SourcedSection;
 /// Finds every spelling accepted by Go's case-insensitive LogLevel field decoder.
 /// Multiple aliases are ambiguous: the original JSON order is no longer available here.
 pub(crate) fn log_level_fields(value: &Value) -> Vec<(&str, &Value)> {
-    value.as_object()
+    value
+        .as_object()
         .into_iter()
         .flat_map(|object| object.iter())
         .filter(|(key, _)| key.eq_ignore_ascii_case("logLevel"))
@@ -169,10 +170,7 @@ impl LogLevel {
                 object.insert(key.to_owned(), Value::String(raw.clone()));
             }
             other => {
-                object.insert(
-                    key.to_owned(),
-                    Value::String(other.as_str().to_owned()),
-                );
+                object.insert(key.to_owned(), Value::String(other.as_str().to_owned()));
             }
         }
     }
@@ -346,13 +344,15 @@ pub fn log_settings_from_section(section: Option<&SourcedSection<Value>>) -> Log
     let log_level = if level_fields.len() > 1 {
         warnings.push(
             "Multiple log level keys. Choose a level and explicitly replace the aliases in \
-             Log Settings before saving.".to_owned(),
+             Log Settings before saving."
+                .to_owned(),
         );
         LogLevel::Unknown("multiple log level keys".to_owned())
     } else {
         LogLevel::parse(level_fields.first().map(|(_, value)| *value))
     };
-    let log_level_keys = level_fields.iter()
+    let log_level_keys = level_fields
+        .iter()
         .map(|(key, _)| (*key).to_owned())
         .collect();
     let dns_log = parse_dns_log(value.get("dnsLog"), &mut warnings);
@@ -393,7 +393,10 @@ pub fn log_settings_from_section(section: Option<&SourcedSection<Value>>) -> Log
 }
 
 /// Applies typed settings onto a `log` JSON object, preserving unknown keys.
-pub fn apply_log_settings_to_value(target: &mut Value, settings: &LogSettings) -> ConfigModifyResult<()> {
+pub fn apply_log_settings_to_value(
+    target: &mut Value,
+    settings: &LogSettings,
+) -> ConfigModifyResult<()> {
     validate_log_settings(settings)?;
     let fields = log_level_fields(target);
     validate_log_level_aliases(fields.len(), settings)?;
@@ -403,8 +406,8 @@ pub fn apply_log_settings_to_value(target: &mut Value, settings: &LogSettings) -
         "logLevel".to_owned()
     };
     // Preserve the spelling and raw value (including null / unknown JSON) when unchanged.
-    let level_unchanged = fields.len() == 1
-        && LogLevel::parse(Some(fields[0].1)) == settings.log_level;
+    let level_unchanged =
+        fields.len() == 1 && LogLevel::parse(Some(fields[0].1)) == settings.log_level;
     let level_keys: Vec<String> = fields.iter().map(|(key, _)| (*key).to_owned()).collect();
     let object = match target {
         Value::Object(map) => map,
@@ -447,7 +450,10 @@ pub fn log_settings_to_new_value(settings: &LogSettings) -> Value {
 pub fn log_settings_change_summary(before: &LogSettings, after: &LogSettings) -> Vec<String> {
     let mut lines = Vec::new();
     if before.log_level_keys.len() > 1 && after.replace_log_level_keys {
-        lines.push(format!("Replace log level keys: {} → logLevel", before.log_level_keys.join(", ")));
+        lines.push(format!(
+            "Replace log level keys: {} → logLevel",
+            before.log_level_keys.join(", ")
+        ));
     }
 
     if before.access != after.access {
@@ -476,7 +482,11 @@ pub fn log_settings_change_summary(before: &LogSettings, after: &LogSettings) ->
     if before.dns_log != after.dns_log {
         lines.push(format!(
             "DNS logging:\n{} → {}",
-            if before.dns_log { "enabled" } else { "disabled" },
+            if before.dns_log {
+                "enabled"
+            } else {
+                "disabled"
+            },
             if after.dns_log { "enabled" } else { "disabled" }
         ));
     }
@@ -507,7 +517,8 @@ fn validate_log_level_aliases(count: usize, settings: &LogSettings) -> ConfigMod
         return Err(ConfigModifyError::new(
             ConfigModifyErrorKind::UnsupportedLogValue,
             "Multiple log level keys: choose a supported Log level and select \
-             Replace log level keys with logLevel before saving.".to_owned(),
+             Replace log level keys with logLevel before saving."
+                .to_owned(),
         ));
     }
     Ok(())
@@ -620,7 +631,9 @@ fn parse_dns_log(value: Option<&Value>, warnings: &mut Vec<String>) -> bool {
         None | Some(Value::Null) => false,
         Some(Value::Bool(flag)) => *flag,
         Some(other) => {
-            warnings.push(format!("Unsupported dnsLog value: {other}; treating as disabled"));
+            warnings.push(format!(
+                "Unsupported dnsLog value: {other}; treating as disabled"
+            ));
             false
         }
     }
@@ -638,7 +651,12 @@ mod tests {
     #[test]
     fn level_aliases_preserve_spelling_and_unedited_raw_values() {
         for key in ["logLevel", "loglevel", "LOGLEVEL"] {
-            for raw in [json!(" NONE "), json!("future-level"), Value::Null, json!({"future": 1})] {
+            for raw in [
+                json!(" NONE "),
+                json!("future-level"),
+                Value::Null,
+                json!({"future": 1}),
+            ] {
                 let mut value = json!({key: raw, "future": [1, 2]});
                 let mut settings = log_settings_from_section(Some(&section(value.clone())));
                 settings.dns_log = true;
@@ -670,8 +688,14 @@ mod tests {
             assert!(apply_log_settings_to_value(&mut value, &settings).is_err());
             assert_eq!(value, original);
             settings.replace_log_level_keys = true;
-            assert!(log_settings_change_summary(&log_settings_from_section(Some(&section(original))), &settings)
-                .iter().any(|line| line.contains("loglevel") && line.contains("logLevel")));
+            assert!(
+                log_settings_change_summary(
+                    &log_settings_from_section(Some(&section(original))),
+                    &settings
+                )
+                .iter()
+                .any(|line| line.contains("loglevel") && line.contains("logLevel"))
+            );
             apply_log_settings_to_value(&mut value, &settings).unwrap();
             assert_eq!(value["logLevel"], "error");
             assert!(value.get("loglevel").is_none());
@@ -693,26 +717,37 @@ mod tests {
             eprintln!("no local Xray — skipping Log Settings parity check");
             return;
         };
-        let directory = std::env::temp_dir().join(format!("feldjaeger-log-parity-{}", uuid::Uuid::new_v4()));
+        let directory =
+            std::env::temp_dir().join(format!("feldjaeger-log-parity-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("config.json");
         let mut failures = Vec::new();
-        for mut log in [json!({}), json!({"loglevel": "none"}), json!({"LOGLEVEL": "info"}),
-            json!({"logLevel": "none", "loglevel": "info"})] {
+        for mut log in [
+            json!({}),
+            json!({"loglevel": "none"}),
+            json!({"LOGLEVEL": "info"}),
+            json!({"logLevel": "none", "loglevel": "info"}),
+        ] {
             let mut settings = log_settings_from_section(Some(&section(log.clone())));
             settings.log_level = LogLevel::None;
             settings.replace_log_level_keys = settings.log_level_keys.len() > 1;
             apply_log_settings_to_value(&mut log, &settings).unwrap();
             let contents = serde_json::to_vec(&json!({"log": log})).unwrap();
             std::fs::write(&path, contents).unwrap();
-            let output = std::process::Command::new(&binary).args(["run", "-test", "-c"])
-                .arg(&path).output().unwrap();
+            let output = std::process::Command::new(&binary)
+                .args(["run", "-test", "-c"])
+                .arg(&path)
+                .output()
+                .unwrap();
             if !output.status.success() {
                 failures.push(settings.log_level_keys);
             }
         }
         std::fs::remove_dir_all(&directory).unwrap();
-        assert!(failures.is_empty(), "core refused generated log settings: {failures:?}");
+        assert!(
+            failures.is_empty(),
+            "core refused generated log settings: {failures:?}"
+        );
     }
 
     #[test]
@@ -774,20 +809,15 @@ mod tests {
             ("error", LogLevel::Error),
             ("none", LogLevel::None),
         ] {
-            let settings =
-                log_settings_from_section(Some(&section(json!({ "loglevel": raw }))));
+            let settings = log_settings_from_section(Some(&section(json!({ "loglevel": raw }))));
             assert_eq!(settings.log_level, expected);
         }
     }
 
     #[test]
     fn dns_log_bool() {
-        assert!(
-            log_settings_from_section(Some(&section(json!({ "dnsLog": true })))).dns_log
-        );
-        assert!(
-            !log_settings_from_section(Some(&section(json!({ "dnsLog": false })))).dns_log
-        );
+        assert!(log_settings_from_section(Some(&section(json!({ "dnsLog": true })))).dns_log);
+        assert!(!log_settings_from_section(Some(&section(json!({ "dnsLog": false })))).dns_log);
     }
 
     #[test]
@@ -828,19 +858,19 @@ mod tests {
 
     #[test]
     fn unknown_log_level_preserved() {
-        let settings =
-            log_settings_from_section(Some(&section(json!({ "loglevel": "verbose" }))));
+        let settings = log_settings_from_section(Some(&section(json!({ "loglevel": "verbose" }))));
         assert_eq!(settings.log_level, LogLevel::Unknown("verbose".to_owned()));
-        assert!(settings
-            .warnings
-            .iter()
-            .any(|w| w.contains("Unknown log level: verbose")));
+        assert!(
+            settings
+                .warnings
+                .iter()
+                .any(|w| w.contains("Unknown log level: verbose"))
+        );
     }
 
     #[test]
     fn unknown_mask_preserved() {
-        let settings =
-            log_settings_from_section(Some(&section(json!({ "maskAddress": "weird" }))));
+        let settings = log_settings_from_section(Some(&section(json!({ "maskAddress": "weird" }))));
         assert_eq!(
             settings.mask_address,
             MaskAddress::Unknown("weird".to_owned())
@@ -852,13 +882,17 @@ mod tests {
     /// as the working `half` mode.
     #[test]
     fn mask_keywords_are_case_sensitive() {
-        let settings =
-            log_settings_from_section(Some(&section(json!({ "maskAddress": "Half" }))));
-        assert_eq!(settings.mask_address, MaskAddress::Unknown("Half".to_owned()));
-        assert!(settings
-            .warnings
-            .iter()
-            .any(|w| w.contains("refuses to start")));
+        let settings = log_settings_from_section(Some(&section(json!({ "maskAddress": "Half" }))));
+        assert_eq!(
+            settings.mask_address,
+            MaskAddress::Unknown("Half".to_owned())
+        );
+        assert!(
+            settings
+                .warnings
+                .iter()
+                .any(|w| w.contains("refuses to start"))
+        );
     }
 
     /// Without a `log` object the first Save must keep the access log off (`DefaultLogConfig`),

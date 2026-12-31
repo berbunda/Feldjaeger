@@ -310,7 +310,10 @@ pub fn policy_settings_to_new_value(settings: &PolicySettings) -> Value {
 }
 
 /// Human-readable change lines for the save confirmation summary.
-pub fn policy_settings_change_summary(before: &PolicySettings, after: &PolicySettings) -> Vec<String> {
+pub fn policy_settings_change_summary(
+    before: &PolicySettings,
+    after: &PolicySettings,
+) -> Vec<String> {
     let mut lines = Vec::new();
 
     if before.levels != after.levels {
@@ -332,7 +335,11 @@ pub fn policy_settings_change_summary(before: &PolicySettings, after: &PolicySet
 }
 
 fn display_system_presence(system: &Option<SystemPolicyEntry>) -> &'static str {
-    if system.is_some() { "configured" } else { "(none)" }
+    if system.is_some() {
+        "configured"
+    } else {
+        "(none)"
+    }
 }
 
 /// Validates draft settings before they are written remotely.

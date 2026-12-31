@@ -107,6 +107,38 @@ fn show_table(ui: &mut Ui, model: &GeoDataPageModel) {
 }
 
 fn show_actions(ui: &mut Ui, service: &mut ApplicationService, model: &GeoDataPageModel) {
+    if let GeoDataUiState::AwaitingSudo { rejected } = model.ui_state {
+        let Some(password) = service.geodata_sudo_password_mut() else {
+            service.cancel_geodata_sudo();
+            service.show_status_message("Connection changed. Restart the GeoData update.");
+            return;
+        };
+        if rejected {
+            ui.colored_label(
+                Color32::from_rgb(200, 60, 60),
+                "Sudo password rejected. Try again.",
+            );
+        }
+        ui.label("Sudo password for GeoData installation");
+        let input = ui.add(egui::TextEdit::singleline(password).password(true));
+        ui.weak("Used for this update only. The password is not saved.");
+        let ready = model.can_update && !password.is_empty();
+        ui.horizontal(|ui| {
+            let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (ui
+                .add_enabled(ready, egui::Button::new("Continue"))
+                .clicked()
+                || (ready && enter))
+                && let Err(message) = service.submit_geodata_sudo()
+            {
+                service.show_status_message(message);
+            }
+            if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                service.cancel_geodata_sudo();
+            }
+        });
+        return;
+    }
     ui.horizontal(|ui| {
         if ui
             .add_enabled(model.can_refresh, egui::Button::new("Refresh information"))
@@ -120,6 +152,15 @@ fn show_actions(ui: &mut Ui, service: &mut ApplicationService, model: &GeoDataPa
             .add_enabled(model.can_update, egui::Button::new("Update GeoData"))
             .clicked()
             && let Err(message) = service.start_geodata_update()
+        {
+            service.show_status_message(message);
+        }
+
+        if ui
+            .add_enabled(model.can_update, egui::Button::new("Update with sudo"))
+            .on_hover_text("Ask for a sudo password only when required. Only for /usr/local/share/xray and /usr/share/xray.")
+            .clicked()
+            && let Err(message) = service.start_geodata_update_with_sudo()
         {
             service.show_status_message(message);
         }
@@ -145,12 +186,14 @@ fn gui_state_label(kind: GeoDataErrorKind) -> &'static str {
         GeoDataErrorKind::DownloadFailed => "Download failed",
         GeoDataErrorKind::VerificationFailed => "Verification failed",
         GeoDataErrorKind::PermissionDenied => "Permission denied",
+        GeoDataErrorKind::SudoPasswordRequired => "Sudo password required",
+        GeoDataErrorKind::SudoPasswordRejected => "Sudo password rejected",
         GeoDataErrorKind::BackupFailed => "Backup failed",
         GeoDataErrorKind::DatabaseMissing => "Database missing",
         GeoDataErrorKind::UnsupportedInstallation => "Unsupported installation",
         GeoDataErrorKind::AssetDirectoryNotFound => "Unsupported installation",
-        GeoDataErrorKind::ReplaceFailed => "Verification failed",
-        GeoDataErrorKind::RollbackFailed => "Backup failed",
-        GeoDataErrorKind::CommandFailed => "Download failed",
+        GeoDataErrorKind::ReplaceFailed => "Replacement failed",
+        GeoDataErrorKind::RollbackFailed => "Rollback failed",
+        GeoDataErrorKind::CommandFailed => "Command failed",
     }
 }

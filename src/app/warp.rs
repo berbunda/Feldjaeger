@@ -14,16 +14,16 @@ use crate::logging::redact::{sanitize_detail, user_message_see_log};
 use crate::remote::RemoteAdmin;
 use crate::storage::StoredConnectionProfile;
 use crate::xray::{
-    add_outbound, outbound_value_with_tag, remove_outbound, replace_outbound, AddOutboundRequest,
-    DiscoveryState, EditableXrayConfig, RemoveOutboundRequest, ReplaceOutboundRequest,
-    WarpConnectivityResult, WarpCredentials, WarpError, WarpErrorKind, WarpIntegrationState,
-    WarpManager, WarpOutboundClassification, WarpOwnershipRecord, WarpProposedChange,
-    WarpRemovalPlan, WarpSummary, DEFAULT_WARP_OUTBOUND_TAG,
+    AddOutboundRequest, DEFAULT_WARP_OUTBOUND_TAG, DiscoveryState, EditableXrayConfig,
+    RemoveOutboundRequest, ReplaceOutboundRequest, WarpConnectivityResult, WarpCredentials,
+    WarpError, WarpErrorKind, WarpIntegrationState, WarpManager, WarpOutboundClassification,
+    WarpOwnershipRecord, WarpProposedChange, WarpRemovalPlan, WarpSummary, add_outbound,
+    outbound_value_with_tag, remove_outbound, replace_outbound,
 };
 
 use super::warp_ops::{
-    apply_add_outbound, apply_remove_outbound, apply_replace_outbound, map_config_error_to_warp,
-    WarpConfigWriteSuccess,
+    WarpConfigWriteSuccess, apply_add_outbound, apply_remove_outbound, apply_replace_outbound,
+    map_config_error_to_warp,
 };
 
 /// Async Cloudflare WARP operation kind.
@@ -325,9 +325,8 @@ pub fn build_warp_page_model(
 
     let can_discover = can_act;
     let can_install_helper = can_act;
-    let can_setup = can_act
-        && !managed
-        && classification != Some(WarpOutboundClassification::External);
+    let can_setup =
+        can_act && !managed && classification != Some(WarpOutboundClassification::External);
     let can_adopt = can_act && possible && !managed;
     let can_test = can_act && (managed || possible);
     let can_regenerate = can_act && managed;
@@ -453,10 +452,7 @@ async fn execute_warp_operation<S: SshSession + Sync>(
                 .as_ref()
                 .map(|editable| editable.sections().clone())
                 .ok_or_else(|| {
-                    WarpError::new(
-                        WarpErrorKind::XrayNotDiscovered,
-                        "configuration not loaded",
-                    )
+                    WarpError::new(WarpErrorKind::XrayNotDiscovered, "configuration not loaded")
                 })?;
             let summary = manager
                 .discover(
@@ -476,10 +472,7 @@ async fn execute_warp_operation<S: SshSession + Sync>(
         }
         WarpOperation::Setup => {
             let mut editable = context.editable.ok_or_else(|| {
-                WarpError::new(
-                    WarpErrorKind::XrayNotDiscovered,
-                    "configuration not loaded",
-                )
+                WarpError::new(WarpErrorKind::XrayNotDiscovered, "configuration not loaded")
             })?;
             info!(target: "app", "WARP registration started");
             let (credentials, proposed) = manager
@@ -526,10 +519,7 @@ async fn execute_warp_operation<S: SshSession + Sync>(
         }
         WarpOperation::Adopt => {
             let editable = context.editable.ok_or_else(|| {
-                WarpError::new(
-                    WarpErrorKind::XrayNotDiscovered,
-                    "configuration not loaded",
-                )
+                WarpError::new(WarpErrorKind::XrayNotDiscovered, "configuration not loaded")
             })?;
             let tag = context.adopt_tag.ok_or_else(|| {
                 WarpError::new(
@@ -568,10 +558,7 @@ async fn execute_warp_operation<S: SshSession + Sync>(
                 .as_ref()
                 .map(|editable| editable.sections().clone())
                 .ok_or_else(|| {
-                    WarpError::new(
-                        WarpErrorKind::XrayNotDiscovered,
-                        "configuration not loaded",
-                    )
+                    WarpError::new(WarpErrorKind::XrayNotDiscovered, "configuration not loaded")
                 })?;
             let mut summary = manager
                 .discover(
@@ -589,10 +576,7 @@ async fn execute_warp_operation<S: SshSession + Sync>(
         }
         WarpOperation::Regenerate => {
             let mut editable = context.editable.ok_or_else(|| {
-                WarpError::new(
-                    WarpErrorKind::XrayNotDiscovered,
-                    "configuration not loaded",
-                )
+                WarpError::new(WarpErrorKind::XrayNotDiscovered, "configuration not loaded")
             })?;
             let ownership = manager.read_ownership(session).await?.ok_or_else(|| {
                 WarpError::new(
@@ -622,17 +606,16 @@ async fn execute_warp_operation<S: SshSession + Sync>(
             {
                 Ok(write) => write,
                 Err(error) => {
-                    if let Some(backup_path) = backup.as_ref() {
-                        if let Err(restore_error) = manager
+                    if let Some(backup_path) = backup.as_ref()
+                        && let Err(restore_error) = manager
                             .restore_registration_backup(session, backup_path)
                             .await
-                        {
-                            warn!(
-                                target: "app",
-                                detail = %sanitize_detail(restore_error.detail()),
-                                "failed to restore WARP registration after config write failure"
-                            );
-                        }
+                    {
+                        warn!(
+                            target: "app",
+                            detail = %sanitize_detail(restore_error.detail()),
+                            "failed to restore WARP registration after config write failure"
+                        );
                     }
                     return Err(error);
                 }
@@ -656,10 +639,7 @@ async fn execute_warp_operation<S: SshSession + Sync>(
         }
         WarpOperation::RemoveIntegration => {
             let mut editable = context.editable.ok_or_else(|| {
-                WarpError::new(
-                    WarpErrorKind::XrayNotDiscovered,
-                    "configuration not loaded",
-                )
+                WarpError::new(WarpErrorKind::XrayNotDiscovered, "configuration not loaded")
             })?;
             let ownership = manager.read_ownership(session).await?.ok_or_else(|| {
                 WarpError::new(
@@ -677,9 +657,14 @@ async fn execute_warp_operation<S: SshSession + Sync>(
                     ),
                 ));
             }
-            let write =
-                commit_remove_outbound(remote, session, &mut editable, &plan, &context.validate_hint)
-                    .await?;
+            let write = commit_remove_outbound(
+                remote,
+                session,
+                &mut editable,
+                &plan,
+                &context.validate_hint,
+            )
+            .await?;
             // Clear managed flag but preserve registration files on disk.
             let cleared = WarpOwnershipRecord {
                 outbound_tag: ownership.outbound_tag.clone(),
@@ -711,10 +696,7 @@ async fn execute_warp_operation<S: SshSession + Sync>(
                 .as_ref()
                 .map(|editable| editable.sections().clone())
                 .ok_or_else(|| {
-                    WarpError::new(
-                        WarpErrorKind::XrayNotDiscovered,
-                        "configuration not loaded",
-                    )
+                    WarpError::new(WarpErrorKind::XrayNotDiscovered, "configuration not loaded")
                 })?;
             let summary = manager
                 .discover(

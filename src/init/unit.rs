@@ -525,13 +525,16 @@ pub async fn install_or_replace_unit<S: SshSession + Sync>(
     let bytes = body.into_bytes();
 
     let can_write = probe_can_write_unit_dir(session).await?;
-    let use_sudo = !can_write;
-    if use_sudo && options.sudo_password.is_none() {
-        return Err(UnitFileError::new(
-            UnitFileErrorKind::PermissionDenied,
-            "cannot write /etc/systemd/system; provide sudo password or reconnect as root",
-        ));
-    }
+    let sudo_password = match (can_write, options.sudo_password.as_deref()) {
+        (true, _) => None,
+        (false, Some(password)) => Some(password),
+        (false, None) => {
+            return Err(UnitFileError::new(
+                UnitFileErrorKind::PermissionDenied,
+                "cannot write /etc/systemd/system; provide sudo password or reconnect as root",
+            ));
+        }
+    };
 
     preflight_config_readable(session, spec).await?;
 
@@ -550,8 +553,7 @@ pub async fn install_or_replace_unit<S: SshSession + Sync>(
         None
     };
 
-    let write_result = if use_sudo {
-        let password = options.sudo_password.as_deref().unwrap_or("");
+    let write_result = if let Some(password) = sudo_password {
         sudo_write_unit_file(session, &path, &bytes, password).await
     } else {
         session
@@ -574,8 +576,7 @@ pub async fn install_or_replace_unit<S: SshSession + Sync>(
         "unit file written"
     );
 
-    let reload = if use_sudo {
-        let password = options.sudo_password.as_deref().unwrap_or("");
+    let reload = if let Some(password) = sudo_password {
         sudo_daemon_reload(session, password).await
     } else {
         daemon_reload(session).await
@@ -637,9 +638,7 @@ async fn sudo_daemon_reload<S: SshSession + Sync>(
         .await
         .map_err(map_ssh)?;
     // Best-effort wipe of local stdin copy
-    for b in &mut stdin {
-        *b = 0;
-    }
+    stdin.fill(0);
     if result.exit_code != 0 {
         let stderr = String::from_utf8_lossy(&result.stderr);
         let lower = stderr.to_ascii_lowercase();
@@ -738,6 +737,8 @@ fn map_ssh(err: feldjaeger_ssh::SshError) -> UnitFileError {
 
 #[cfg(test)]
 mod tests {
+    mod install;
+
     use super::*;
 
     fn sample_spec(layout: UnitConfigLayout) -> UnitSpec {

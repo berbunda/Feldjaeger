@@ -82,7 +82,9 @@ pub struct XmcSettings {
 impl XmcSettings {
     /// The legacy `usernames` value, when the draft still carries one.
     pub fn legacy_usernames(&self) -> Option<&Value> {
-        self.extras.get(XMC_LEGACY_USERNAMES_KEY).filter(|value| !value.is_null())
+        self.extras
+            .get(XMC_LEGACY_USERNAMES_KEY)
+            .filter(|value| !value.is_null())
     }
 
     /// Drops the legacy `usernames` key (once `profiles` replaces it).
@@ -150,7 +152,10 @@ pub fn xmc_settings_to_value(draft: &XmcSettings) -> Value {
         }
     }
     if !draft.profiles.is_empty() {
-        object.insert("profiles".to_owned(), Value::Array(draft.profiles.iter().map(profile_to_value).collect()));
+        object.insert(
+            "profiles".to_owned(),
+            Value::Array(draft.profiles.iter().map(profile_to_value).collect()),
+        );
     }
     apply_extras(&mut object, &draft.extras);
     Value::Object(object)
@@ -183,8 +188,18 @@ pub fn migrate_legacy_xmc_usernames(draft: &mut XmcSettings) -> Result<(), Strin
             .ok_or("usernames must be a list of strings")?,
         Some(_) => return Err("usernames must be a list of strings".to_owned()),
     };
-    let names = if names.is_empty() { vec![XMC_LEGACY_DEFAULT_USERNAME.to_owned()] } else { names };
-    draft.profiles = names.into_iter().map(|username| XmcProfile { username, ..Default::default() }).collect();
+    let names = if names.is_empty() {
+        vec![XMC_LEGACY_DEFAULT_USERNAME.to_owned()]
+    } else {
+        names
+    };
+    draft.profiles = names
+        .into_iter()
+        .map(|username| XmcProfile {
+            username,
+            ..Default::default()
+        })
+        .collect();
     draft.extras.remove(XMC_LEGACY_USERNAMES_KEY);
     Ok(())
 }
@@ -193,11 +208,16 @@ pub fn migrate_legacy_xmc_usernames(draft: &mut XmcSettings) -> Result<(), Strin
 
 /// `xmcUsernamePattern`: `^[A-Za-z0-9_]{3,16}$`.
 pub fn xmc_username_is_valid(username: &str) -> bool {
-    (3..=16).contains(&username.len()) && username.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    (3..=16).contains(&username.len())
+        && username
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 fn runtime_note(what: &str) -> String {
-    format!("{what} (every connection fails at the Minecraft login; `xray run -test` does not check it)")
+    format!(
+        "{what} (every connection fails at the Minecraft login; `xray run -test` does not check it)"
+    )
 }
 
 /// `XMCProfile.Build()`.
@@ -208,7 +228,8 @@ fn validate_profile_build(profile: &XmcProfile) -> Result<(), String> {
             profile.username
         ));
     }
-    Uuid::parse_str(&profile.uuid).map_err(|_| format!("invalid Minecraft profile UUID \"{}\"", profile.uuid))?;
+    Uuid::parse_str(&profile.uuid)
+        .map_err(|_| format!("invalid Minecraft profile UUID \"{}\"", profile.uuid))?;
     if profile.textures_value.is_empty() || profile.textures_signature.is_empty() {
         return Err("texturesValue and texturesSignature are both required".to_owned());
     }
@@ -219,18 +240,31 @@ fn validate_profile_build(profile: &XmcProfile) -> Result<(), String> {
 /// handshake limits `xray run -test` does not reach: password length on both sides, textures
 /// length on both sides (the server sends them, the client reads them), `hostname` length only on
 /// the client (outbound) — the server never sends it.
-pub fn validate_xmc_settings(draft: &XmcSettings, direction: StreamDirection) -> Result<(), String> {
-    if draft.profiles.is_empty() {
+pub fn validate_xmc_settings(
+    draft: &XmcSettings,
+    direction: StreamDirection,
+) -> Result<(), String> {
+    let yggdrasil = draft.extras.get("yggdrasil").is_some_and(Value::is_object);
+    if let Some(auth) = draft.extras.get("yggdrasil").filter(|v| !v.is_null()) {
+        if auth["api"].as_str().is_none_or(str::is_empty) {
+            return Err("yggdrasil.api is required".into());
+        }
+        let present = |key: &str| auth[key].as_str().is_some_and(|s| !s.is_empty());
+        if present("username") != present("password") {
+            return Err("Set yggdrasil username and password together.".into());
+        }
+    }
+    if !yggdrasil && draft.profiles.is_empty() {
         return Err("profiles: at least one Minecraft profile is required".to_owned());
     }
-    if draft.password.is_empty() {
+    if !yggdrasil && draft.password.is_empty() {
         return Err("password is required".to_owned());
     }
     for (index, profile) in draft.profiles.iter().enumerate() {
         validate_profile_build(profile).map_err(|error| format!("profiles[{index}]: {error}"))?;
     }
 
-    if draft.password.len() > XMC_MAX_PASSWORD_BYTES {
+    if !yggdrasil && draft.password.len() > XMC_MAX_PASSWORD_BYTES {
         return Err(runtime_note(&format!(
             "password is {} bytes; at most {XMC_MAX_PASSWORD_BYTES} fit the RSA-encrypted login",
             draft.password.len()
@@ -243,7 +277,10 @@ pub fn validate_xmc_settings(draft: &XmcSettings, direction: StreamDirection) ->
         )));
     }
     for (index, profile) in draft.profiles.iter().enumerate() {
-        for (key, text) in [("texturesValue", &profile.textures_value), ("texturesSignature", &profile.textures_signature)] {
+        for (key, text) in [
+            ("texturesValue", &profile.textures_value),
+            ("texturesSignature", &profile.textures_signature),
+        ] {
             if text.len() > XMC_MAX_STRING_BYTES {
                 return Err(runtime_note(&format!(
                     "profiles[{index}]: {key} is {} bytes; the client reads at most {XMC_MAX_STRING_BYTES}",
@@ -259,7 +296,9 @@ pub fn validate_xmc_settings(draft: &XmcSettings, direction: StreamDirection) ->
 /// first; settings in the pre-v26.7.28 schema ([`xmc_has_legacy_usernames`]) get that release's
 /// `Build()` (only `password` required); otherwise [`validate_xmc_settings`].
 pub fn validate_xmc(settings: &Value, direction: StreamDirection) -> Result<(), String> {
-    let object = settings.as_object().ok_or("settings must be a JSON object")?;
+    let object = settings
+        .as_object()
+        .ok_or("settings must be a JSON object")?;
     for key in ["password", "hostname"] {
         if verbatim_string(object.get(key)).is_none() {
             return Err(format!("{key} must be a string"));
@@ -321,10 +360,14 @@ mod tests {
         assert_eq!(parsed.profiles[0].extras.get("x"), Some(&json!([1])));
         assert_eq!(xmc_settings_to_value(&parsed), settings);
         // Empty strings, `null` and an empty list are the core's zero values: written as absent.
-        let empty = parse_xmc_settings(&json!({"password": "", "hostname": null, "profiles": []})).expect("parsed");
+        let empty = parse_xmc_settings(&json!({"password": "", "hostname": null, "profiles": []}))
+            .expect("parsed");
         assert_eq!(xmc_settings_to_value(&empty), json!({}));
         // A new, empty profile is an empty object (Save then reports the missing username).
-        let draft = XmcSettings { profiles: vec![XmcProfile::default()], ..Default::default() };
+        let draft = XmcSettings {
+            profiles: vec![XmcProfile::default()],
+            ..Default::default()
+        };
         assert_eq!(xmc_settings_to_value(&draft), json!({"profiles": [{}]}));
         // Shapes the typed form can't hold stay on the raw-JSON editor.
         for raw in [
@@ -343,21 +386,60 @@ mod tests {
         let simple_uuid = json!({"username": "abc", "uuid": "069a79f444e94726a5befca90e38aaf5",
                                  "texturesValue": "v", "texturesSignature": "s"});
         for direction in [Inbound, Outbound] {
-            assert_eq!(check(json!({"password": "p", "hostname": "mc.example.com", "profiles": [profile()]}), direction), Ok(()));
-            assert_eq!(check(json!({"password": "p", "profiles": [simple_uuid.clone()]}), direction), Ok(()));
+            assert_eq!(
+                check(
+                    json!({"password": "p", "hostname": "mc.example.com", "profiles": [profile()]}),
+                    direction
+                ),
+                Ok(())
+            );
+            assert_eq!(
+                check(
+                    json!({"password": "p", "profiles": [simple_uuid.clone()]}),
+                    direction
+                ),
+                Ok(())
+            );
         }
         for (settings, needle) in [
             (json!({"password": "p"}), "profiles: at least one"),
             (json!({"profiles": [profile()]}), "password is required"),
-            (json!({"password": "p", "profiles": [{"username": "ab"}]}), "profiles[0]: invalid Minecraft username"),
-            (json!({"password": "p", "profiles": [{"username": "a b c"}]}), "username"),
-            (json!({"password": "p", "profiles": [{"username": "abcdefghijklmnopq"}]}), "username"),
-            (json!({"password": "p", "profiles": [{"username": "abc", "uuid": "nope"}]}), "UUID"),
-            (json!({"password": "p", "profiles": [{"username": "abc", "uuid": UUID, "texturesValue": "v"}]}), "textures"),
-            (json!({"password": 1, "profiles": [profile()]}), "password must be a string"),
-            (json!({"password": "p", "profiles": "x"}), "profiles must be an array"),
-            (json!({"password": "p", "profiles": [7]}), "profiles[0] must be a JSON object"),
-            (json!({"password": "p", "profiles": [{"username": ["x"]}]}), "profiles[0]: username must be a string"),
+            (
+                json!({"password": "p", "profiles": [{"username": "ab"}]}),
+                "profiles[0]: invalid Minecraft username",
+            ),
+            (
+                json!({"password": "p", "profiles": [{"username": "a b c"}]}),
+                "username",
+            ),
+            (
+                json!({"password": "p", "profiles": [{"username": "abcdefghijklmnopq"}]}),
+                "username",
+            ),
+            (
+                json!({"password": "p", "profiles": [{"username": "abc", "uuid": "nope"}]}),
+                "UUID",
+            ),
+            (
+                json!({"password": "p", "profiles": [{"username": "abc", "uuid": UUID, "texturesValue": "v"}]}),
+                "textures",
+            ),
+            (
+                json!({"password": 1, "profiles": [profile()]}),
+                "password must be a string",
+            ),
+            (
+                json!({"password": "p", "profiles": "x"}),
+                "profiles must be an array",
+            ),
+            (
+                json!({"password": "p", "profiles": [7]}),
+                "profiles[0] must be a JSON object",
+            ),
+            (
+                json!({"password": "p", "profiles": [{"username": ["x"]}]}),
+                "profiles[0]: username must be a string",
+            ),
         ] {
             let error = check(settings.clone(), Inbound).expect_err(&settings.to_string());
             assert!(error.contains(needle), "{settings}: {error}");
@@ -377,17 +459,38 @@ mod tests {
         };
         let ok = |n: usize| "x".repeat(n);
         for direction in [Inbound, Outbound] {
-            assert_eq!(check(with(ok(XMC_MAX_PASSWORD_BYTES), ok(4096), ok(4096)), direction), Ok(()));
-            let error = check(with(ok(XMC_MAX_PASSWORD_BYTES + 1), ok(1), ok(1)), direction).unwrap_err();
-            assert!(error.contains("password is 114 bytes; at most 113") && error.contains("xray run -test"), "{error}");
+            assert_eq!(
+                check(
+                    with(ok(XMC_MAX_PASSWORD_BYTES), ok(4096), ok(4096)),
+                    direction
+                ),
+                Ok(())
+            );
+            let error = check(
+                with(ok(XMC_MAX_PASSWORD_BYTES + 1), ok(1), ok(1)),
+                direction,
+            )
+            .unwrap_err();
+            assert!(
+                error.contains("password is 114 bytes; at most 113")
+                    && error.contains("xray run -test"),
+                "{error}"
+            );
             // Bytes, not characters: 57 × "é" = 114 bytes.
             assert!(check(with("é".repeat(57), ok(1), ok(1)), direction).is_err());
             let error = check(with(ok(1), ok(1), ok(4097)), direction).unwrap_err();
-            assert!(error.starts_with("profiles[0]: texturesValue is 4097 bytes"), "{error}");
+            assert!(
+                error.starts_with("profiles[0]: texturesValue is 4097 bytes"),
+                "{error}"
+            );
         }
         // Only the client sends `hostname`; the server ignores it.
         assert_eq!(check(with(ok(1), ok(4097), ok(1)), Inbound), Ok(()));
-        assert!(check(with(ok(1), ok(4097), ok(1)), Outbound).unwrap_err().contains("hostname is 4097 bytes"));
+        assert!(
+            check(with(ok(1), ok(4097), ok(1)), Outbound)
+                .unwrap_err()
+                .contains("hostname is 4097 bytes")
+        );
     }
 
     /// Pre-v26.7.28 `usernames` (#6487): not refused, and migratable into profile stubs.
@@ -395,15 +498,29 @@ mod tests {
     fn legacy_usernames_schema() {
         let legacy = json!({"password": "p", "usernames": ["Notch", "jeb_"]});
         assert!(xmc_has_legacy_usernames(&legacy));
-        assert!(xmc_has_legacy_usernames(&json!({"usernames": [], "profiles": []})));
-        assert!(!xmc_has_legacy_usernames(&json!({"usernames": ["a"], "profiles": [profile()]})));
+        assert!(xmc_has_legacy_usernames(
+            &json!({"usernames": [], "profiles": []})
+        ));
+        assert!(!xmc_has_legacy_usernames(
+            &json!({"usernames": ["a"], "profiles": [profile()]})
+        ));
         assert!(!xmc_has_legacy_usernames(&json!({"usernames": null})));
         for direction in [Inbound, Outbound] {
             assert_eq!(check(legacy.clone(), direction), Ok(()));
-            assert!(check(json!({"usernames": ["a"]}), direction).unwrap_err().contains("password is required"));
+            assert!(
+                check(json!({"usernames": ["a"]}), direction)
+                    .unwrap_err()
+                    .contains("password is required")
+            );
         }
         // With profiles present the new schema is validated.
-        assert!(check(json!({"password": "p", "usernames": ["a"], "profiles": [{"username": "a"}]}), Inbound).is_err());
+        assert!(
+            check(
+                json!({"password": "p", "usernames": ["a"], "profiles": [{"username": "a"}]}),
+                Inbound
+            )
+            .is_err()
+        );
 
         let mut draft = parse_xmc_settings(&legacy).expect("parsed");
         assert_eq!(draft.legacy_usernames(), Some(&json!(["Notch", "jeb_"])));
@@ -417,11 +534,18 @@ mod tests {
         migrate_legacy_xmc_usernames(&mut draft).expect("migrated");
         assert_eq!(draft.profiles[0].username, XMC_LEGACY_DEFAULT_USERNAME);
         // Refused without changes.
-        for settings in [json!({"usernames": "Notch"}), json!({"usernames": [1]}), json!({"password": "p"}),
-                         json!({"usernames": ["a"], "profiles": [{"username": "b"}]})] {
+        for settings in [
+            json!({"usernames": "Notch"}),
+            json!({"usernames": [1]}),
+            json!({"password": "p"}),
+            json!({"usernames": ["a"], "profiles": [{"username": "b"}]}),
+        ] {
             let mut draft = parse_xmc_settings(&settings).expect("parsed");
             let before = draft.clone();
-            assert!(migrate_legacy_xmc_usernames(&mut draft).is_err(), "{settings}");
+            assert!(
+                migrate_legacy_xmc_usernames(&mut draft).is_err(),
+                "{settings}"
+            );
             assert_eq!(draft, before);
         }
     }

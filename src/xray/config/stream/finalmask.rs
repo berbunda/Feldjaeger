@@ -9,24 +9,34 @@
 use serde_json::{Map, Value};
 
 use super::StreamDirection;
+use super::finalmask_filter::{parse_filter_settings, validate_filter_settings};
 use super::finalmask_layers::{
     parse_fragment_mask_settings, parse_noise_mask_settings, parse_realm_settings,
     parse_salamander_settings, parse_sudoku_settings, parse_udphop_settings, parse_xdns_settings,
     parse_xicmp_settings, validate_fragment_mask_settings, validate_noise_mask_settings,
     validate_realm_settings, validate_salamander_settings, validate_sudoku_settings,
-    validate_udphop_settings, validate_xdns_settings,
-    validate_xicmp_settings, xdns_has_legacy_fields,
+    validate_udphop_settings, validate_xdns_settings, validate_xicmp_settings,
+    xdns_has_legacy_fields,
 };
 use super::finalmask_mkcp::validate_mkcp_legacy;
-use super::finalmask_xmc::validate_xmc;
-use super::finalmask_filter::{parse_filter_settings, validate_filter_settings};
 use super::finalmask_raw::{
     validate_header_custom_tcp, validate_header_custom_udp, validate_header_custom_udp_sizes,
 };
-use crate::xray::config::modify_error::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
+use super::finalmask_xmc::validate_xmc;
+use crate::xray::config::modify_error::{
+    ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult,
+};
 
 /// Documented `finalmask.tcp[].type` values.
-pub const TCP_FINALMASK_TYPES: &[&str] = &["header-custom", "fragment", "sudoku", "xmc", "filter"];
+pub const TCP_FINALMASK_TYPES: &[&str] = &[
+    "header-custom",
+    "fragment",
+    "tsudoku",
+    "sudoku",
+    "xmc",
+    "filter",
+    "proxy-protocol",
+];
 
 /// Documented `finalmask.udp[].type` values.
 pub const UDP_FINALMASK_TYPES: &[&str] = &[
@@ -34,25 +44,28 @@ pub const UDP_FINALMASK_TYPES: &[&str] = &[
     "mkcp-legacy",
     "noise",
     "salamander",
+    "tsudoku",
     "sudoku",
     "xdns",
     "xicmp",
     "realm",
     "udphop",
+    "turn",
     "filter",
 ];
 
 /// `finalmask.udp[].type` values that only work on the dialing side: their server wrapper fails
 /// (`udphop`: `WrapPacketConnServer` returns `"udphop: client only"`), so an inbound's UDP
 /// listener cannot start with them — and `xray run -test` does not notice, it never listens.
-pub const CLIENT_ONLY_UDP_FINALMASK_TYPES: &[&str] = &["udphop"];
+pub const CLIENT_ONLY_UDP_FINALMASK_TYPES: &[&str] = &["udphop", "turn"];
 
 /// `finalmask.tcp[].type` values whose server side transforms or checks the *incoming* stream, so
 /// a peer that does not speak the mask (an active prober sending a plain TLS ClientHello) gets
 /// the mask's behaviour: `header-custom` answers with `errors[i]` and refuses, `sudoku` decodes
 /// the bytes as Sudoku clues, `xmc` expects a Minecraft handshake. `fragment` is absent — it
 /// only cuts what this side writes, reads pass through (`fragment/conn.go`).
-pub const PROBE_VISIBLE_TCP_FINALMASK_TYPES: &[&str] = &["header-custom", "sudoku", "xmc"];
+pub const PROBE_VISIBLE_TCP_FINALMASK_TYPES: &[&str] =
+    &["header-custom", "sudoku", "tsudoku", "xmc"];
 
 /// Whether a `finalmask.tcp[]` layer of `layer_type` is what an active prober meets first on a
 /// listener ([`PROBE_VISIBLE_TCP_FINALMASK_TYPES`]); matched like [`finalmask_layer_type_applies`].
@@ -128,6 +141,29 @@ pub struct FinalMaskLayerDraft {
     pub settings: Value,
 }
 
+impl FinalMaskLayerDraft {
+    pub fn is_proxy_protocol(&self) -> bool {
+        self.layer_type.eq_ignore_ascii_case("proxy-protocol")
+    }
+    pub fn proxy_version(&self) -> Option<u64> {
+        match self.settings.get("version") {
+            None | Some(Value::Null) => Some(2),
+            Some(v) => match v.as_u64()? {
+                0 => Some(2),
+                n @ (1 | 2) => Some(n),
+                _ => None,
+            },
+        }
+    }
+    pub fn set_proxy_version(&mut self, version: u64) {
+        if let Some(settings) = self.settings.as_object_mut()
+            && matches!(version, 1 | 2)
+        {
+            settings.insert("version".into(), version.into());
+        }
+    }
+}
+
 impl Default for FinalMaskLayerDraft {
     fn default() -> Self {
         Self {
@@ -186,12 +222,20 @@ pub fn validate_finalmask_layers(
     chain: FinalMaskChain,
     direction: StreamDirection,
 ) -> ConfigModifyResult<()> {
-    let invalid = |message: String| ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed, message);
+    let invalid =
+        |message: String| ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed, message);
     for (index, layer) in layers.iter().enumerate() {
         let location = format!("finalmask.{}[{index}]", chain.key());
         let layer_type = layer.layer_type.trim();
         if layer_type.is_empty() {
-            return Err(invalid(format!("FinalMask layers require a non-empty type ({location})")));
+            return Err(invalid(format!(
+                "FinalMask layers require a non-empty type ({location})"
+            )));
+        }
+        if chain == FinalMaskChain::Udp && index > 0 && layer_type.eq_ignore_ascii_case("turn") {
+            return Err(invalid(format!(
+                "{location}: TURN handles dialing and must be the first UDP mask"
+            )));
         }
         if !finalmask_layer_type_applies(layer_type, chain, direction) {
             return Err(invalid(format!(
@@ -201,9 +245,14 @@ pub fn validate_finalmask_layers(
                 direction.as_str()
             )));
         }
-        validate_finalmask_layer(chain, direction, layer_type, &layer.settings).map_err(|error| {
-            invalid(format!("{location} ({}): {error}", layer_type.to_ascii_lowercase()))
-        })?;
+        validate_finalmask_layer(chain, direction, layer_type, &layer.settings).map_err(
+            |error| {
+                invalid(format!(
+                    "{location} ({}): {error}",
+                    layer_type.to_ascii_lowercase()
+                ))
+            },
+        )?;
     }
     Ok(())
 }
@@ -246,27 +295,65 @@ pub fn validate_finalmask_layer(
             chain.key()
         ));
     }
-    fn typed<D>(settings: &Value, parse: fn(&Value) -> Option<D>, validate: fn(&D) -> Result<(), String>) -> Result<(), String> {
+    fn typed<D>(
+        settings: &Value,
+        parse: fn(&Value) -> Option<D>,
+        validate: fn(&D) -> Result<(), String>,
+    ) -> Result<(), String> {
         parse(settings).map_or(Ok(()), |draft| validate(&draft))
     }
     match (chain, kind.as_str()) {
-        (FinalMaskChain::Tcp, "fragment") => typed(settings, parse_fragment_mask_settings, validate_fragment_mask_settings),
+        (FinalMaskChain::Tcp, "proxy-protocol") => match settings.get("version") {
+            None | Some(Value::Null) => Ok(()),
+            Some(v) if matches!(v.as_u64(), Some(0..=2)) => Ok(()),
+            _ => Err("proxy-protocol version must be 1 or 2 (default 2)".into()),
+        },
+        (FinalMaskChain::Tcp, "fragment") => typed(
+            settings,
+            parse_fragment_mask_settings,
+            validate_fragment_mask_settings,
+        ),
         (FinalMaskChain::Tcp, "header-custom") => validate_header_custom_tcp(settings),
         (FinalMaskChain::Tcp, "xmc") => validate_xmc(settings, direction),
+        (_, "tsudoku") => {
+            let d = super::parse_tsudoku_settings(settings).ok_or("Invalid tsudoku settings")?;
+            uuid::Uuid::parse_str(&d.password).map_err(|_| "tsudoku password must be a UUID")?;
+            if !(0.0..=1.0).contains(&d.padding_rate) {
+                return Err("tsudoku paddingRate must be between 0 and 1".into());
+            }
+            Ok(())
+        }
         (_, "sudoku") => typed(settings, parse_sudoku_settings, validate_sudoku_settings),
         (FinalMaskChain::Udp, "header-custom") => validate_header_custom_udp(settings)
             .and_then(|()| validate_header_custom_udp_sizes(settings, direction)),
         (FinalMaskChain::Udp, "mkcp-legacy") => validate_mkcp_legacy(settings),
-        (FinalMaskChain::Udp, "noise") => typed(settings, parse_noise_mask_settings, validate_noise_mask_settings),
-        (FinalMaskChain::Udp, "salamander") => typed(settings, parse_salamander_settings, validate_salamander_settings),
-        (FinalMaskChain::Udp, "xicmp") => typed(settings, parse_xicmp_settings, validate_xicmp_settings),
-        (FinalMaskChain::Udp, "udphop") => typed(settings, parse_udphop_settings, validate_udphop_settings),
-        (FinalMaskChain::Udp, "realm") => typed(settings, parse_realm_settings, validate_realm_settings),
+        (FinalMaskChain::Udp, "noise") => typed(
+            settings,
+            parse_noise_mask_settings,
+            validate_noise_mask_settings,
+        ),
+        (FinalMaskChain::Udp, "salamander") => typed(
+            settings,
+            parse_salamander_settings,
+            validate_salamander_settings,
+        ),
+        (FinalMaskChain::Udp, "xicmp") => {
+            typed(settings, parse_xicmp_settings, validate_xicmp_settings)
+        }
+        (FinalMaskChain::Udp, "udphop") => {
+            typed(settings, parse_udphop_settings, validate_udphop_settings)
+        }
+        (FinalMaskChain::Udp, "turn") => super::turn::validate_turn(settings),
+        (FinalMaskChain::Udp, "realm") => {
+            typed(settings, parse_realm_settings, validate_realm_settings)
+        }
         (_, "filter") => typed(settings, parse_filter_settings, validate_filter_settings),
-        (FinalMaskChain::Udp, "xdns") if !xdns_has_legacy_fields(settings) => match parse_xdns_settings(settings) {
-            Some(draft) => validate_xdns_settings(&draft, direction),
-            None => Ok(()),
-        },
+        (FinalMaskChain::Udp, "xdns") if !xdns_has_legacy_fields(settings) => {
+            match parse_xdns_settings(settings) {
+                Some(draft) => validate_xdns_settings(&draft, direction),
+                None => Ok(()),
+            }
+        }
         _ => Ok(()),
     }
 }
@@ -346,7 +433,9 @@ mod tests {
     fn rejects_malformed_entries() {
         assert!(parse_finalmask_layers(&[json!("not-an-object")]).is_none());
         assert!(parse_finalmask_layers(&[json!({"settings": {}})]).is_none());
-        assert!(parse_finalmask_layers(&[json!({"type": "fragment", "settings": "bad"})]).is_none());
+        assert!(
+            parse_finalmask_layers(&[json!({"type": "fragment", "settings": "bad"})]).is_none()
+        );
     }
 
     #[test]
@@ -383,18 +472,37 @@ mod tests {
     #[test]
     fn validate_accepts_non_empty_type() {
         let layers = vec![layer("noise", json!({}))];
-        assert!(validate_finalmask_layers(&layers, FinalMaskChain::Udp, StreamDirection::Inbound).is_ok());
+        assert!(
+            validate_finalmask_layers(&layers, FinalMaskChain::Udp, StreamDirection::Inbound)
+                .is_ok()
+        );
     }
 
     /// Roadmap §2.6 stage 1.1: `udphop`'s server wrapper is `"udphop: client only"`.
     #[test]
     fn udphop_is_client_only() {
         use StreamDirection::{Inbound, Outbound};
-        assert!(!finalmask_layer_type_applies(" UDPHop ", FinalMaskChain::Udp, Inbound));
-        assert!(finalmask_layer_type_applies("udphop", FinalMaskChain::Udp, Outbound));
-        assert!(finalmask_layer_type_applies("salamander", FinalMaskChain::Udp, Inbound));
+        assert!(!finalmask_layer_type_applies(
+            " UDPHop ",
+            FinalMaskChain::Udp,
+            Inbound
+        ));
+        assert!(finalmask_layer_type_applies(
+            "udphop",
+            FinalMaskChain::Udp,
+            Outbound
+        ));
+        assert!(finalmask_layer_type_applies(
+            "salamander",
+            FinalMaskChain::Udp,
+            Inbound
+        ));
         // Unknown / future types are left to the core.
-        assert!(finalmask_layer_type_applies("future-mask", FinalMaskChain::Udp, Inbound));
+        assert!(finalmask_layer_type_applies(
+            "future-mask",
+            FinalMaskChain::Udp,
+            Inbound
+        ));
 
         let layers = vec![layer("udphop", json!({"mode": "intervalRemote"}))];
         let err = validate_finalmask_layers(&layers, FinalMaskChain::Udp, Inbound).unwrap_err();
@@ -407,11 +515,23 @@ mod tests {
     #[test]
     fn validate_checks_typed_udphop_settings_on_the_client_side() {
         let outbound = |settings: Value| {
-            validate_finalmask_layers(&[layer("udphop", settings)], FinalMaskChain::Udp, StreamDirection::Outbound)
+            validate_finalmask_layers(
+                &[layer("udphop", settings)],
+                FinalMaskChain::Udp,
+                StreamDirection::Outbound,
+            )
         };
         let err = outbound(json!({"mode": "intervalRemote", "interval": 2})).unwrap_err();
-        assert!(err.message().contains("finalmask.udp[0] (udphop): interval must be at least 5"));
-        assert!(outbound(json!({})).unwrap_err().message().contains("mode is required"));
+        assert!(
+            err.message()
+                .contains("finalmask.udp[0] (udphop): interval must be at least 5")
+        );
+        assert!(
+            outbound(json!({}))
+                .unwrap_err()
+                .message()
+                .contains("mode is required")
+        );
         // Settings the typed form can't represent are left to the core.
         assert!(outbound(json!({"mode": 1})).is_ok());
     }
@@ -422,57 +542,135 @@ mod tests {
     fn validate_dispatches_every_type_and_refuses_the_other_chain() {
         use FinalMaskChain::{Tcp, Udp};
         let refused = [
-            (Tcp, "fragment", json!({"packets": "0-3", "length": "1-2"}), "packets"),
-            (Tcp, "header-custom", json!({"clients": [[{"capture": "x"}]]}), "clients[0][0]"),
+            (
+                Tcp,
+                "fragment",
+                json!({"packets": "0-3", "length": "1-2"}),
+                "packets",
+            ),
+            (
+                Tcp,
+                "header-custom",
+                json!({"clients": [[{"capture": "x"}]]}),
+                "clients[0][0]",
+            ),
             (Tcp, "xmc", json!({}), "profiles"),
             (Udp, "header-custom", json!({"mode": "PREFIX"}), "mode"),
-            (Udp, "header-custom", json!({"server": [{"reuse": "x"}]}), "unknown variable"),
+            (
+                Udp,
+                "header-custom",
+                json!({"server": [{"reuse": "x"}]}),
+                "unknown variable",
+            ),
             (Udp, "mkcp-legacy", json!({"header": "none"}), "header"),
-            (Udp, "noise", json!({"noise": [{"packet": [1], "rand": 2}]}), "noise[0]"),
-            (Udp, "salamander", json!({"packetSize": "0-1200"}), "packetSize"),
+            (
+                Udp,
+                "noise",
+                json!({"noise": [{"packet": [1], "rand": 2}]}),
+                "noise[0]",
+            ),
+            (
+                Udp,
+                "salamander",
+                json!({"packetSize": "0-1200"}),
+                "packetSize",
+            ),
             (Udp, "salamander", json!({"password": "abc"}), "at least 4"),
-            (Tcp, "sudoku", json!({"customTable": "xxppvvv"}), "customTable"),
+            (
+                Tcp,
+                "sudoku",
+                json!({"customTable": "xxppvvv"}),
+                "customTable",
+            ),
             (Udp, "sudoku", json!({"ascii": "binary"}), "ascii"),
             (Udp, "xicmp", json!({"ips": ["10.0.0.0/8"]}), "ips"),
             (Udp, "xdns", json!({"domains": [{"names": []}]}), "names"),
-            (Udp, "xdns", json!({"domains": [{"names": ["t.example.com"], "types": [15]}]}), "types"),
+            (
+                Udp,
+                "xdns",
+                json!({"domains": [{"names": ["t.example.com"], "types": [15]}]}),
+                "types",
+            ),
             (Udp, "fragment", json!({}), "finalmask.tcp mask"),
             (Tcp, "salamander", json!({}), "finalmask.udp mask"),
             (Tcp, "Noise", json!({}), "not accept it in finalmask.tcp"),
         ];
         for (chain, kind, settings, needle) in refused {
-            let error = validate_finalmask_layer(chain, StreamDirection::Inbound, kind, &settings).expect_err(kind);
+            let error = validate_finalmask_layer(chain, StreamDirection::Inbound, kind, &settings)
+                .expect_err(kind);
             assert!(error.contains(needle), "{kind}: {error}");
         }
         for (chain, kind, settings) in [
-            (Tcp, "fragment", json!({"packets": "tlshello", "length": "100-200"})),
+            (
+                Tcp,
+                "fragment",
+                json!({"packets": "tlshello", "length": "100-200"}),
+            ),
             (Tcp, "sudoku", json!({"password": "p"})),
             (Udp, "sudoku", json!({})),
             // The ASCII layout reads no custom table.
-            (Tcp, "sudoku", json!({"ascii": "prefer_ascii", "customTable": "bad"})),
+            (
+                Tcp,
+                "sudoku",
+                json!({"ascii": "prefer_ascii", "customTable": "bad"}),
+            ),
             (Udp, "salamander", json!({"password": "pass"})),
             (Udp, "future-mask", json!({"anything": 1})),
             // Older xdns schemas are right for an older core (a warning covers newer).
             (Udp, "xdns", json!({"domains": ["t.example.com:txt"]})),
-            (Udp, "xdns", json!({"domains": [{"name": "t.example.com", "types": [16]}]})),
-            (Udp, "xdns", json!({"domains": [{"names": ["t.example.com"]}]})),
+            (
+                Udp,
+                "xdns",
+                json!({"domains": [{"name": "t.example.com", "types": [16]}]}),
+            ),
+            (
+                Udp,
+                "xdns",
+                json!({"domains": [{"names": ["t.example.com"]}]}),
+            ),
             (Udp, "", json!({})),
             // Unrepresentable typed settings are left to the core.
             (Tcp, "fragment", json!({"packets": 1})),
         ] {
-            assert_eq!(validate_finalmask_layer(chain, StreamDirection::Inbound, kind, &settings), Ok(()), "{kind} {settings}");
+            assert_eq!(
+                validate_finalmask_layer(chain, StreamDirection::Inbound, kind, &settings),
+                Ok(()),
+                "{kind} {settings}"
+            );
         }
-        let layers = [layer("noise", json!({})), layer("salamander", json!({"packetSize": 4096}))];
+        let layers = [
+            layer("noise", json!({})),
+            layer("salamander", json!({"packetSize": 4096})),
+        ];
         let err = validate_finalmask_layers(&layers, Udp, StreamDirection::Inbound).unwrap_err();
-        assert!(err.message().contains("finalmask.udp[1] (salamander): packetSize"), "{}", err.message());
+        assert!(
+            err.message()
+                .contains("finalmask.udp[1] (salamander): packetSize"),
+            "{}",
+            err.message()
+        );
     }
 
     /// Roadmap §2.6 stages 1.3 / 1.6: the xdns client needs resolvers, the server does not.
     #[test]
     fn xdns_resolvers_are_required_on_the_client_side_only() {
         let settings = json!({"domains": [{"names": ["t.example.com"]}]});
-        assert_eq!(validate_finalmask_layer(FinalMaskChain::Udp, StreamDirection::Inbound, "xdns", &settings), Ok(()));
-        let error = validate_finalmask_layer(FinalMaskChain::Udp, StreamDirection::Outbound, "xdns", &settings).unwrap_err();
+        assert_eq!(
+            validate_finalmask_layer(
+                FinalMaskChain::Udp,
+                StreamDirection::Inbound,
+                "xdns",
+                &settings
+            ),
+            Ok(())
+        );
+        let error = validate_finalmask_layer(
+            FinalMaskChain::Udp,
+            StreamDirection::Outbound,
+            "xdns",
+            &settings,
+        )
+        .unwrap_err();
         assert!(error.contains("resolvers"), "{error}");
     }
 
@@ -481,16 +679,28 @@ mod tests {
     fn validate_checks_typed_realm_settings_on_both_sides() {
         let valid = json!({"url": "realm://t@realm.example.com/room", "stunServers": ["stun.example.com:3478"]});
         for direction in [StreamDirection::Inbound, StreamDirection::Outbound] {
-            assert!(finalmask_layer_type_applies("realm", FinalMaskChain::Udp, direction));
+            assert!(finalmask_layer_type_applies(
+                "realm",
+                FinalMaskChain::Udp,
+                direction
+            ));
             let layers = [layer("noise", json!({})), layer("Realm", valid.clone())];
             assert!(validate_finalmask_layers(&layers, FinalMaskChain::Udp, direction).is_ok());
         }
         let layers = [layer("realm", json!({"url": "realm://t@h/room"}))];
-        let err = validate_finalmask_layers(&layers, FinalMaskChain::Udp, StreamDirection::Inbound).unwrap_err();
-        assert!(err.message().contains("finalmask.udp[0] (realm): stunServers"), "{}", err.message());
+        let err = validate_finalmask_layers(&layers, FinalMaskChain::Udp, StreamDirection::Inbound)
+            .unwrap_err();
+        assert!(
+            err.message()
+                .contains("finalmask.udp[0] (realm): stunServers"),
+            "{}",
+            err.message()
+        );
         // Raw-only settings are left to the core.
         let raw = [layer("realm", json!({"portMapping": {"enabled": "yes"}}))];
-        assert!(validate_finalmask_layers(&raw, FinalMaskChain::Udp, StreamDirection::Inbound).is_ok());
+        assert!(
+            validate_finalmask_layers(&raw, FinalMaskChain::Udp, StreamDirection::Inbound).is_ok()
+        );
     }
 
     #[test]
@@ -504,16 +714,25 @@ mod tests {
         assert_eq!(hy2_share_obfs(&[]), Ok(None));
         // `noise` acts only on writes — the client needs no matching layer.
         assert_eq!(hy2_share_obfs(&[layer("noise", json!({}))]), Ok(None));
-        let udp = [layer("noise", json!({})), layer("salamander", json!({"password": "cat"}))];
+        let udp = [
+            layer("noise", json!({})),
+            layer("salamander", json!({"password": "cat"})),
+        ];
         assert_eq!(hy2_share_obfs(&udp), Ok(Some("cat".to_owned())));
     }
 
     #[test]
     fn hy2_share_obfs_refuses_what_a_link_cannot_carry() {
-        let gecko = [layer("salamander", json!({"password": "cat", "packetSize": "512-1200"}))];
+        let gecko = [layer(
+            "salamander",
+            json!({"password": "cat", "packetSize": "512-1200"}),
+        )];
         assert!(hy2_share_obfs(&gecko).unwrap_err().contains("Gecko"));
         // A zero upper bound keeps plain salamander, as in `Salamander.Build()`.
-        let plain = [layer("salamander", json!({"password": "cat", "packetSize": 0}))];
+        let plain = [layer(
+            "salamander",
+            json!({"password": "cat", "packetSize": 0}),
+        )];
         assert_eq!(hy2_share_obfs(&plain), Ok(Some("cat".to_owned())));
         let sudoku = [layer("sudoku", json!({"password": "p"}))];
         assert!(hy2_share_obfs(&sudoku).unwrap_err().contains("`sudoku`"));
@@ -522,6 +741,10 @@ mod tests {
             layer("sudoku", json!({"password": "p"})),
         ];
         assert!(hy2_share_obfs(&two).unwrap_err().contains("more than one"));
-        assert!(hy2_share_obfs(&[layer("salamander", json!({}))]).unwrap_err().contains("no password"));
+        assert!(
+            hy2_share_obfs(&[layer("salamander", json!({}))])
+                .unwrap_err()
+                .contains("no password")
+        );
     }
 }

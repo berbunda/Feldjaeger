@@ -109,7 +109,10 @@ pub fn parse_sniffing_settings(inbound: &Value) -> SniffingSettings {
         .collect();
 
     SniffingSettings {
-        enabled: object.get("enabled").and_then(Value::as_bool).or(Some(false)),
+        enabled: object
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .or(Some(false)),
         dest_override,
         metadata_only: object
             .get("metadataOnly")

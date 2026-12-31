@@ -201,13 +201,12 @@ pub fn show(ui: &mut Ui, service: &mut ApplicationService) {
                     open_unit_form(ui, service, true);
                 }
             }
-            if model.unit_edit_allowed {
-                if ui
+            if model.unit_edit_allowed
+                && ui
                     .add_enabled(!busy, egui::Button::new("Edit unit"))
                     .clicked()
-                {
-                    open_unit_form(ui, service, false);
-                }
+            {
+                open_unit_form(ui, service, false);
             }
         });
     }
@@ -237,10 +236,7 @@ fn maybe_start_probe(service: &mut ApplicationService, model: &ServicePageModel)
     if model.unit_probe.is_some() {
         return;
     }
-    let name = model
-        .service_name
-        .as_deref()
-        .unwrap_or("xray.service");
+    let name = model.service_name.as_deref().unwrap_or("xray.service");
     let _ = service.start_unit_host_probe(name);
 }
 
@@ -284,7 +280,7 @@ fn open_unit_form(ui: &Ui, service: &mut ApplicationService, create: bool) {
 }
 
 fn form_to_spec(form: &UnitFormState) -> Result<UnitSpec, String> {
-    use crate::init::{ServiceName, DEFAULT_UNIT_DESCRIPTION};
+    use crate::init::{DEFAULT_UNIT_DESCRIPTION, ServiceName};
 
     let unit_name = ServiceName::new(form.unit_name.trim()).map_err(|e| e.message().to_owned())?;
     let binary = RemotePath::new(form.binary.trim()).map_err(|e| e.message().to_owned())?;
@@ -364,12 +360,7 @@ fn show_summary(ui: &mut Ui, model: &ServicePageModel) {
         .spacing([16.0, 6.0])
         .show(ui, |ui| {
             ui.label(RichText::new("Service").strong());
-            ui.label(
-                model
-                    .service_name
-                    .clone()
-                    .unwrap_or_else(|| "—".to_owned()),
-            );
+            ui.label(model.service_name.clone().unwrap_or_else(|| "—".to_owned()));
             ui.end_row();
 
             ui.label(RichText::new("Init").strong());
@@ -571,7 +562,10 @@ fn show_unit_form_dialog(ui: &mut Ui, service: &mut ApplicationService) {
 
                     super::field_label(ui, "Layout", HELP_UNIT_LAYOUT);
                     ui.horizontal(|ui| {
-                        if ui.radio_value(&mut form.confdir, false, "Single file").clicked() {
+                        if ui
+                            .radio_value(&mut form.confdir, false, "Single file")
+                            .clicked()
+                        {
                             // keep path
                         }
                         ui.radio_value(&mut form.confdir, true, "Confdir");
@@ -629,9 +623,9 @@ fn show_unit_form_dialog(ui: &mut Ui, service: &mut ApplicationService) {
                     close_dialog(ui);
                 }
                 if ui.button("Review…").clicked() {
-                    match form_to_spec(&form).and_then(|spec| {
-                        render_unit(&spec).map_err(|e| e.message())
-                    }) {
+                    match form_to_spec(&form)
+                        .and_then(|spec| render_unit(&spec).map_err(|e| e.message()))
+                    {
                         Ok(body) => {
                             with_dialog_state(ui, |state| {
                                 state.confirm_unit_body = body;
@@ -668,9 +662,8 @@ fn show_unit_confirm_dialog(ui: &mut Ui, service: &mut ApplicationService) {
         .default_size(Vec2::new(560.0, 480.0))
         .open(&mut open)
         .show(ui.ctx(), |ui| {
-            let create = with_dialog_state(ui, |s| {
-                s.form.as_ref().map(|f| f.create).unwrap_or(true)
-            });
+            let create =
+                with_dialog_state(ui, |s| s.form.as_ref().map(|f| f.create).unwrap_or(true));
             if !create {
                 ui.label(
                     RichText::new(

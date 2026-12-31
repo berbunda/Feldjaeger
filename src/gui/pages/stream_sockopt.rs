@@ -12,8 +12,9 @@ use egui::{Color32, RichText, Ui};
 
 use super::{HelpText, optional_string_combo, persistent_list_text_edit, resizable_multiline};
 use crate::xray::{
-    ADDRESS_PORT_STRATEGIES, DOMAIN_STRATEGIES, HappyEyeballsDraft, INBOUND_ONLY_SOCKOPT_FIELDS, SockoptDraft,
-    StreamDirection, TCP_CONGESTION_PRESETS, TPROXY_MODES, TcpFastOpenDraft, sockopt_field_applies,
+    ADDRESS_PORT_STRATEGIES, DOMAIN_STRATEGIES, HappyEyeballsDraft, INBOUND_ONLY_SOCKOPT_FIELDS,
+    SockoptDraft, StreamDirection, TCP_CONGESTION_PRESETS, TPROXY_MODES, TcpFastOpenDraft,
+    sockopt_field_applies,
 };
 
 // Field help (Roadmap §3:124).
@@ -259,7 +260,11 @@ pub(crate) fn show_sockopt_edit(
             ui.end_row();
 
             if applies("acceptProxyProtocol") {
-                super::field_label(ui, "acceptProxyProtocol", HELP_SOCKOPT_ACCEPT_PROXY_PROTOCOL);
+                super::field_label(
+                    ui,
+                    "acceptProxyProtocol",
+                    HELP_SOCKOPT_ACCEPT_PROXY_PROTOCOL,
+                );
                 let mut accept_proxy_protocol = sockopt.accept_proxy_protocol;
                 if ui.checkbox(&mut accept_proxy_protocol, "").changed() {
                     sockopt.accept_proxy_protocol = accept_proxy_protocol;
@@ -313,7 +318,11 @@ pub(crate) fn show_sockopt_edit(
             }
             ui.end_row();
 
-            super::field_label(ui, "tcpKeepAliveInterval (s)", HELP_SOCKOPT_TCP_KEEP_ALIVE_INTERVAL);
+            super::field_label(
+                ui,
+                "tcpKeepAliveInterval (s)",
+                HELP_SOCKOPT_TCP_KEEP_ALIVE_INTERVAL,
+            );
             if ui
                 .add(
                     egui::TextEdit::singleline(&mut tcp_keep_alive_interval)
@@ -423,19 +432,29 @@ pub(crate) fn show_sockopt_edit(
 }
 
 /// Grid rows of the outbound-only fields (inside the editor's grid). Returns true when changed.
-fn show_outbound_only_rows(ui: &mut Ui, sockopt: &mut SockoptDraft, dialer_proxy_tags: &[String]) -> bool {
+fn show_outbound_only_rows(
+    ui: &mut Ui,
+    sockopt: &mut SockoptDraft,
+    dialer_proxy_tags: &[String],
+) -> bool {
     let mut dirty = false;
     let tags: Vec<&str> = dialer_proxy_tags.iter().map(String::as_str).collect();
 
     super::field_label(ui, "dialerProxy", HELP_SOCKOPT_DIALER_PROXY);
     ui.horizontal(|ui| {
-        dirty |= optional_string_combo(ui, "sockopt_dialer_proxy", &mut sockopt.dialer_proxy, &tags);
+        dirty |=
+            optional_string_combo(ui, "sockopt_dialer_proxy", &mut sockopt.dialer_proxy, &tags);
     });
     ui.end_row();
 
     super::field_label(ui, "domainStrategy", HELP_SOCKOPT_DOMAIN_STRATEGY);
     ui.horizontal(|ui| {
-        dirty |= optional_string_combo(ui, "sockopt_domain_strategy", &mut sockopt.domain_strategy, DOMAIN_STRATEGIES);
+        dirty |= optional_string_combo(
+            ui,
+            "sockopt_domain_strategy",
+            &mut sockopt.domain_strategy,
+            DOMAIN_STRATEGIES,
+        );
     });
     ui.end_row();
 
@@ -451,11 +470,20 @@ fn show_outbound_only_rows(ui: &mut Ui, sockopt: &mut SockoptDraft, dialer_proxy
 
     super::field_label(ui, "tcpCongestion", HELP_SOCKOPT_TCP_CONGESTION);
     ui.horizontal(|ui| {
-        dirty |= optional_string_combo(ui, "sockopt_tcp_congestion", &mut sockopt.tcp_congestion, TCP_CONGESTION_PRESETS);
+        dirty |= optional_string_combo(
+            ui,
+            "sockopt_tcp_congestion",
+            &mut sockopt.tcp_congestion,
+            TCP_CONGESTION_PRESETS,
+        );
     });
     ui.end_row();
 
-    super::field_label(ui, "addressPortStrategy", HELP_SOCKOPT_ADDRESS_PORT_STRATEGY);
+    super::field_label(
+        ui,
+        "addressPortStrategy",
+        HELP_SOCKOPT_ADDRESS_PORT_STRATEGY,
+    );
     ui.horizontal(|ui| {
         dirty |= optional_string_combo(
             ui,
@@ -504,7 +532,8 @@ fn show_happy_eyeballs_edit(ui: &mut Ui, happy_eyeballs: &mut Option<HappyEyebal
             ui.end_row();
 
             super::field_label(ui, "maxConcurrentTry", HELP_SOCKOPT_HE_MAX_CONCURRENT);
-            dirty |= optional_number_field(ui, &mut draft.max_concurrent_try, "optional; default 4");
+            dirty |=
+                optional_number_field(ui, &mut draft.max_concurrent_try, "optional; default 4");
             ui.end_row();
         });
     dirty
@@ -518,7 +547,10 @@ fn optional_number_field<T: Copy + PartialEq + FromStr + ToString>(
     hint: &str,
 ) -> bool {
     let mut text = value.map(|v| v.to_string()).unwrap_or_default();
-    if !ui.add(egui::TextEdit::singleline(&mut text).hint_text(hint)).changed() {
+    if !ui
+        .add(egui::TextEdit::singleline(&mut text).hint_text(hint))
+        .changed()
+    {
         return false;
     }
     let trimmed = text.trim();
@@ -603,7 +635,11 @@ fn show_tcp_fast_open_edit(ui: &mut Ui, value: &mut TcpFastOpenDraft) -> bool {
 
 /// Compact read-only summary of populated `sockopt` fields — the same field set as
 /// [`show_sockopt_edit`] offers for `direction`.
-pub(crate) fn show_sockopt_readonly(ui: &mut Ui, direction: StreamDirection, sockopt: &SockoptDraft) {
+pub(crate) fn show_sockopt_readonly(
+    ui: &mut Ui,
+    direction: StreamDirection,
+    sockopt: &SockoptDraft,
+) {
     let applies = |field: &str| sockopt_field_applies(field, direction);
     let mut any = false;
     egui::Grid::new("stream_sockopt_view_grid")

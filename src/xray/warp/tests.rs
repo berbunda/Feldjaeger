@@ -8,7 +8,9 @@ use std::collections::{HashMap, HashSet};
 use std::future;
 use std::sync::{Arc, Mutex};
 
-use feldjaeger_ssh::{ConnectionProfile, ExecResult, RemoteCommand, RemotePath, SshError, SshResult, SshSession};
+use feldjaeger_ssh::{
+    ConnectionProfile, ExecResult, RemoteCommand, RemotePath, SshError, SshResult, SshSession,
+};
 use serde_json::json;
 
 use super::configuration::WarpConfigurationService;
@@ -19,10 +21,10 @@ use super::helper::WarpHelperManager;
 use super::manager::WarpManager;
 use super::registration::{WarpRegistrationOutcome, WarpRegistrationService};
 use super::types::{
-    suggest_unique_outbound_tag, WarpCredentials, WarpIntegrationState, WarpOutboundClassification,
-    WarpOwnershipRecord, CLOUDFLARE_WARP_PEER_PUBLIC_KEY, GENERATED_XRAY_FILE_NAME,
-    HELPER_FILE_NAME, MANAGED_TOOLS_DIR, MANAGED_WARP_DIR, OWNERSHIP_FILE_NAME,
-    REGISTRATION_FILE_NAME,
+    CLOUDFLARE_WARP_PEER_PUBLIC_KEY, GENERATED_XRAY_FILE_NAME, HELPER_FILE_NAME, MANAGED_TOOLS_DIR,
+    MANAGED_WARP_DIR, OWNERSHIP_FILE_NAME, REGISTRATION_FILE_NAME, WarpCredentials,
+    WarpIntegrationState, WarpOutboundClassification, WarpOwnershipRecord,
+    suggest_unique_outbound_tag,
 };
 use crate::xray::config::{SourcedSection, XrayConfigSections};
 
@@ -63,7 +65,10 @@ impl MockSession {
     /// Registers an exec-level SSH failure. `key` may be an exact
     /// `"<program> <args...>"` string or just a bare program name.
     fn with_exec_error(self, key: impl Into<String>, message: impl Into<String>) -> Self {
-        self.exec_errors.lock().unwrap().insert(key.into(), message.into());
+        self.exec_errors
+            .lock()
+            .unwrap()
+            .insert(key.into(), message.into());
         self
     }
 
@@ -126,8 +131,15 @@ impl SshSession for MockSession {
         })
     }
 
-    fn write_file(&self, path: &RemotePath, contents: &[u8]) -> impl Future<Output = SshResult<()>> + Send {
-        self.files.lock().unwrap().insert(path.as_str().to_owned(), contents.to_vec());
+    fn write_file(
+        &self,
+        path: &RemotePath,
+        contents: &[u8],
+    ) -> impl Future<Output = SshResult<()>> + Send {
+        self.files
+            .lock()
+            .unwrap()
+            .insert(path.as_str().to_owned(), contents.to_vec());
         future::ready(Ok(()))
     }
 
@@ -139,7 +151,11 @@ impl SshSession for MockSession {
         self.write_file(path, contents)
     }
 
-    fn rename_file(&self, from: &RemotePath, to: &RemotePath) -> impl Future<Output = SshResult<()>> + Send {
+    fn rename_file(
+        &self,
+        from: &RemotePath,
+        to: &RemotePath,
+    ) -> impl Future<Output = SshResult<()>> + Send {
         let mut files = self.files.lock().unwrap();
         let contents = files.remove(from.as_str());
         future::ready(match contents {
@@ -156,10 +172,7 @@ impl SshSession for MockSession {
         future::ready(Ok(()))
     }
 
-    fn path_is_file(
-        &self,
-        path: &RemotePath,
-    ) -> impl Future<Output = SshResult<bool>> + Send {
+    fn path_is_file(&self, path: &RemotePath) -> impl Future<Output = SshResult<bool>> + Send {
         let is_file = self.files.lock().unwrap().contains_key(path.as_str());
         future::ready(Ok(is_file))
     }
@@ -170,7 +183,10 @@ impl SshSession for MockSession {
         let key = exec_key(command);
         let error_message = {
             let errors = self.exec_errors.lock().unwrap();
-            errors.get(&key).or_else(|| errors.get(command.program())).cloned()
+            errors
+                .get(&key)
+                .or_else(|| errors.get(command.program()))
+                .cloned()
         };
         if let Some(message) = error_message {
             return future::ready(Err(SshError::new(message)));
@@ -232,7 +248,10 @@ fn simulate(session: &MockSession, command: &RemoteCommand) -> ExecResult {
         "curl" => {
             let url = args.last().map(String::as_str).unwrap_or("");
             let out_index = args.iter().position(|a| a == "-o");
-            let out_path = out_index.and_then(|idx| args.get(idx + 1)).map(String::as_str).unwrap_or("");
+            let out_path = out_index
+                .and_then(|idx| args.get(idx + 1))
+                .map(String::as_str)
+                .unwrap_or("");
             let payload = session
                 .files
                 .lock()
@@ -240,13 +259,21 @@ fn simulate(session: &MockSession, command: &RemoteCommand) -> ExecResult {
                 .get(&format!("__download__:{url}"))
                 .cloned()
                 .unwrap_or_else(|| b"downloaded-bytes".to_vec());
-            session.files.lock().unwrap().insert(out_path.to_owned(), payload);
+            session
+                .files
+                .lock()
+                .unwrap()
+                .insert(out_path.to_owned(), payload);
             ExecResult::new(Vec::new(), Vec::new(), 0)
         }
         "sha256sum" => {
             let path = args.first().map(String::as_str).unwrap_or("");
             match session.files.lock().unwrap().get(path) {
-                Some(bytes) => ExecResult::new(format!("{}  {path}\n", mock_digest(bytes)).into_bytes(), Vec::new(), 0),
+                Some(bytes) => ExecResult::new(
+                    format!("{}  {path}\n", mock_digest(bytes)).into_bytes(),
+                    Vec::new(),
+                    0,
+                ),
                 None => ExecResult::new(Vec::new(), b"no such file".to_vec(), 1),
             }
         }
@@ -284,14 +311,22 @@ fn simulate(session: &MockSession, command: &RemoteCommand) -> ExecResult {
             if matches.is_empty() {
                 ExecResult::new(Vec::new(), b"not found".to_vec(), 1)
             } else {
-                ExecResult::new(format!("{}\n", matches.join("\n")).into_bytes(), Vec::new(), 0)
+                ExecResult::new(
+                    format!("{}\n", matches.join("\n")).into_bytes(),
+                    Vec::new(),
+                    0,
+                )
             }
         }
         "rm" => {
             if let Some(dir) = args.get(1) {
                 let prefix = format!("{dir}/");
                 let mut files = session.files.lock().unwrap();
-                let keys: Vec<String> = files.keys().filter(|key| key.starts_with(&prefix)).cloned().collect();
+                let keys: Vec<String> = files
+                    .keys()
+                    .filter(|key| key.starts_with(&prefix))
+                    .cloned()
+                    .collect();
                 for key in keys {
                     files.remove(&key);
                 }
@@ -302,7 +337,12 @@ fn simulate(session: &MockSession, command: &RemoteCommand) -> ExecResult {
         "rmdir" => {
             let dir = args.first().map(String::as_str).unwrap_or("");
             let prefix = format!("{dir}/");
-            let has_children = session.files.lock().unwrap().keys().any(|key| key.starts_with(&prefix));
+            let has_children = session
+                .files
+                .lock()
+                .unwrap()
+                .keys()
+                .any(|key| key.starts_with(&prefix));
             if has_children {
                 ExecResult::new(Vec::new(), b"Directory not empty".to_vec(), 1)
             } else {
@@ -310,15 +350,28 @@ fn simulate(session: &MockSession, command: &RemoteCommand) -> ExecResult {
                 ExecResult::new(Vec::new(), Vec::new(), 0)
             }
         }
-        "getent" => ExecResult::new(b"2606:4700::  engage.cloudflareclient.com\n".to_vec(), Vec::new(), 0),
+        "getent" => ExecResult::new(
+            b"2606:4700::  engage.cloudflareclient.com\n".to_vec(),
+            Vec::new(),
+            0,
+        ),
         _ => ExecResult::new(Vec::new(), format!("no mock for {program}").into_bytes(), 1),
     }
 }
 
 fn simulate_helper_invocation(session: &MockSession, args: &[String]) -> ExecResult {
     if args.first().map(String::as_str) == Some("version") {
-        return if session.files.lock().unwrap().contains_key(MANAGED_HELPER_PATH) {
-            ExecResult::new(MOCK_HELPER_VERSION_OUTPUT.as_bytes().to_vec(), Vec::new(), 0)
+        return if session
+            .files
+            .lock()
+            .unwrap()
+            .contains_key(MANAGED_HELPER_PATH)
+        {
+            ExecResult::new(
+                MOCK_HELPER_VERSION_OUTPUT.as_bytes().to_vec(),
+                Vec::new(),
+                0,
+            )
         } else {
             ExecResult::new(Vec::new(), b"not found".to_vec(), 127)
         };
@@ -337,14 +390,15 @@ fn simulate_helper_invocation(session: &MockSession, args: &[String]) -> ExecRes
                 1,
             );
         }
-        session
-            .files
-            .lock()
-            .unwrap()
-            .insert(config_path.to_owned(), br#"{"private_key":"mock-registration-secret"}"#.to_vec());
+        session.files.lock().unwrap().insert(
+            config_path.to_owned(),
+            br#"{"private_key":"mock-registration-secret"}"#.to_vec(),
+        );
         return ExecResult::new(Vec::new(), Vec::new(), 0);
     }
-    if args.get(2).map(String::as_str) == Some("generate") && args.get(3).map(String::as_str) == Some("--xray") {
+    if args.get(2).map(String::as_str) == Some("generate")
+        && args.get(3).map(String::as_str) == Some("--xray")
+    {
         let outbound_path = format!("{MANAGED_WARP_DIR}/{GENERATED_XRAY_FILE_NAME}");
         // Mirror wgcf-cli generate overwrite prompt.
         if session.files.lock().unwrap().contains_key(&outbound_path) {
@@ -405,11 +459,17 @@ impl DownloadFixture for MockSession {
 }
 
 fn archive_url() -> String {
-    format!("{}/wgcf-cli-linux-64.tar.zstd", super::types::HELPER_RELEASE_BASE_URL)
+    format!(
+        "{}/wgcf-cli-linux-64.tar.zstd",
+        super::types::HELPER_RELEASE_BASE_URL
+    )
 }
 
 fn dgst_url() -> String {
-    format!("{}/wgcf-cli-linux-64.tar.zstd.dgst", super::types::HELPER_RELEASE_BASE_URL)
+    format!(
+        "{}/wgcf-cli-linux-64.tar.zstd.dgst",
+        super::types::HELPER_RELEASE_BASE_URL
+    )
 }
 
 // ---------------------------------------------------------------------
@@ -420,7 +480,10 @@ fn dgst_url() -> String {
 async fn discover_helper_missing_reports_not_installed() {
     let session = MockSession::new();
     let manager = WarpHelperManager::new();
-    let info = manager.discover_helper(&session).await.expect("discover should succeed");
+    let info = manager
+        .discover_helper(&session)
+        .await
+        .expect("discover should succeed");
     assert!(!info.installed);
     assert!(info.version.is_none());
 }
@@ -429,7 +492,10 @@ async fn discover_helper_missing_reports_not_installed() {
 async fn discover_helper_installed_reports_version() {
     let session = MockSession::new().with_installed_helper();
     let manager = WarpHelperManager::new();
-    let info = manager.discover_helper(&session).await.expect("discover should succeed");
+    let info = manager
+        .discover_helper(&session)
+        .await
+        .expect("discover should succeed");
     assert!(info.installed);
     assert_eq!(info.version.as_deref(), Some("wgcf-cli v0.3.6"));
 }
@@ -455,7 +521,10 @@ async fn install_helper_downloads_verifies_and_installs() {
         .with_download(&dgst_url(), openssl_dgst(&digest));
 
     let manager = WarpHelperManager::new();
-    let info = manager.install_helper(&session).await.expect("install should succeed");
+    let info = manager
+        .install_helper(&session)
+        .await
+        .expect("install should succeed");
 
     assert!(info.installed);
     assert_eq!(info.version.as_deref(), Some("wgcf-cli v0.3.6"));
@@ -478,10 +547,16 @@ async fn install_helper_accepts_sha256sum_digest_format() {
     let digest = mock_digest(&archive);
     let session = MockSession::new()
         .with_download(&archive_url(), archive)
-        .with_download(&dgst_url(), format!("{digest}  wgcf-cli-linux-64.tar.zstd\n").into_bytes());
+        .with_download(
+            &dgst_url(),
+            format!("{digest}  wgcf-cli-linux-64.tar.zstd\n").into_bytes(),
+        );
 
     let manager = WarpHelperManager::new();
-    let info = manager.install_helper(&session).await.expect("install should succeed");
+    let info = manager
+        .install_helper(&session)
+        .await
+        .expect("install should succeed");
     assert!(info.installed);
     assert!(session.has_file(MANAGED_HELPER_PATH));
 }
@@ -518,7 +593,10 @@ async fn install_helper_fails_on_non_elf_binary() {
 
 #[tokio::test]
 async fn install_helper_rejects_unsupported_os() {
-    let session = MockSession::new().with_exec("uname -s", ExecResult::new(b"Darwin\n".to_vec(), Vec::new(), 0));
+    let session = MockSession::new().with_exec(
+        "uname -s",
+        ExecResult::new(b"Darwin\n".to_vec(), Vec::new(), 0),
+    );
     let manager = WarpHelperManager::new();
     let error = manager.install_helper(&session).await.unwrap_err();
     assert_eq!(error.kind(), WarpErrorKind::UnsupportedOperatingSystem);
@@ -526,7 +604,10 @@ async fn install_helper_rejects_unsupported_os() {
 
 #[tokio::test]
 async fn install_helper_rejects_unsupported_architecture() {
-    let session = MockSession::new().with_exec("uname -m", ExecResult::new(b"sparc64\n".to_vec(), Vec::new(), 0));
+    let session = MockSession::new().with_exec(
+        "uname -m",
+        ExecResult::new(b"sparc64\n".to_vec(), Vec::new(), 0),
+    );
     let manager = WarpHelperManager::new();
     let error = manager.install_helper(&session).await.unwrap_err();
     assert_eq!(error.kind(), WarpErrorKind::UnsupportedArchitecture);
@@ -540,7 +621,10 @@ async fn remove_helper_only_deletes_managed_path() {
         .with_dir("/usr/bin");
 
     let manager = WarpHelperManager::new();
-    manager.remove_helper(&session).await.expect("remove should succeed");
+    manager
+        .remove_helper(&session)
+        .await
+        .expect("remove should succeed");
 
     assert!(!session.has_file(MANAGED_HELPER_PATH));
     assert!(session.has_file("/usr/bin/wgcf"));
@@ -550,7 +634,10 @@ async fn remove_helper_only_deletes_managed_path() {
 async fn remove_helper_removes_empty_managed_dir() {
     let session = MockSession::new().with_installed_helper();
     let manager = WarpHelperManager::new();
-    manager.remove_helper(&session).await.expect("remove should succeed");
+    manager
+        .remove_helper(&session)
+        .await
+        .expect("remove should succeed");
     assert!(!session.dirs.lock().unwrap().contains(MANAGED_TOOLS_DIR));
 }
 
@@ -567,7 +654,10 @@ async fn register_creates_registration_when_absent() {
     let session = MockSession::new().with_installed_helper();
     let service = WarpRegistrationService::new();
 
-    let outcome = service.register(&session, &helper_path(), false).await.expect("register should succeed");
+    let outcome = service
+        .register(&session, &helper_path(), false)
+        .await
+        .expect("register should succeed");
     assert_eq!(outcome, WarpRegistrationOutcome::Registered);
     assert!(session.has_file(&format!("{MANAGED_WARP_DIR}/{REGISTRATION_FILE_NAME}")));
 }
@@ -577,10 +667,16 @@ async fn register_skips_when_already_registered_without_force() {
     let session = MockSession::new().with_installed_helper();
     let service = WarpRegistrationService::new();
 
-    service.register(&session, &helper_path(), false).await.unwrap();
+    service
+        .register(&session, &helper_path(), false)
+        .await
+        .unwrap();
     let calls_before = session.exec_call_count(MANAGED_HELPER_PATH);
 
-    let outcome = service.register(&session, &helper_path(), false).await.expect("register should succeed");
+    let outcome = service
+        .register(&session, &helper_path(), false)
+        .await
+        .expect("register should succeed");
     assert_eq!(outcome, WarpRegistrationOutcome::AlreadyRegistered);
     // No additional helper invocation should have occurred.
     assert_eq!(session.exec_call_count(MANAGED_HELPER_PATH), calls_before);
@@ -591,7 +687,10 @@ async fn register_overwrites_when_forced() {
     let session = MockSession::new().with_installed_helper();
     let service = WarpRegistrationService::new();
 
-    service.register(&session, &helper_path(), false).await.unwrap();
+    service
+        .register(&session, &helper_path(), false)
+        .await
+        .unwrap();
     let calls_before = session.exec_call_count(MANAGED_HELPER_PATH);
     let outcome = service
         .register(&session, &helper_path(), true)
@@ -607,7 +706,10 @@ async fn register_overwrites_when_forced() {
 async fn register_force_required_when_file_exists() {
     let session = MockSession::new().with_installed_helper();
     let service = WarpRegistrationService::new();
-    service.register(&session, &helper_path(), false).await.unwrap();
+    service
+        .register(&session, &helper_path(), false)
+        .await
+        .unwrap();
 
     // Direct helper invocation while the file still exists must fail (tty prompt).
     let reg_path = format!("{MANAGED_WARP_DIR}/{REGISTRATION_FILE_NAME}");
@@ -625,7 +727,10 @@ async fn register_classifies_helper_failure() {
         .with_exec_error(MANAGED_HELPER_PATH, "unexpected failure");
     let service = WarpRegistrationService::new();
 
-    let error = service.register(&session, &helper_path(), false).await.unwrap_err();
+    let error = service
+        .register(&session, &helper_path(), false)
+        .await
+        .unwrap_err();
     assert_eq!(error.kind(), WarpErrorKind::CommandFailed);
     assert!(!session.has_file(&format!("{MANAGED_WARP_DIR}/{REGISTRATION_FILE_NAME}")));
 }
@@ -634,7 +739,10 @@ async fn register_classifies_helper_failure() {
 async fn backup_registration_returns_none_when_absent() {
     let session = MockSession::new();
     let service = WarpRegistrationService::new();
-    let backup = service.backup_registration(&session).await.expect("backup should succeed");
+    let backup = service
+        .backup_registration(&session)
+        .await
+        .expect("backup should succeed");
     assert!(backup.is_none());
 }
 
@@ -642,17 +750,31 @@ async fn backup_registration_returns_none_when_absent() {
 async fn backup_and_restore_registration_roundtrip() {
     let session = MockSession::new().with_installed_helper();
     let service = WarpRegistrationService::new();
-    service.register(&session, &helper_path(), false).await.unwrap();
+    service
+        .register(&session, &helper_path(), false)
+        .await
+        .unwrap();
 
     let reg_path = format!("{MANAGED_WARP_DIR}/{REGISTRATION_FILE_NAME}");
     let original = session.file(&reg_path).unwrap();
 
-    let backup_path = service.backup_registration(&session).await.unwrap().expect("backup should exist");
+    let backup_path = service
+        .backup_registration(&session)
+        .await
+        .unwrap()
+        .expect("backup should exist");
     assert_eq!(session.file(backup_path.as_str()), Some(original.clone()));
 
     // Simulate corruption, then restore.
-    session.files.lock().unwrap().insert(reg_path.clone(), b"corrupted".to_vec());
-    service.restore_registration_backup(&session, &backup_path).await.expect("restore should succeed");
+    session
+        .files
+        .lock()
+        .unwrap()
+        .insert(reg_path.clone(), b"corrupted".to_vec());
+    service
+        .restore_registration_backup(&session, &backup_path)
+        .await
+        .expect("restore should succeed");
 
     assert_eq!(session.file(&reg_path), Some(original));
 }
@@ -665,7 +787,10 @@ async fn backup_and_restore_registration_roundtrip() {
 async fn generate_xray_outbound_requires_registration() {
     let session = MockSession::new().with_installed_helper();
     let service = WarpConfigurationService::new();
-    let error = service.generate_xray_outbound(&session, &helper_path()).await.unwrap_err();
+    let error = service
+        .generate_xray_outbound(&session, &helper_path())
+        .await
+        .unwrap_err();
     assert_eq!(error.kind(), WarpErrorKind::WarpRegistrationFailed);
 }
 
@@ -673,10 +798,16 @@ async fn generate_xray_outbound_requires_registration() {
 async fn generate_xray_outbound_parses_credentials() {
     let session = MockSession::new().with_installed_helper();
     let registration = WarpRegistrationService::new();
-    registration.register(&session, &helper_path(), false).await.unwrap();
+    registration
+        .register(&session, &helper_path(), false)
+        .await
+        .unwrap();
 
     let configuration = WarpConfigurationService::new();
-    let credentials = configuration.generate_xray_outbound(&session, &helper_path()).await.expect("generate should succeed");
+    let credentials = configuration
+        .generate_xray_outbound(&session, &helper_path())
+        .await
+        .expect("generate should succeed");
 
     assert_eq!(credentials.endpoint, "engage.cloudflareclient.com:2408");
     assert_eq!(credentials.addresses, vec!["172.16.0.2/32".to_owned()]);
@@ -686,7 +817,10 @@ async fn generate_xray_outbound_parses_credentials() {
 async fn credentials_debug_never_exposes_secret_key() {
     let session = MockSession::new().with_installed_helper();
     let registration = WarpRegistrationService::new();
-    registration.register(&session, &helper_path(), false).await.unwrap();
+    registration
+        .register(&session, &helper_path(), false)
+        .await
+        .unwrap();
 
     let configuration = WarpConfigurationService::new();
     let credentials: WarpCredentials = configuration
@@ -711,9 +845,15 @@ async fn ownership_roundtrips_through_remote_file() {
         managed: true,
         helper_version: Some("v0.3.6".to_owned()),
     };
-    service.write_ownership(&session, &record).await.expect("write should succeed");
+    service
+        .write_ownership(&session, &record)
+        .await
+        .expect("write should succeed");
 
-    let read_back = service.read_ownership(&session).await.expect("read should succeed");
+    let read_back = service
+        .read_ownership(&session)
+        .await
+        .expect("read should succeed");
     assert_eq!(read_back, Some(record));
     assert!(session.has_file(&format!("{MANAGED_WARP_DIR}/{OWNERSHIP_FILE_NAME}")));
 }
@@ -722,11 +862,20 @@ async fn ownership_roundtrips_through_remote_file() {
 async fn remove_generated_files_only_removes_outbound_file() {
     let session = MockSession::new().with_installed_helper();
     let registration = WarpRegistrationService::new();
-    registration.register(&session, &helper_path(), false).await.unwrap();
+    registration
+        .register(&session, &helper_path(), false)
+        .await
+        .unwrap();
     let configuration = WarpConfigurationService::new();
-    configuration.generate_xray_outbound(&session, &helper_path()).await.unwrap();
+    configuration
+        .generate_xray_outbound(&session, &helper_path())
+        .await
+        .unwrap();
 
-    configuration.remove_generated_files(&session).await.expect("removal should succeed");
+    configuration
+        .remove_generated_files(&session)
+        .await
+        .expect("removal should succeed");
 
     assert!(!session.has_file(&format!("{MANAGED_WARP_DIR}/{GENERATED_XRAY_FILE_NAME}")));
     assert!(session.has_file(&format!("{MANAGED_WARP_DIR}/{REGISTRATION_FILE_NAME}")));
@@ -740,10 +889,16 @@ async fn remove_generated_files_only_removes_outbound_file() {
 async fn connectivity_test_reports_unavailable() {
     let session = MockSession::new();
     let service = WarpConnectivityService::new();
-    let result = service.test_connectivity(&session, Some("warp")).await.expect("probe should succeed");
+    let result = service
+        .test_connectivity(&session, Some("warp"))
+        .await
+        .expect("probe should succeed");
 
     assert!(!result.available);
-    assert_eq!(result.status, "Outbound-specific connectivity test is unavailable");
+    assert_eq!(
+        result.status,
+        "Outbound-specific connectivity test is unavailable"
+    );
     assert!(result.note.is_some());
     assert!(result.warp_active.is_none());
 }
@@ -752,7 +907,10 @@ async fn connectivity_test_reports_unavailable() {
 async fn connectivity_probe_reports_endpoint_resolution_warning() {
     let session = MockSession::new();
     let service = WarpConnectivityService::new();
-    let result = service.test_connectivity(&session, None).await.expect("probe should succeed");
+    let result = service
+        .test_connectivity(&session, None)
+        .await
+        .expect("probe should succeed");
 
     assert!(result.warnings.iter().any(|w| w.contains("resolved")));
 }
@@ -761,10 +919,18 @@ async fn connectivity_probe_reports_endpoint_resolution_warning() {
 async fn connectivity_probe_handles_timeout() {
     let session = MockSession::new().with_exec_error("getent", "Connection timed out");
     let service = WarpConnectivityService::new();
-    let result = service.test_connectivity(&session, None).await.expect("probe should still succeed");
+    let result = service
+        .test_connectivity(&session, None)
+        .await
+        .expect("probe should still succeed");
 
     assert!(!result.available);
-    assert!(result.warnings.iter().any(|w| w.to_ascii_lowercase().contains("timed out")));
+    assert!(
+        result
+            .warnings
+            .iter()
+            .any(|w| w.to_ascii_lowercase().contains("timed out"))
+    );
 }
 
 // ---------------------------------------------------------------------
@@ -816,12 +982,16 @@ async fn manager_discover_reports_registration_missing() {
 
 #[tokio::test]
 async fn manager_discover_reports_configured_for_managed_outbound() {
-    let session = MockSession::new()
-        .with_installed_helper()
-        .with_file(format!("{MANAGED_WARP_DIR}/{REGISTRATION_FILE_NAME}"), b"{}".to_vec());
+    let session = MockSession::new().with_installed_helper().with_file(
+        format!("{MANAGED_WARP_DIR}/{REGISTRATION_FILE_NAME}"),
+        b"{}".to_vec(),
+    );
 
     let mut sections = XrayConfigSections::empty();
-    sections.push_outbound(SourcedSection::new("config.json", managed_wireguard_outbound("warp")));
+    sections.push_outbound(SourcedSection::new(
+        "config.json",
+        managed_wireguard_outbound("warp"),
+    ));
     sections.set_routing(Some(SourcedSection::new(
         "config.json",
         json!({
@@ -842,7 +1012,10 @@ async fn manager_discover_reports_configured_for_managed_outbound() {
         .expect("discover should succeed");
 
     assert_eq!(summary.state, WarpIntegrationState::Configured);
-    assert_eq!(summary.outbound_classification, Some(WarpOutboundClassification::Managed));
+    assert_eq!(
+        summary.outbound_classification,
+        Some(WarpOutboundClassification::Managed)
+    );
     assert_eq!(summary.outbound_tag.as_deref(), Some("warp"));
     assert_eq!(summary.routing_reference_count, 1);
     assert!(summary.compatibility_warning.is_none());
@@ -852,7 +1025,10 @@ async fn manager_discover_reports_configured_for_managed_outbound() {
 async fn manager_discover_flags_external_wireguard_outbound() {
     let session = MockSession::new().with_installed_helper();
     let mut sections = XrayConfigSections::empty();
-    sections.push_outbound(SourcedSection::new("config.json", external_wireguard_outbound()));
+    sections.push_outbound(SourcedSection::new(
+        "config.json",
+        external_wireguard_outbound(),
+    ));
 
     let manager = WarpManager::new();
     let summary = manager
@@ -860,7 +1036,10 @@ async fn manager_discover_flags_external_wireguard_outbound() {
         .await
         .expect("discover should succeed");
 
-    assert_eq!(summary.outbound_classification, Some(WarpOutboundClassification::External));
+    assert_eq!(
+        summary.outbound_classification,
+        Some(WarpOutboundClassification::External)
+    );
     assert_eq!(summary.state, WarpIntegrationState::External);
     assert!(!summary.warnings.is_empty());
 }
@@ -870,7 +1049,12 @@ async fn manager_discover_sets_compatibility_warning_for_old_xray() {
     let session = MockSession::new();
     let manager = WarpManager::new();
     let summary = manager
-        .discover(&session, &XrayConfigSections::empty(), None, Some("Xray 1.6.4"))
+        .discover(
+            &session,
+            &XrayConfigSections::empty(),
+            None,
+            Some("Xray 1.6.4"),
+        )
         .await
         .expect("discover should succeed");
 
@@ -882,7 +1066,12 @@ async fn manager_discover_no_warning_for_recent_xray() {
     let session = MockSession::new();
     let manager = WarpManager::new();
     let summary = manager
-        .discover(&session, &XrayConfigSections::empty(), None, Some("Xray 25.7.1"))
+        .discover(
+            &session,
+            &XrayConfigSections::empty(),
+            None,
+            Some("Xray 25.7.1"),
+        )
         .await
         .expect("discover should succeed");
 
@@ -923,7 +1112,10 @@ async fn manager_regenerate_credentials_restores_backup_on_generate_failure() {
     let session = MockSession::new().with_installed_helper();
     let manager = WarpManager::new();
 
-    manager.prepare_managed_outbound(&session, &[], "warp", false).await.expect("initial setup should succeed");
+    manager
+        .prepare_managed_outbound(&session, &[], "warp", false)
+        .await
+        .expect("initial setup should succeed");
     let reg_path = format!("{MANAGED_WARP_DIR}/{REGISTRATION_FILE_NAME}");
     let original = session.file(&reg_path).unwrap();
 
@@ -937,7 +1129,10 @@ async fn manager_regenerate_credentials_restores_backup_on_generate_failure() {
     // rollback path.
     let session = session.with_exec_error(MANAGED_HELPER_PATH, "helper crashed");
 
-    let error = manager.regenerate_credentials(&session, "warp", true).await.unwrap_err();
+    let error = manager
+        .regenerate_credentials(&session, "warp", true)
+        .await
+        .unwrap_err();
     assert!(
         matches!(
             error.kind(),
@@ -1011,21 +1206,33 @@ fn external_wireguard_outbound() -> serde_json::Value {
 #[test]
 fn detect_finds_possible_warp_by_tag_hint_without_ownership() {
     let mut sections = XrayConfigSections::empty();
-    sections.push_outbound(SourcedSection::new("config.json", managed_wireguard_outbound("warp")));
+    sections.push_outbound(SourcedSection::new(
+        "config.json",
+        managed_wireguard_outbound("warp"),
+    ));
 
     let detected = detect_warp_outbounds(&sections, None);
     assert_eq!(detected.len(), 1);
-    assert_eq!(detected[0].classification, WarpOutboundClassification::PossibleWarp);
+    assert_eq!(
+        detected[0].classification,
+        WarpOutboundClassification::PossibleWarp
+    );
 }
 
 #[test]
 fn detect_finds_external_outbound_unrelated_to_cloudflare() {
     let mut sections = XrayConfigSections::empty();
-    sections.push_outbound(SourcedSection::new("config.json", external_wireguard_outbound()));
+    sections.push_outbound(SourcedSection::new(
+        "config.json",
+        external_wireguard_outbound(),
+    ));
 
     let detected = detect_warp_outbounds(&sections, None);
     assert_eq!(detected.len(), 1);
-    assert_eq!(detected[0].classification, WarpOutboundClassification::External);
+    assert_eq!(
+        detected[0].classification,
+        WarpOutboundClassification::External
+    );
 }
 
 #[test]
@@ -1056,7 +1263,9 @@ fn prepare_adoption_rejects_invalid_outbound() {
         }),
     ));
     let manager = WarpManager::new();
-    let error = manager.prepare_adoption(&sections, "warp", None).unwrap_err();
+    let error = manager
+        .prepare_adoption(&sections, "warp", None)
+        .unwrap_err();
     assert_eq!(error.kind(), WarpErrorKind::GeneratedConfigurationInvalid);
 }
 
@@ -1068,10 +1277,8 @@ fn plan_remove_blocked_by_routing_references() {
             "rules": [{ "outboundTag": "warp", "domain": ["example.com"] }]
         }
     });
-    let outcome = crate::xray::XrayConfigParser::new().parse_single_file(
-        "config.json",
-        &serde_json::to_string(&root).unwrap(),
-    );
+    let outcome = crate::xray::XrayConfigParser::new()
+        .parse_single_file("config.json", &serde_json::to_string(&root).unwrap());
     let sections = outcome.into_sections();
     let ownership = WarpOwnershipRecord {
         outbound_tag: "warp".to_owned(),

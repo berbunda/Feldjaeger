@@ -17,7 +17,9 @@
 use serde_json::{Map, Value};
 
 use super::StreamDirection;
-use crate::xray::config::modify_error::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
+use crate::xray::config::modify_error::{
+    ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult,
+};
 
 /// `sockopt` keys that only configure a listening socket (meaningless on an outbound).
 pub const INBOUND_ONLY_SOCKOPT_FIELDS: &[&str] =
@@ -215,8 +217,12 @@ const KNOWN_SOCKOPT_KEYS: &[&str] = &[
     "happyEyeballs",
 ];
 
-const KNOWN_HAPPY_EYEBALLS_KEYS: &[&str] =
-    &["tryDelayMs", "prioritizeIPv6", "interleave", "maxConcurrentTry"];
+const KNOWN_HAPPY_EYEBALLS_KEYS: &[&str] = &[
+    "tryDelayMs",
+    "prioritizeIPv6",
+    "interleave",
+    "maxConcurrentTry",
+];
 
 fn is_tcp_congestion_key(key: &str) -> bool {
     key.eq_ignore_ascii_case(TCP_CONGESTION_KEY)
@@ -352,12 +358,22 @@ pub fn parse_sockopt(object: &Map<String, Value>) -> SockoptDraft {
         tcp_keep_alive_idle: object.get("tcpKeepAliveIdle").and_then(Value::as_i64),
         tcp_keep_alive_interval: object.get("tcpKeepAliveInterval").and_then(Value::as_i64),
         tcp_user_timeout: object.get("tcpUserTimeout").and_then(Value::as_u64),
-        tcp_congestion: string_field(tcp_congestion_key.as_deref().and_then(|key| object.get(key))),
+        tcp_congestion: string_field(
+            tcp_congestion_key
+                .as_deref()
+                .and_then(|key| object.get(key)),
+        ),
         tcp_congestion_key: tcp_congestion_key.filter(|key| key != TCP_CONGESTION_KEY),
         interface: string_field(object.get("interface")),
-        v6_only: object.get("V6Only").and_then(Value::as_bool).unwrap_or(false),
+        v6_only: object
+            .get("V6Only")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         tcp_window_clamp: object.get("tcpWindowClamp").and_then(Value::as_u64),
-        tcp_mptcp: object.get("tcpMptcp").and_then(Value::as_bool).unwrap_or(false),
+        tcp_mptcp: object
+            .get("tcpMptcp")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         address_port_strategy: string_field(object.get("addressPortStrategy")),
         custom_sockopt,
         happy_eyeballs,
@@ -418,7 +434,10 @@ pub fn sockopt_to_value(draft: &SockoptDraft) -> Value {
     }
     insert_non_empty_string(
         &mut object,
-        draft.tcp_congestion_key.as_deref().unwrap_or(TCP_CONGESTION_KEY),
+        draft
+            .tcp_congestion_key
+            .as_deref()
+            .unwrap_or(TCP_CONGESTION_KEY),
         &draft.tcp_congestion,
     );
     insert_non_empty_string(&mut object, "interface", &draft.interface);
@@ -471,7 +490,9 @@ pub fn validate_sockopt(draft: &SockoptDraft) -> ConfigModifyResult<()> {
         if let Some(value) = value
             && i32::try_from(value).is_err()
         {
-            return invalid(format!("streamSettings.sockopt.{key} must fit a 32-bit integer (got {value})"));
+            return invalid(format!(
+                "streamSettings.sockopt.{key} must fit a 32-bit integer (got {value})"
+            ));
         }
     }
     let unsigned: [(&str, Option<u64>); 3] = [
@@ -483,7 +504,9 @@ pub fn validate_sockopt(draft: &SockoptDraft) -> ConfigModifyResult<()> {
         if let Some(value) = value
             && i32::try_from(value).is_err()
         {
-            return invalid(format!("streamSettings.sockopt.{key} must fit a 32-bit integer (got {value})"));
+            return invalid(format!(
+                "streamSettings.sockopt.{key} must fit a 32-bit integer (got {value})"
+            ));
         }
     }
     if let Some(happy_eyeballs) = &draft.happy_eyeballs {
@@ -502,9 +525,17 @@ pub fn validate_sockopt(draft: &SockoptDraft) -> ConfigModifyResult<()> {
     }
     for (key, value, known) in [
         ("domainStrategy", &draft.domain_strategy, DOMAIN_STRATEGIES),
-        ("addressPortStrategy", &draft.address_port_strategy, ADDRESS_PORT_STRATEGIES),
+        (
+            "addressPortStrategy",
+            &draft.address_port_strategy,
+            ADDRESS_PORT_STRATEGIES,
+        ),
     ] {
-        if !value.is_empty() && !known.iter().any(|preset| preset.eq_ignore_ascii_case(value)) {
+        if !value.is_empty()
+            && !known
+                .iter()
+                .any(|preset| preset.eq_ignore_ascii_case(value))
+        {
             return invalid(format!(
                 "streamSettings.sockopt.{key} \"{value}\" is not supported by Xray-core (expected one of {})",
                 known.join(", ")
@@ -515,7 +546,10 @@ pub fn validate_sockopt(draft: &SockoptDraft) -> ConfigModifyResult<()> {
 }
 
 fn invalid(message: String) -> ConfigModifyResult<()> {
-    Err(ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed, message))
+    Err(ConfigModifyError::new(
+        ConfigModifyErrorKind::ValidationFailed,
+        message,
+    ))
 }
 
 #[cfg(test)]
@@ -617,7 +651,11 @@ mod tests {
 
     #[test]
     fn non_array_custom_sockopt_preserved_in_extras() {
-        let draft = parse_sockopt(json!({"customSockopt": {"not": "array"}}).as_object().unwrap());
+        let draft = parse_sockopt(
+            json!({"customSockopt": {"not": "array"}})
+                .as_object()
+                .unwrap(),
+        );
         assert_eq!(draft.custom_sockopt, None);
         assert_eq!(
             draft.extras.get("customSockopt"),
@@ -668,10 +706,16 @@ mod tests {
         assert!(check(|d| d.tcp_user_timeout = Some(1 << 31)).is_err());
         assert!(check(|d| d.tcp_keep_alive_idle = Some(-1)).is_ok());
         let error = check(|d| {
-            d.happy_eyeballs = Some(HappyEyeballsDraft { interleave: Some(1 << 32), ..Default::default() })
+            d.happy_eyeballs = Some(HappyEyeballsDraft {
+                interleave: Some(1 << 32),
+                ..Default::default()
+            })
         })
         .unwrap_err();
-        assert!(error.message().contains("happyEyeballs.interleave"), "{error}");
+        assert!(
+            error.message().contains("happyEyeballs.interleave"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -679,14 +723,22 @@ mod tests {
         let legacy = parse_sockopt(json!({"tcpcongestion": "bbr"}).as_object().unwrap());
         assert_eq!(legacy.tcp_congestion, "bbr");
         assert!(legacy.extras.is_empty());
-        assert_eq!(sockopt_to_value(&legacy), json!({"tcpcongestion": "bbr"}), "spelling kept");
+        assert_eq!(
+            sockopt_to_value(&legacy),
+            json!({"tcpcongestion": "bbr"}),
+            "spelling kept"
+        );
 
         let mut fresh = SockoptDraft::default();
         fresh.tcp_congestion = "cubic".to_owned();
         assert_eq!(sockopt_to_value(&fresh), json!({"tcpCongestion": "cubic"}));
 
         // Both spellings: the canonical one is read; the other is preserved untouched.
-        let both = parse_sockopt(json!({"tcpcongestion": "reno", "tcpCongestion": "bbr"}).as_object().unwrap());
+        let both = parse_sockopt(
+            json!({"tcpcongestion": "reno", "tcpCongestion": "bbr"})
+                .as_object()
+                .unwrap(),
+        );
         assert_eq!(both.tcp_congestion, "bbr");
         assert_eq!(both.tcp_congestion_key, None);
         assert_eq!(both.extras.get("tcpcongestion"), Some(&json!("reno")));
@@ -694,11 +746,20 @@ mod tests {
 
     #[test]
     fn direction_lists_cover_only_known_keys_and_never_overlap() {
-        for field in INBOUND_ONLY_SOCKOPT_FIELDS.iter().chain(OUTBOUND_ONLY_SOCKOPT_FIELDS) {
-            assert!(KNOWN_SOCKOPT_KEYS.contains(field), "{field} is not a modeled sockopt key");
+        for field in INBOUND_ONLY_SOCKOPT_FIELDS
+            .iter()
+            .chain(OUTBOUND_ONLY_SOCKOPT_FIELDS)
+        {
+            assert!(
+                KNOWN_SOCKOPT_KEYS.contains(field),
+                "{field} is not a modeled sockopt key"
+            );
         }
         for field in INBOUND_ONLY_SOCKOPT_FIELDS {
-            assert!(!OUTBOUND_ONLY_SOCKOPT_FIELDS.contains(field), "{field} in both lists");
+            assert!(
+                !OUTBOUND_ONLY_SOCKOPT_FIELDS.contains(field),
+                "{field} in both lists"
+            );
         }
     }
 
@@ -710,7 +771,10 @@ mod tests {
         assert!(sockopt_field_applies("dialerProxy", Outbound));
         assert!(!sockopt_field_applies("dialerProxy", Inbound));
         // The listener reads it too (MPTCP is off on listeners without it since v26.10.31, #7291).
-        assert!(sockopt_field_applies("tcpMptcp", Inbound) && sockopt_field_applies("tcpMptcp", Outbound));
+        assert!(
+            sockopt_field_applies("tcpMptcp", Inbound)
+                && sockopt_field_applies("tcpMptcp", Outbound)
+        );
         // Shared and unknown/future keys apply to both sides.
         for field in ["tcpFastOpen", "tproxy", "customSockopt", "someFutureKey"] {
             assert!(sockopt_field_applies(field, Inbound), "{field}");

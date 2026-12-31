@@ -3,8 +3,8 @@
 use serde_json::Value;
 
 use super::types::{
-    endpoint_looks_like_cloudflare, tag_looks_like_warp_hint, WarpOutboundClassification,
-    WarpOwnershipRecord, CLOUDFLARE_WARP_PEER_PUBLIC_KEY,
+    CLOUDFLARE_WARP_PEER_PUBLIC_KEY, WarpOutboundClassification, WarpOwnershipRecord,
+    endpoint_looks_like_cloudflare, tag_looks_like_warp_hint,
 };
 use crate::xray::config::{RoutingSummary, XrayConfigSections};
 
@@ -108,14 +108,12 @@ pub fn classify_wireguard_outbound(
         return WarpOutboundClassification::Invalid;
     }
 
-    if let Some(owned) = ownership {
-        if owned.managed {
-            if let Some(tag) = tag {
-                if tag == owned.outbound_tag {
-                    return WarpOutboundClassification::Managed;
-                }
-            }
-        }
+    if let Some(owned) = ownership
+        && owned.managed
+        && let Some(tag) = tag
+        && tag == owned.outbound_tag
+    {
+        return WarpOutboundClassification::Managed;
     }
 
     let cloudflare_hint = probe
@@ -155,10 +153,7 @@ pub fn detect_warp_outbounds(
         if !protocol.eq_ignore_ascii_case("wireguard") {
             continue;
         }
-        let tag = value
-            .get("tag")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        let tag = value.get("tag").and_then(Value::as_str).map(str::to_owned);
         let probe = wireguard_probe(value);
         let classification = classify_wireguard_outbound(tag.as_deref(), &probe, ownership);
         let summary = summaries

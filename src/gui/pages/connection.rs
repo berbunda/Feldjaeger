@@ -125,18 +125,54 @@ pub fn show(ui: &mut Ui, service: &mut ApplicationService) {
                 }
                 AuthMethod::PrivateKey => {
                     ui.label("Private key path");
+                    let mut refresh = false;
                     ui.vertical(|ui| {
                         ui.add_enabled_ui(!form_locked, |ui| {
-                            ui.add(
-                                TextEdit::singleline(
-                                    &mut service.connection_draft_mut().private_key_path,
-                                )
-                                .desired_width(320.0),
-                            );
+                            ui.horizontal(|ui| {
+                                let path = &mut service.connection_draft_mut().private_key_path;
+                                ui.add(TextEdit::singleline(path).desired_width(320.0));
+                                if !path.trim().is_empty() {
+                                    refresh = ui.small_button("Refresh").clicked();
+                                }
+                            });
                         });
                         field_error(ui, errors.private_key_path.as_deref());
                     });
                     ui.end_row();
+
+                    let selected = !service
+                        .connection_draft()
+                        .private_key_path
+                        .trim()
+                        .is_empty();
+                    match service.private_key_preview(refresh) {
+                        Some(Ok(info)) => {
+                            ui.label("Key type");
+                            ui.strong(&info.key_type);
+                            ui.end_row();
+                            ui.label("SHA-256 fingerprint");
+                            ui.horizontal(|ui| {
+                                ui.monospace(&info.fingerprint);
+                                if ui.small_button("Copy").clicked() {
+                                    ui.ctx().copy_text(info.fingerprint.clone());
+                                }
+                            });
+                            ui.end_row();
+                        }
+                        Some(Err(message)) => {
+                            ui.label("Key type");
+                            field_error(ui, Some(message));
+                            ui.end_row();
+                        }
+                        None if selected => {
+                            ui.label("Key type");
+                            ui.weak("Reading key…");
+                            ui.ctx()
+                                .request_repaint_after(std::time::Duration::from_millis(100));
+                            ui.end_row();
+                        }
+                        None => {}
+                    }
 
                     ui.label("Private key passphrase");
                     ui.vertical(|ui| {
@@ -167,7 +203,11 @@ pub fn show(ui: &mut Ui, service: &mut ApplicationService) {
             }
         });
 
-        let test = ui.add_enabled(!form_locked, egui::Button::new(test_state.button_label()));
+        let test = ui
+            .add_enabled(!form_locked, egui::Button::new(test_state.button_label()))
+            .on_hover_text(
+                "On reconnect, an interrupted Xray update is rolled back automatically.",
+            );
         if test.clicked() {
             let _ = service.start_connection_test();
         }

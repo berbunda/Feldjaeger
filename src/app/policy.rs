@@ -89,7 +89,9 @@ impl PolicyPageState {
             Self::EditMode => {
                 "Editing policy settings. Changes are not saved until you click Save."
             }
-            Self::ValidationError => "Policy settings validation failed. Fix the highlighted fields.",
+            Self::ValidationError => {
+                "Policy settings validation failed. Fix the highlighted fields."
+            }
             Self::Saving => "Saving policy settings...",
             Self::Saved => "Policy settings updated.",
             Self::SaveFailed => "Failed to save policy settings.",

@@ -30,16 +30,16 @@ use super::{effective_security, inbound_finalmask_chain_use, outbound_finalmask_
 use crate::xray::config::inbound_security::REALITY_IGNORED_ALPN_KEY;
 
 use crate::xray::config::stream::{
-    quic_transport_of,
     FinalMaskChain, NOISE_EXP_KIND, StreamDirection, finalmask_layer_type_applies,
-    finalmask_tcp_layer_faces_probes,
-    xdns_has_string_schema, xdns_has_v26_9_30_objects, xdns_uses_names_addrs, xdns_uses_doh,
-    xmc_has_legacy_usernames,
+    finalmask_tcp_layer_faces_probes, quic_transport_of, xdns_has_string_schema,
+    xdns_has_v26_9_30_objects, xdns_uses_doh, xdns_uses_names_addrs, xmc_has_legacy_usernames,
 };
 
 use crate::xray::config::inbound_stream::{KCP_IGNORED_FIELDS, KCP_LEGACY_OBFUSCATION_FIELDS};
 use crate::xray::config::outbound_edit::{parse_outbound_mux, validate_outbound_mux};
-use crate::xray::config::outbound_protocol::{FREEDOM_LEGACY_STRATEGY_KEYS, FREEDOM_FINAL_RULE_LOG_LEVELS};
+use crate::xray::config::outbound_protocol::{
+    FREEDOM_FINAL_RULE_LOG_LEVELS, FREEDOM_LEGACY_STRATEGY_KEYS,
+};
 
 /// Stable warning identifiers (never block Save; see the module docs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -179,6 +179,12 @@ pub enum CompatibilityWarningId {
     /// JSON type or outside `int16`, `xudpProxyUDP443` other than `reject` / `allow` / `skip`
     /// (checked even with Mux off): the config does not load (Roadmap §4.2).
     MuxRejected,
+    /// Legacy outbound mux has no effect on 26.12.22+.
+    MuxIgnored,
+    /// TCP Multiplex over XHTTP XMUX.
+    MultiplexXhttp,
+    /// Invalid protocol-level Multiplex.
+    MultiplexRejected,
     /// `mux.enabled` on a Freedom / Loopback outbound: the Mux client sends its sub-connections to
     /// the pseudo-destination `v1.mux.cool`, which these handlers cannot serve — every connection
     /// through the outbound fails (live check, Xray 26.9.30).
@@ -232,9 +238,15 @@ impl CompatibilityWarningId {
     /// Short user-facing explanation (no secrets).
     pub fn message(self) -> Cow<'static, str> {
         let text = match self {
-            Self::XdriveBeta => "XDRIVE is beta (v26.11.9+); use exactly the same Xray-core version on client and server. Local validation does not verify storage access or matching VLESS Encryption keys",
-            Self::XdriveLegacyGoogleDrive => "deprecated service spelling: use google-drive; Feldjäger preserves Google Drive until explicitly changed",
-            Self::XdriveRejected => "XDRIVE settings or VLESS/encryption/Mux/port/h3 constraints are invalid; correct them before saving (credentials are never included in diagnostics)",
+            Self::XdriveBeta => {
+                "XDRIVE changed its wire format in 26.12.22. Update both peers together and use matching versions. Local validation does not verify storage access or matching VLESS Encryption keys"
+            }
+            Self::XdriveLegacyGoogleDrive => {
+                "deprecated service spelling: use google-drive; Feldjäger preserves Google Drive until explicitly changed"
+            }
+            Self::XdriveRejected => {
+                "XDRIVE settings or VLESS/encryption/Mux/port/h3 constraints are invalid; correct them before saving (credentials are never included in diagnostics)"
+            }
             Self::RequiresNewerCore { feature, installed } => {
                 return Cow::Owned(format!(
                     "{} requires Xray-core {} or newer (XTLS/Xray-core#{}); installed {}",
@@ -408,6 +420,15 @@ impl CompatibilityWarningId {
                  (XTLS/Xray-core#6771); `xray run -test` panics too. Replace it with an IP, e.g. \
                  1.1.1.1"
             }
+            Self::MuxIgnored => {
+                "Legacy mux is ignored since 26.12.22. Review settings.multiplex for VLESS or VMess."
+            }
+            Self::MultiplexXhttp => {
+                "VLESS Multiplex over XHTTP XMUX adds a second multiplexing layer. Review both settings."
+            }
+            Self::MultiplexRejected => {
+                "Invalid settings.multiplex. Check non-negative pool limits, reuse counts and UDP/443 policy."
+            }
             Self::MuxRejected => {
                 "rejected by Xray-core: `mux` must be an object with `enabled` true/false, \
                  `concurrency` / `xudpConcurrency` whole numbers from -32768 to 32767 and \
@@ -476,7 +497,10 @@ impl CompatibilityWarning {
 /// then config order: `streamSettings.finalmask`, then `streamSettings.kcpSettings`, REALITY, then
 /// `streamSettings.tlsSettings`). `core` is the installed
 /// Xray-core version from Discovery; `None` = unknown, treated as the current core.
-pub fn inbound_warnings(inbound: &Value, core: Option<XrayCoreVersion>) -> Vec<CompatibilityWarning> {
+pub fn inbound_warnings(
+    inbound: &Value,
+    core: Option<XrayCoreVersion>,
+) -> Vec<CompatibilityWarning> {
     let mut warnings = Vec::new();
     xdrive_warnings(inbound, StreamDirection::Inbound, core, &mut warnings);
     // Before the stream checks: a Socks / HTTP inbound usually has no `streamSettings`.
@@ -507,9 +531,15 @@ pub fn inbound_warnings(inbound: &Value, core: Option<XrayCoreVersion>) -> Vec<C
                 }
             }
         }
-        let direction=if crate::xray::config::stream::xdrive::xdrive_is_active(inbound){StreamDirection::Outbound}else{StreamDirection::Inbound};
+        let direction = if crate::xray::config::stream::xdrive::xdrive_is_active(inbound) {
+            StreamDirection::Outbound
+        } else {
+            StreamDirection::Inbound
+        };
         finalmask_warnings(finalmask, direction, core, &mut warnings);
-        let has_quic_params = finalmask.get("quicParams").is_some_and(|value| !value.is_null());
+        let has_quic_params = finalmask
+            .get("quicParams")
+            .is_some_and(|value| !value.is_null());
         if has_quic_params && quic_transport_of(stream).is_none() {
             warnings.push(CompatibilityWarning {
                 id: CompatibilityWarningId::QuicParamsUnusedTransport,
@@ -594,18 +624,44 @@ pub fn inbound_warnings(inbound: &Value, core: Option<XrayCoreVersion>) -> Vec<C
     warnings
 }
 
-fn xdrive_warnings(entity: &Value, direction: StreamDirection, core: Option<XrayCoreVersion>, warnings: &mut Vec<CompatibilityWarning>) {
-    use crate::xray::config::stream::xdrive::{validate_xdrive_entity, xdrive_is_active};
+fn xdrive_warnings(
+    entity: &Value,
+    direction: StreamDirection,
+    core: Option<XrayCoreVersion>,
+    warnings: &mut Vec<CompatibilityWarning>,
+) {
+    use crate::xray::config::stream::xdrive::{validate_xdrive_for_core, xdrive_is_active};
     if xdrive_is_active(entity) {
-        push_if_core_too_old(CoreFeature::XdriveBeta, core, "streamSettings.network".to_owned(), warnings);
-        warnings.push(CompatibilityWarning { id: CompatibilityWarningId::XdriveBeta, location: "streamSettings.network".to_owned() });
+        push_if_core_too_old(
+            CoreFeature::XdriveBeta,
+            core,
+            "streamSettings.network".to_owned(),
+            warnings,
+        );
+        warnings.push(CompatibilityWarning {
+            id: CompatibilityWarningId::XdriveBeta,
+            location: "streamSettings.network".to_owned(),
+        });
     }
-    if entity.pointer("/streamSettings/xdriveSettings/service").and_then(Value::as_str) == Some("Google Drive") {
-        warnings.push(CompatibilityWarning { id: CompatibilityWarningId::XdriveLegacyGoogleDrive, location: "streamSettings.xdriveSettings.service".to_owned() });
+    if entity
+        .pointer("/streamSettings/xdriveSettings/service")
+        .and_then(Value::as_str)
+        == Some("Google Drive")
+    {
+        warnings.push(CompatibilityWarning {
+            id: CompatibilityWarningId::XdriveLegacyGoogleDrive,
+            location: "streamSettings.xdriveSettings.service".to_owned(),
+        });
     }
-    if let Err(error) = validate_xdrive_entity(entity, direction) {
-        warnings.push(CompatibilityWarning { id: CompatibilityWarningId::XdriveRejected,
-            location: error.split_once(':').map(|(path, _)| path).unwrap_or("streamSettings.xdriveSettings").to_owned() });
+    if let Err(error) = validate_xdrive_for_core(entity, direction, core) {
+        warnings.push(CompatibilityWarning {
+            id: CompatibilityWarningId::XdriveRejected,
+            location: error
+                .split_once(':')
+                .map(|(path, _)| path)
+                .unwrap_or("streamSettings.xdriveSettings")
+                .to_owned(),
+        });
     }
 }
 
@@ -617,15 +673,26 @@ fn fingerprint_version_warnings(
     // Both settings objects are built when present. REALITY's server branch ignores fingerprint;
     // presence of target/dest (even JSON null, a non-nil RawMessage) selects that branch.
     for key in ["tlsSettings", "realitySettings"] {
-        let Some(settings) = stream.get(key) else { continue; };
-        if key == "realitySettings" && (settings.get("target").is_some() || settings.get("dest").is_some()) {
+        let Some(settings) = stream.get(key) else {
+            continue;
+        };
+        if key == "realitySettings"
+            && (settings.get("target").is_some() || settings.get("dest").is_some())
+        {
             continue;
         }
-        if stream.get(key).and_then(|settings| settings.get("fingerprint"))
-            .and_then(Value::as_str).is_some_and(|value| value.eq_ignore_ascii_case("hellochrome_155"))
+        if stream
+            .get(key)
+            .and_then(|settings| settings.get("fingerprint"))
+            .and_then(Value::as_str)
+            .is_some_and(|value| value.eq_ignore_ascii_case("hellochrome_155"))
         {
-            push_if_core_too_old(CoreFeature::Chrome155Fingerprint, core,
-                format!("streamSettings.{key}.fingerprint"), warnings);
+            push_if_core_too_old(
+                CoreFeature::Chrome155Fingerprint,
+                core,
+                format!("streamSettings.{key}.fingerprint"),
+                warnings,
+            );
         }
     }
 }
@@ -652,12 +719,17 @@ fn tls_allow_insecure_warning(stream: &Value, warnings: &mut Vec<CompatibilityWa
 
 /// All non-blocking warnings for one outbound JSON object, in config order. `core` is the
 /// installed Xray-core version from Discovery; `None` = unknown, treated as the current core.
-pub fn outbound_warnings(outbound: &Value, core: Option<XrayCoreVersion>) -> Vec<CompatibilityWarning> {
+pub fn outbound_warnings(
+    outbound: &Value,
+    core: Option<XrayCoreVersion>,
+) -> Vec<CompatibilityWarning> {
     let mut warnings = Vec::new();
     xdrive_warnings(outbound, StreamDirection::Outbound, core, &mut warnings);
     // `null` decodes to a nil pointer in the core; every other value fails the load.
     if CoreFeature::OutboundProxySettingsRemoved.available_in(core)
-        && outbound.get("proxySettings").is_some_and(|value| !value.is_null())
+        && outbound
+            .get("proxySettings")
+            .is_some_and(|value| !value.is_null())
     {
         warnings.push(CompatibilityWarning {
             id: CompatibilityWarningId::OutboundProxySettingsRemoved,
@@ -690,8 +762,14 @@ pub fn outbound_warnings(outbound: &Value, core: Option<XrayCoreVersion>) -> Vec
     let is_freedom = outbound
         .get("protocol")
         .and_then(Value::as_str)
-        .is_some_and(|protocol| protocol.trim().eq_ignore_ascii_case("freedom"));
-    if let (true, Some(settings)) = (is_freedom, outbound.get("settings").and_then(Value::as_object)) {
+        .is_some_and(|protocol| {
+            protocol.trim().eq_ignore_ascii_case("freedom")
+                || protocol.trim().eq_ignore_ascii_case("direct")
+        });
+    if let (true, Some(settings)) = (
+        is_freedom,
+        outbound.get("settings").and_then(Value::as_object),
+    ) {
         freedom_final_rule_warnings(settings, core, &mut warnings);
         for (key, value) in settings {
             let id = match key.as_str() {
@@ -703,7 +781,10 @@ pub fn outbound_warnings(outbound: &Value, core: Option<XrayCoreVersion>) -> Vec
                 "noises" if !value.is_null() => CompatibilityWarningId::FreedomNoisesDeprecated,
                 _ => continue,
             };
-            warnings.push(CompatibilityWarning { id, location: format!("settings.{key}") });
+            warnings.push(CompatibilityWarning {
+                id,
+                location: format!("settings.{key}"),
+            });
         }
     }
     // Same predicate and version boundary as gate G14, which blocks writing it.
@@ -722,7 +803,12 @@ pub fn outbound_warnings(outbound: &Value, core: Option<XrayCoreVersion>) -> Vec
         outbound_stream_warnings(stream, &mut warnings);
         fingerprint_version_warnings(stream, core, &mut warnings);
         // An older core does not know the key and keeps trusting the OS store anyway.
-        if stream.get("tlsSettings").and_then(|tls| tls.get("useSystemCA")).and_then(Value::as_bool) == Some(true) {
+        if stream
+            .get("tlsSettings")
+            .and_then(|tls| tls.get("useSystemCA"))
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
             push_if_core_too_old(
                 CoreFeature::TlsUseSystemCa,
                 core,
@@ -731,7 +817,48 @@ pub fn outbound_warnings(outbound: &Value, core: Option<XrayCoreVersion>) -> Vec
             );
         }
     }
-    mux_warnings(outbound, &mut warnings);
+    if core.is_some_and(|v| v >= super::DECEMBER_RELEASE) {
+        if outbound.get("mux").is_some() {
+            warnings.push(CompatibilityWarning {
+                id: CompatibilityWarningId::MuxIgnored,
+                location: "mux".into(),
+            });
+        }
+        let transport = outbound
+            .pointer("/streamSettings/method")
+            .filter(|v| !v.is_null())
+            .or_else(|| outbound.pointer("/streamSettings/network"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if outbound["protocol"]
+            .as_str()
+            .is_some_and(|p| p.eq_ignore_ascii_case("vless"))
+        {
+            let draft =
+                crate::xray::config::MultiplexDraft::parse(outbound.pointer("/settings/multiplex"));
+            match draft.values() {
+                Err(_) => warnings.push(CompatibilityWarning {
+                    id: CompatibilityWarningId::MultiplexRejected,
+                    location: "settings.multiplex".into(),
+                }),
+                Ok([tcp, ..])
+                    if tcp > 0
+                        && matches!(
+                            transport.to_ascii_lowercase().as_str(),
+                            "xhttp" | "splithttp"
+                        ) =>
+                {
+                    warnings.push(CompatibilityWarning {
+                        id: CompatibilityWarningId::MultiplexXhttp,
+                        location: "settings.multiplex.maxInnerConns".into(),
+                    })
+                }
+                _ => {}
+            }
+        }
+    } else {
+        mux_warnings(outbound, &mut warnings);
+    }
     warnings
 }
 
@@ -768,8 +895,11 @@ fn mux_warnings(outbound: &Value, warnings: &mut Vec<CompatibilityWarning>) {
             id: CompatibilityWarningId::MuxOnNonProxyOutbound,
             location: "mux.enabled".to_owned(),
         }),
-        "vless" if vless_outbound_flow(outbound).starts_with("xtls-rprx-vision")
-            && mux.effective_concurrency().is_some_and(|concurrency| concurrency >= 0) =>
+        "vless"
+            if vless_outbound_flow(outbound).starts_with("xtls-rprx-vision")
+                && mux
+                    .effective_concurrency()
+                    .is_some_and(|concurrency| concurrency >= 0) =>
         {
             warnings.push(CompatibilityWarning {
                 id: CompatibilityWarningId::MuxVisionCarriesTcp,
@@ -786,7 +916,10 @@ fn vless_outbound_flow(outbound: &Value) -> &str {
     let Some(settings) = outbound.get("settings") else {
         return "";
     };
-    let flow = if settings.get("address").is_some_and(|address| !address.is_null()) {
+    let flow = if settings
+        .get("address")
+        .is_some_and(|address| !address.is_null())
+    {
         settings.get("flow")
     } else {
         settings.pointer("/vnext/0/users/0/flow")
@@ -802,7 +935,10 @@ fn vless_vnext_not_single(outbound: &Value) -> Option<String> {
         .and_then(Value::as_str)
         .is_some_and(|protocol| protocol.trim().eq_ignore_ascii_case("vless"));
     let settings = outbound.get("settings").filter(|_| is_vless)?;
-    if settings.get("address").is_some_and(|address| !address.is_null()) {
+    if settings
+        .get("address")
+        .is_some_and(|address| !address.is_null())
+    {
         return None;
     }
     let servers = settings.get("vnext")?.as_array()?;
@@ -821,10 +957,15 @@ fn socks_servers_not_single(outbound: &Value) -> Option<String> {
         .and_then(Value::as_str)
         .is_some_and(|protocol| protocol.trim().eq_ignore_ascii_case("socks"));
     let settings = outbound.get("settings").filter(|_| is_socks)?;
-    if settings.get("address").is_some_and(|address| !address.is_null()) {
+    if settings
+        .get("address")
+        .is_some_and(|address| !address.is_null())
+    {
         return None;
     }
-    let servers = settings.get("servers").filter(|servers| !servers.is_null())?;
+    let servers = settings
+        .get("servers")
+        .filter(|servers| !servers.is_null())?;
     let Some([server]) = servers.as_array().map(Vec::as_slice) else {
         return Some("settings.servers".to_owned());
     };
@@ -841,7 +982,9 @@ fn hysteria_outbound_warnings(outbound: &Value, warnings: &mut Vec<Compatibility
     if !is_hysteria {
         return;
     }
-    let version = outbound.get("settings").and_then(|settings| settings.get("version"));
+    let version = outbound
+        .get("settings")
+        .and_then(|settings| settings.get("version"));
     if version.and_then(Value::as_u64) != Some(2) {
         warnings.push(CompatibilityWarning {
             id: CompatibilityWarningId::HysteriaOutboundVersion,
@@ -879,7 +1022,10 @@ fn trojan_outbound_warnings(outbound: &Value, warnings: &mut Vec<CompatibilityWa
     let Some(settings) = outbound.get("settings").filter(|_| is_trojan) else {
         return;
     };
-    let (entry, prefix) = if settings.get("address").is_some_and(|address| !address.is_null()) {
+    let (entry, prefix) = if settings
+        .get("address")
+        .is_some_and(|address| !address.is_null())
+    {
         (Some(settings), "settings")
     } else if let Some(servers) = settings.get("servers").filter(|servers| !servers.is_null()) {
         if servers.as_array().is_none_or(|servers| servers.len() != 1) {
@@ -892,7 +1038,9 @@ fn trojan_outbound_warnings(outbound: &Value, warnings: &mut Vec<CompatibilityWa
     } else {
         (Some(settings), "settings")
     };
-    let flow = entry.and_then(|entry| entry.get("flow")).and_then(Value::as_str);
+    let flow = entry
+        .and_then(|entry| entry.get("flow"))
+        .and_then(Value::as_str);
     if flow.is_some_and(|flow| !flow.is_empty()) {
         warnings.push(CompatibilityWarning {
             id: CompatibilityWarningId::TrojanFlowRemoved,
@@ -925,7 +1073,9 @@ fn outbound_finalmask_warnings(
         }
     }
     finalmask_warnings(finalmask, StreamDirection::Outbound, core, warnings);
-    let has_quic_params = finalmask.get("quicParams").is_some_and(|value| !value.is_null());
+    let has_quic_params = finalmask
+        .get("quicParams")
+        .is_some_and(|value| !value.is_null());
     if has_quic_params && quic_transport_of(stream).is_none() {
         warnings.push(CompatibilityWarning {
             id: CompatibilityWarningId::QuicParamsUnusedTransport,
@@ -942,7 +1092,10 @@ fn outbound_stream_warnings(stream: &Value, warnings: &mut Vec<CompatibilityWarn
         .and_then(|ws| ws.get("headers"))
         .and_then(Value::as_object)
     {
-        for key in headers.keys().filter(|key| key.eq_ignore_ascii_case("host")) {
+        for key in headers
+            .keys()
+            .filter(|key| key.eq_ignore_ascii_case("host"))
+        {
             warnings.push(CompatibilityWarning {
                 id: CompatibilityWarningId::WsHostHeaderDeprecated,
                 location: format!("streamSettings.wsSettings.headers.{key}"),
@@ -973,6 +1126,14 @@ fn finalmask_warnings(
     for chain in ["tcp", "udp"] {
         let layers = finalmask.get(chain).and_then(Value::as_array);
         for (index, layer) in layers.into_iter().flatten().enumerate() {
+            if chain == "tcp" && layer_is(layer, "proxy-protocol") {
+                push_if_core_too_old(
+                    CoreFeature::ProxyProtocolMask,
+                    core,
+                    format!("streamSettings.finalmask.tcp[{index}].type"),
+                    warnings,
+                );
+            }
             if !layer_is(layer, "filter") {
                 continue;
             }
@@ -980,7 +1141,10 @@ fn finalmask_warnings(
             if !CoreFeature::FinalMaskFilter.available_in(core) {
                 push_if_core_too_old(CoreFeature::FinalMaskFilter, core, location, warnings);
             } else if direction == StreamDirection::Outbound {
-                warnings.push(CompatibilityWarning { id: CompatibilityWarningId::FinalMaskFilterServerOnly, location });
+                warnings.push(CompatibilityWarning {
+                    id: CompatibilityWarningId::FinalMaskFilterServerOnly,
+                    location,
+                });
             }
         }
     }
@@ -1000,17 +1164,26 @@ fn finalmask_warnings(
                 );
                 continue;
             }
-            let Some(settings) = layer.get("settings").filter(|settings| settings.is_object()) else {
+            let Some(settings) = layer
+                .get("settings")
+                .filter(|settings| settings.is_object())
+            else {
                 continue;
             };
             // v26.7.11 – v26.7.27 read `usernames` and ignore `profiles`; later releases the reverse.
-            if xmc_has_legacy_usernames(settings) && CoreFeature::XmcProfilesSchema.available_in(core) {
+            if xmc_has_legacy_usernames(settings)
+                && CoreFeature::XmcProfilesSchema.available_in(core)
+            {
                 warnings.push(CompatibilityWarning {
                     id: CompatibilityWarningId::XmcLegacyUsernames,
                     location: format!("streamSettings.finalmask.tcp[{index}].settings.usernames"),
                 });
             }
-            if settings.get("profiles").and_then(Value::as_array).is_some_and(|profiles| !profiles.is_empty()) {
+            if settings
+                .get("profiles")
+                .and_then(Value::as_array)
+                .is_some_and(|profiles| !profiles.is_empty())
+            {
                 push_if_core_too_old(
                     CoreFeature::XmcProfilesSchema,
                     core,
@@ -1033,13 +1206,18 @@ fn finalmask_warnings(
                 continue;
             }
             if layer_is(layer, "xdns") {
-                let Some(settings) = layer.get("settings").filter(|settings| settings.is_object()) else {
+                let Some(settings) = layer
+                    .get("settings")
+                    .filter(|settings| settings.is_object())
+                else {
                     continue;
                 };
                 // Three schema generations: strings (up to v26.9.29), objects with `name` /
                 // `type` + `settings` (v26.9.30), `names` / `addrs` (v26.10.10+).
                 let location = format!("streamSettings.finalmask.udp[{index}].settings");
-                if xdns_has_string_schema(settings) && CoreFeature::XdnsObjectSchema.available_in(core) {
+                if xdns_has_string_schema(settings)
+                    && CoreFeature::XdnsObjectSchema.available_in(core)
+                {
                     warnings.push(CompatibilityWarning {
                         id: CompatibilityWarningId::XdnsLegacySchema,
                         location: location.clone(),
@@ -1047,7 +1225,12 @@ fn finalmask_warnings(
                 }
                 if xdns_has_v26_9_30_objects(settings) {
                     if !CoreFeature::XdnsObjectSchema.available_in(core) {
-                        push_if_core_too_old(CoreFeature::XdnsObjectSchema, core, location.clone(), warnings);
+                        push_if_core_too_old(
+                            CoreFeature::XdnsObjectSchema,
+                            core,
+                            location.clone(),
+                            warnings,
+                        );
                     } else if CoreFeature::XdnsNamesAddrsSchema.available_in(core) {
                         warnings.push(CompatibilityWarning {
                             id: CompatibilityWarningId::XdnsV26930Schema,
@@ -1064,7 +1247,12 @@ fn finalmask_warnings(
                     );
                 }
                 if xdns_uses_names_addrs(settings) {
-                    push_if_core_too_old(CoreFeature::XdnsNamesAddrsSchema, core, location, warnings);
+                    push_if_core_too_old(
+                        CoreFeature::XdnsNamesAddrsSchema,
+                        core,
+                        location,
+                        warnings,
+                    );
                 }
                 continue;
             }
@@ -1095,7 +1283,9 @@ fn finalmask_warnings(
                         push_if_core_too_old(
                             CoreFeature::NoiseExpPacket,
                             core,
-                            format!("streamSettings.finalmask.udp[{index}].settings.noise[{item_index}].type"),
+                            format!(
+                                "streamSettings.finalmask.udp[{index}].settings.noise[{item_index}].type"
+                            ),
                             warnings,
                         );
                     }
@@ -1158,7 +1348,11 @@ fn finalmask_warnings(
 /// TUN `settings` keys added in v26.9.30 (`infra/conf/tun.go`, XTLS/Xray-core#6773 / #6853): an
 /// older core does not know them and silently drops them; `autoSystemWfpBlockLeak` also does
 /// nothing outside Windows.
-fn tun_warnings(inbound: &Value, core: Option<XrayCoreVersion>, warnings: &mut Vec<CompatibilityWarning>) {
+fn tun_warnings(
+    inbound: &Value,
+    core: Option<XrayCoreVersion>,
+    warnings: &mut Vec<CompatibilityWarning>,
+) {
     let is_tun = inbound
         .get("protocol")
         .and_then(Value::as_str)
@@ -1167,9 +1361,18 @@ fn tun_warnings(inbound: &Value, core: Option<XrayCoreVersion>, warnings: &mut V
         return;
     };
     // Only values that change behaviour: `false` / `[]` / `null` equal the old core's defaults.
-    if settings.get("autoSystemDnsToGateway").and_then(Value::as_bool) == Some(true) {
+    if settings
+        .get("autoSystemDnsToGateway")
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
         let location = "settings.autoSystemDnsToGateway".to_owned();
-        push_if_core_too_old(CoreFeature::TunAutoSystemDnsAndLeakBlock, core, location, warnings);
+        push_if_core_too_old(
+            CoreFeature::TunAutoSystemDnsAndLeakBlock,
+            core,
+            location,
+            warnings,
+        );
     }
     let blocks_leaks = settings
         .get("autoSystemWfpBlockLeak")
@@ -1177,7 +1380,12 @@ fn tun_warnings(inbound: &Value, core: Option<XrayCoreVersion>, warnings: &mut V
         .is_some_and(|values| !values.is_empty());
     if blocks_leaks {
         let location = "settings.autoSystemWfpBlockLeak".to_owned();
-        push_if_core_too_old(CoreFeature::TunAutoSystemDnsAndLeakBlock, core, location.clone(), warnings);
+        push_if_core_too_old(
+            CoreFeature::TunAutoSystemDnsAndLeakBlock,
+            core,
+            location.clone(),
+            warnings,
+        );
         // `windnsclient` / `tcp/<port>` / `udp/<port>` (v26.10.31): an older core refuses them.
         let uses_v26_10_31_values = settings
             .get("autoSystemWfpBlockLeak")
@@ -1189,15 +1397,33 @@ fn tun_warnings(inbound: &Value, core: Option<XrayCoreVersion>, warnings: &mut V
                 let value = value.trim().to_ascii_lowercase();
                 value == "windnsclient" || value.starts_with("tcp/") || value.starts_with("udp/")
             });
-        let uses_extended_grammar = settings.get("autoSystemWfpBlockLeak")
-            .and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str)
-            .map(str::trim).any(|value|
+        let uses_extended_grammar = settings
+            .get("autoSystemWfpBlockLeak")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .any(|value| {
                 crate::xray::config::inbound_protocol::is_valid_tun_wfp_block_leak(value)
-                && !crate::xray::config::inbound_protocol::is_legacy_tun_wfp_block_leak(value));
+                    && !crate::xray::config::inbound_protocol::is_legacy_tun_wfp_block_leak(value)
+            });
         if uses_extended_grammar {
-            push_if_core_too_old(CoreFeature::TunWfpLeakSelectors, core, location.clone(), warnings);
-        } else if uses_v26_10_31_values && CoreFeature::TunAutoSystemDnsAndLeakBlock.available_in(core) {
-            push_if_core_too_old(CoreFeature::TunWfpBlockLeakPorts, core, location.clone(), warnings);
+            push_if_core_too_old(
+                CoreFeature::TunWfpLeakSelectors,
+                core,
+                location.clone(),
+                warnings,
+            );
+        } else if uses_v26_10_31_values
+            && CoreFeature::TunAutoSystemDnsAndLeakBlock.available_in(core)
+        {
+            push_if_core_too_old(
+                CoreFeature::TunWfpBlockLeakPorts,
+                core,
+                location.clone(),
+                warnings,
+            );
         }
         warnings.push(CompatibilityWarning {
             id: CompatibilityWarningId::TunWfpBlockLeakWindowsOnly,
@@ -1235,7 +1461,10 @@ fn wireguard_outbound_warnings(
     let Some(settings) = outbound.get("settings") else {
         return;
     };
-    if settings.get("domainStrategy").is_some_and(|value| !value.is_null()) {
+    if settings
+        .get("domainStrategy")
+        .is_some_and(|value| !value.is_null())
+    {
         warnings.push(CompatibilityWarning {
             id: CompatibilityWarningId::WireGuardDomainStrategyIgnored,
             location: "settings.domainStrategy".to_owned(),
@@ -1258,31 +1487,79 @@ fn freedom_final_rule_warnings(
     core: Option<XrayCoreVersion>,
     warnings: &mut Vec<CompatibilityWarning>,
 ) {
-    let Some(rules) = settings.get("finalRules").and_then(Value::as_array) else { return; };
+    if settings.get("firewall").is_some_and(Value::is_array) {
+        push_if_core_too_old(
+            CoreFeature::FreedomFirewall,
+            core,
+            "settings.firewall".into(),
+            warnings,
+        );
+    }
+    let modern = CoreFeature::FreedomFirewall.available_in(core);
+    let key = if modern && settings.get("firewall").is_some_and(|v| !v.is_null()) {
+        "firewall"
+    } else {
+        "finalRules"
+    };
+    let Some(rules) = settings.get(key).and_then(Value::as_array) else {
+        return;
+    };
     let feature = CoreFeature::FreedomFinalRuleDelayAndLogLevel;
     for (index, rule) in rules.iter().enumerate() {
-        let location = format!("settings.finalRules[{index}]");
+        let location = format!("settings.{key}[{index}]");
+        if rule.get("reply").is_some_and(|v| !v.is_null()) {
+            push_if_core_too_old(
+                CoreFeature::FreedomFirewall,
+                core,
+                format!("{location}.reply"),
+                warnings,
+            );
+        }
         for key in ["delay", "logLevel"] {
             if rule.get(key).is_some_and(|value| !value.is_null()) {
                 push_if_core_too_old(feature, core, format!("{location}.{key}"), warnings);
             }
         }
-        if !feature.available_in(core) { continue; }
-        if rule.get("blockDelay").is_some_and(|value| !value.is_null()) {
-            warnings.push(CompatibilityWarning { id: CompatibilityWarningId::FreedomBlockDelayDeprecated,
-                location: format!("{location}.blockDelay") });
+        if !feature.available_in(core) {
+            continue;
         }
-        let allow = rule.get("action").and_then(Value::as_str).is_some_and(|action| action.eq_ignore_ascii_case("allow"));
-        let level = rule.get("logLevel").and_then(Value::as_str).unwrap_or_default();
-        if allow && (!level.is_empty() || ["delay", "blockDelay"].iter()
-            .any(|key| rule.get(key).is_some_and(|value| !value.is_null()))) {
-            warnings.push(CompatibilityWarning { id: CompatibilityWarningId::FreedomFinalRuleBlockFieldsOnAllow,
-                location: location.clone() });
-        } else if rule.get("logLevel").is_some_and(|value| !value.is_null() && !value.is_string())
-            || (!level.is_empty() && !FREEDOM_FINAL_RULE_LOG_LEVELS.iter()
-                .any(|known| known.eq_ignore_ascii_case(level))) {
-            warnings.push(CompatibilityWarning { id: CompatibilityWarningId::FreedomFinalRuleLogLevelInvalid,
-                location: format!("{location}.logLevel") });
+        if rule.get("blockDelay").is_some_and(|value| !value.is_null()) {
+            warnings.push(CompatibilityWarning {
+                id: CompatibilityWarningId::FreedomBlockDelayDeprecated,
+                location: format!("{location}.blockDelay"),
+            });
+        }
+        let allow = rule
+            .get("action")
+            .and_then(Value::as_str)
+            .is_some_and(|action| action.eq_ignore_ascii_case("allow"));
+        let level = rule
+            .get("logLevel")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if allow
+            && (!level.is_empty()
+                || (modern && rule.get("reply").is_some_and(|v| !v.is_null()))
+                || ["delay", "blockDelay"]
+                    .iter()
+                    .any(|key| rule.get(key).is_some_and(|value| !value.is_null())))
+        {
+            warnings.push(CompatibilityWarning {
+                id: CompatibilityWarningId::FreedomFinalRuleBlockFieldsOnAllow,
+                location: location.clone(),
+            });
+        } else if rule
+            .get("logLevel")
+            .is_some_and(|value| !value.is_null() && !value.is_string())
+            || (!level.is_empty()
+                && !FREEDOM_FINAL_RULE_LOG_LEVELS
+                    .iter()
+                    .any(|known| known.eq_ignore_ascii_case(level)))
+        {
+            warnings.push(CompatibilityWarning {
+                id: CompatibilityWarningId::FreedomFinalRuleLogLevelInvalid,
+                location: format!("{location}.logLevel"),
+            });
         }
     }
 }
@@ -1307,7 +1584,10 @@ fn push_if_core_too_old(
 
 /// Appends `" Warnings: a; b"` to a status message when there are warnings; unchanged otherwise.
 /// A [`WarningSeverity::Danger`] warning is wrapped in `!!! … !!!` (the status bar is plain text).
-pub fn with_warning_suffix(message: impl Into<String>, warnings: &[CompatibilityWarning]) -> String {
+pub fn with_warning_suffix(
+    message: impl Into<String>,
+    warnings: &[CompatibilityWarning],
+) -> String {
     let mut message = message.into();
     if !warnings.is_empty() {
         let joined = warnings
@@ -1325,6 +1605,19 @@ pub fn with_warning_suffix(message: impl Into<String>, warnings: &[Compatibility
     message
 }
 
+pub(super) fn effect_label(effect: super::core_version::ReleaseEffect) -> &'static str {
+    use super::core_version::ReleaseEffect::*;
+    match effect {
+        Introduced => "Requires a newer core",
+        Deprecated => "Deprecated, still accepted",
+        Removed => "Removed, configuration rejected",
+        Ignored => "Ignored even if validation succeeds",
+        PeerChange => "Wire format changed",
+        Invalid => "Configuration rejected",
+        Caution => "Review transport settings",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1338,13 +1631,26 @@ mod tests {
                 "security": "tls", key: {"fingerprint": "hellochrome_155"}
             }});
             for warnings in [inbound_warnings, outbound_warnings] {
-                let chrome_warnings = |core| warnings(&entity, core).into_iter().filter(|w|
-                    matches!(w.id, CompatibilityWarningId::RequiresNewerCore {
-                        feature: CoreFeature::Chrome155Fingerprint, ..
-                    })).collect::<Vec<_>>();
+                let chrome_warnings = |core| {
+                    warnings(&entity, core)
+                        .into_iter()
+                        .filter(|w| {
+                            matches!(
+                                w.id,
+                                CompatibilityWarningId::RequiresNewerCore {
+                                    feature: CoreFeature::Chrome155Fingerprint,
+                                    ..
+                                }
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                };
                 let found = chrome_warnings(Some(old));
                 assert_eq!(found.len(), 1);
-                assert_eq!(found[0].location, format!("streamSettings.{key}.fingerprint"));
+                assert_eq!(
+                    found[0].location,
+                    format!("streamSettings.{key}.fingerprint")
+                );
                 assert!(chrome_warnings(Some(XrayCoreVersion::new(26, 11, 9))).is_empty());
                 assert!(chrome_warnings(None).is_empty());
             }
@@ -1355,33 +1661,79 @@ mod tests {
                     key: "example.com:443", "fingerprint": "HELLOCHROME_155"
                 }
             }});
-            assert!(!inbound_warnings(&entity, Some(old)).iter().any(|w| matches!(w.id,
-                CompatibilityWarningId::RequiresNewerCore { feature: CoreFeature::Chrome155Fingerprint, .. })));
+            assert!(
+                !inbound_warnings(&entity, Some(old))
+                    .iter()
+                    .any(|w| matches!(
+                        w.id,
+                        CompatibilityWarningId::RequiresNewerCore {
+                            feature: CoreFeature::Chrome155Fingerprint,
+                            ..
+                        }
+                    ))
+            );
         }
     }
 
     #[test]
     fn extended_tun_selectors_warn_only_before_26_11_9() {
-        for selector in ["all", "AllExceptLAN", "TCP", "icmp", "53", "tcp/10-20",
-            "1.1.1.1/24:tcp/853", "[2001:DB8::1/32]:udp/10-20"] {
-            let entity = json!({"protocol": "tun", "settings": {"autoSystemWfpBlockLeak": [selector]}});
-            for (core, expected) in [(Some(XrayCoreVersion::new(26, 10, 31)), true),
-                (Some(XrayCoreVersion::new(26, 11, 9)), false), (None, false)] {
+        for selector in [
+            "all",
+            "AllExceptLAN",
+            "TCP",
+            "icmp",
+            "53",
+            "tcp/10-20",
+            "1.1.1.1/24:tcp/853",
+            "[2001:DB8::1/32]:udp/10-20",
+        ] {
+            let entity =
+                json!({"protocol": "tun", "settings": {"autoSystemWfpBlockLeak": [selector]}});
+            for (core, expected) in [
+                (Some(XrayCoreVersion::new(26, 10, 31)), true),
+                (Some(XrayCoreVersion::new(26, 11, 9)), false),
+                (None, false),
+            ] {
                 let warnings = inbound_warnings(&entity, core);
-                assert_eq!(warnings.iter().any(|w| matches!(w.id,
-                    CompatibilityWarningId::RequiresNewerCore {feature: CoreFeature::TunWfpLeakSelectors, ..})),
-                    expected, "{selector}");
-                assert!(warnings.iter().any(|w| w.id == CompatibilityWarningId::TunWfpBlockLeakWindowsOnly));
+                assert_eq!(
+                    warnings.iter().any(|w| matches!(
+                        w.id,
+                        CompatibilityWarningId::RequiresNewerCore {
+                            feature: CoreFeature::TunWfpLeakSelectors,
+                            ..
+                        }
+                    )),
+                    expected,
+                    "{selector}"
+                );
+                assert!(
+                    warnings
+                        .iter()
+                        .any(|w| w.id == CompatibilityWarningId::TunWfpBlockLeakWindowsOnly)
+                );
             }
         }
     }
 
     #[test]
     fn netip_addr_matches_go_parse_addr() {
-        for ok in ["1.1.1.1", "2606:4700:4700::1111", "fe80::1%eth0", "::ffff:1.2.3.4"] {
+        for ok in [
+            "1.1.1.1",
+            "2606:4700:4700::1111",
+            "fe80::1%eth0",
+            "::ffff:1.2.3.4",
+        ] {
             assert!(is_netip_addr(ok), "{ok}");
         }
-        for bad in ["local", "dns.google", " 1.1.1.1", "01.1.1.1", "1.1.1.1/32", "fe80::1%", ""] {
+        for bad in [
+            "local",
+            "dns.google",
+            " 1.1.1.1",
+            "01.1.1.1",
+            "1.1.1.1/32",
+            "fe80::1%",
+            "",
+        ] {
             assert!(!is_netip_addr(bad), "{bad:?}");
         }
     }
@@ -1392,17 +1744,34 @@ mod tests {
             "domainStrategy": "ForceIPv4",
             "remoteDNS": ["1.1.1.1", "local", "dns.google"]
         }});
-        let found = |core| outbound_warnings(&outbound, core).into_iter().map(|w| (w.id, w.location)).collect::<Vec<_>>();
+        let found = |core| {
+            outbound_warnings(&outbound, core)
+                .into_iter()
+                .map(|w| (w.id, w.location))
+                .collect::<Vec<_>>()
+        };
         let expected = vec![
-            (CompatibilityWarningId::WireGuardDomainStrategyIgnored, "settings.domainStrategy".to_owned()),
-            (CompatibilityWarningId::WireGuardRemoteDnsNotIp, "settings.remoteDNS[1]".to_owned()),
-            (CompatibilityWarningId::WireGuardRemoteDnsNotIp, "settings.remoteDNS[2]".to_owned()),
+            (
+                CompatibilityWarningId::WireGuardDomainStrategyIgnored,
+                "settings.domainStrategy".to_owned(),
+            ),
+            (
+                CompatibilityWarningId::WireGuardRemoteDnsNotIp,
+                "settings.remoteDNS[1]".to_owned(),
+            ),
+            (
+                CompatibilityWarningId::WireGuardRemoteDnsNotIp,
+                "settings.remoteDNS[2]".to_owned(),
+            ),
         ];
         assert_eq!(found(None), expected);
         assert_eq!(found(Some(XrayCoreVersion::new(26, 9, 30))), expected);
         // v26.9.9 still reads domainStrategy and supports "local".
         assert!(found(Some(XrayCoreVersion::new(26, 9, 9))).is_empty());
-        assert_eq!(CompatibilityWarningId::WireGuardRemoteDnsNotIp.severity(), WarningSeverity::Danger);
+        assert_eq!(
+            CompatibilityWarningId::WireGuardRemoteDnsNotIp.severity(),
+            WarningSeverity::Danger
+        );
         let clean = json!({"protocol": "wireguard", "settings": {"remoteDNS": ["1.1.1.1"], "domainStrategy": null}});
         assert!(outbound_warnings(&clean, None).is_empty());
     }
@@ -1414,14 +1783,22 @@ mod tests {
             "autoSystemDnsToGateway": true,
             "autoSystemWfpBlockLeak": ["dns"]
         }});
-        let ids = |core| inbound_warnings(&tun, core).into_iter().map(|w| (w.id, w.location)).collect::<Vec<_>>();
+        let ids = |core| {
+            inbound_warnings(&tun, core)
+                .into_iter()
+                .map(|w| (w.id, w.location))
+                .collect::<Vec<_>>()
+        };
         let windows_only = (
             CompatibilityWarningId::TunWfpBlockLeakWindowsOnly,
             "settings.autoSystemWfpBlockLeak".to_owned(),
         );
         // Current / unknown core: only the Windows-only note.
         assert_eq!(ids(None), vec![windows_only.clone()]);
-        assert_eq!(ids(Some(XrayCoreVersion::new(26, 9, 30))), vec![windows_only.clone()]);
+        assert_eq!(
+            ids(Some(XrayCoreVersion::new(26, 9, 30))),
+            vec![windows_only.clone()]
+        );
         // v26.9.9 does not know either key.
         let installed = XrayCoreVersion::new(26, 9, 9);
         let too_old = CompatibilityWarningId::RequiresNewerCore {
@@ -1439,7 +1816,8 @@ mod tests {
         // Defaults (false / []) and other protocols: nothing.
         let defaults = json!({"protocol": "tun", "settings": {"autoSystemDnsToGateway": false, "autoSystemWfpBlockLeak": []}});
         assert!(inbound_warnings(&defaults, Some(installed)).is_empty());
-        let not_tun = json!({"protocol": "tunnel", "settings": {"autoSystemWfpBlockLeak": ["dns"]}});
+        let not_tun =
+            json!({"protocol": "tunnel", "settings": {"autoSystemWfpBlockLeak": ["dns"]}});
         assert!(inbound_warnings(&not_tun, None).is_empty());
     }
 
@@ -1458,16 +1836,32 @@ mod tests {
         for version in [Some(new), None] {
             let warnings = outbound_warnings(&outbound, version);
             assert_eq!(warnings.len(), 1);
-            assert_eq!(warnings[0].id, CompatibilityWarningId::FreedomBlockDelayDeprecated);
+            assert_eq!(
+                warnings[0].id,
+                CompatibilityWarningId::FreedomBlockDelayDeprecated
+            );
         }
         let invalid = json!({"protocol": "freedom", "settings": {"finalRules": [
             {"action": "allow", "blockDelay": 0}, {"action": "block", "logLevel": "verbose"}
         ]}});
         let warnings = outbound_warnings(&invalid, Some(new));
-        assert!(warnings.iter().any(|warning| warning.id == CompatibilityWarningId::FreedomFinalRuleBlockFieldsOnAllow));
-        assert!(warnings.iter().any(|warning| warning.id == CompatibilityWarningId::FreedomFinalRuleLogLevelInvalid));
-        assert!(!outbound_warnings(&invalid, Some(old)).iter().any(|warning|
-            matches!(warning.id, CompatibilityWarningId::FreedomFinalRuleBlockFieldsOnAllow | CompatibilityWarningId::FreedomFinalRuleLogLevelInvalid)));
+        assert!(warnings.iter().any(
+            |warning| warning.id == CompatibilityWarningId::FreedomFinalRuleBlockFieldsOnAllow
+        ));
+        assert!(
+            warnings.iter().any(
+                |warning| warning.id == CompatibilityWarningId::FreedomFinalRuleLogLevelInvalid
+            )
+        );
+        assert!(
+            !outbound_warnings(&invalid, Some(old))
+                .iter()
+                .any(|warning| matches!(
+                    warning.id,
+                    CompatibilityWarningId::FreedomFinalRuleBlockFieldsOnAllow
+                        | CompatibilityWarningId::FreedomFinalRuleLogLevelInvalid
+                ))
+        );
     }
 
     #[test]
@@ -1477,31 +1871,56 @@ mod tests {
             "noises": [{"type": "rand", "packet": "10-20"}]
         }});
         for core in [None, Some(XrayCoreVersion::new(26, 10, 21))] {
-            let found: Vec<_> = outbound_warnings(&freedom, core).into_iter().map(|w| (w.id, w.location)).collect();
+            let found: Vec<_> = outbound_warnings(&freedom, core)
+                .into_iter()
+                .map(|w| (w.id, w.location))
+                .collect();
             assert_eq!(
                 found,
                 vec![
-                    (CompatibilityWarningId::FreedomFragmentDeprecated, "settings.fragment".to_owned()),
-                    (CompatibilityWarningId::FreedomNoisesDeprecated, "settings.noises".to_owned()),
+                    (
+                        CompatibilityWarningId::FreedomFragmentDeprecated,
+                        "settings.fragment".to_owned()
+                    ),
+                    (
+                        CompatibilityWarningId::FreedomNoisesDeprecated,
+                        "settings.noises".to_owned()
+                    ),
                 ]
             );
         }
         let nulls = json!({"protocol": "freedom", "settings": {"fragment": null, "noises": null}});
         assert!(outbound_warnings(&nulls, None).is_empty());
         let other = json!({"protocol": "vless", "settings": {"fragment": {}}});
-        assert!(!outbound_warnings(&other, None).iter().any(|w| w.id == CompatibilityWarningId::FreedomFragmentDeprecated));
+        assert!(
+            !outbound_warnings(&other, None)
+                .iter()
+                .any(|w| w.id == CompatibilityWarningId::FreedomFragmentDeprecated)
+        );
     }
 
     #[test]
     fn tun_wfp_port_values_need_v26_10_31() {
-        let tun = json!({"protocol": "tun", "settings": {"autoSystemWfpBlockLeak": ["dns", "TCP/853"]}});
-        let ids = |core| inbound_warnings(&tun, core).into_iter().map(|w| w.id).collect::<Vec<_>>();
-        assert_eq!(ids(None), vec![CompatibilityWarningId::TunWfpBlockLeakWindowsOnly]);
+        let tun =
+            json!({"protocol": "tun", "settings": {"autoSystemWfpBlockLeak": ["dns", "TCP/853"]}});
+        let ids = |core| {
+            inbound_warnings(&tun, core)
+                .into_iter()
+                .map(|w| w.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(None),
+            vec![CompatibilityWarningId::TunWfpBlockLeakWindowsOnly]
+        );
         let installed = XrayCoreVersion::new(26, 10, 29);
         assert_eq!(
             ids(Some(installed)),
             vec![
-                CompatibilityWarningId::RequiresNewerCore { feature: CoreFeature::TunWfpBlockLeakPorts, installed },
+                CompatibilityWarningId::RequiresNewerCore {
+                    feature: CoreFeature::TunWfpBlockLeakPorts,
+                    installed
+                },
                 CompatibilityWarningId::TunWfpBlockLeakWindowsOnly,
             ]
         );
@@ -1511,7 +1930,10 @@ mod tests {
             feature: CoreFeature::TunAutoSystemDnsAndLeakBlock,
             installed: ancient,
         };
-        assert_eq!(ids(Some(ancient)), vec![too_old, CompatibilityWarningId::TunWfpBlockLeakWindowsOnly]);
+        assert_eq!(
+            ids(Some(ancient)),
+            vec![too_old, CompatibilityWarningId::TunWfpBlockLeakWindowsOnly]
+        );
         let keywords = json!({"protocol": "tun", "settings": {"autoSystemWfpBlockLeak": ["dns", "misconfigtun"]}});
         assert_eq!(inbound_warnings(&keywords, Some(installed)).len(), 1);
     }
@@ -1546,7 +1968,11 @@ mod tests {
         let message = with_warning_suffix("Saved.", &[danger.clone(), caution.clone()]);
         assert_eq!(
             message,
-            format!("Saved. Warnings: !!! {} !!!; {}", danger.text(), caution.text())
+            format!(
+                "Saved. Warnings: !!! {} !!!; {}",
+                danger.text(),
+                caution.text()
+            )
         );
     }
 
@@ -1581,8 +2007,14 @@ mod tests {
         assert_eq!(
             found,
             vec![
-                (CompatibilityWarningId::RealityAlpnIgnored, "streamSettings.realitySettings.alpn".to_owned()),
-                (CompatibilityWarningId::RealityFallbackAlpnNeverMatches, "settings.fallbacks[1].alpn".to_owned()),
+                (
+                    CompatibilityWarningId::RealityAlpnIgnored,
+                    "streamSettings.realitySettings.alpn".to_owned()
+                ),
+                (
+                    CompatibilityWarningId::RealityFallbackAlpnNeverMatches,
+                    "settings.fallbacks[1].alpn".to_owned()
+                ),
             ]
         );
         assert!(inbound_warnings(&inbound("tls"), None).is_empty());
@@ -1626,12 +2058,12 @@ mod tests {
     fn flags_probe_facing_tcp_layers_only_with_reality() {
         let inbound = |security: &str| {
             json!({"protocol": "vless", "streamSettings": {"network": "raw", "security": security,
-                "finalmask": {"tcp": [
-                    {"type": "fragment", "settings": {}},
-                    {"type": " Sudoku ", "settings": {"password": "abc"}},
-                    {"type": "header-custom", "settings": {}},
-                    {"type": "XMC", "settings": {}}
-                ]}}})
+            "finalmask": {"tcp": [
+                {"type": "fragment", "settings": {}},
+                {"type": " Sudoku ", "settings": {"password": "abc"}},
+                {"type": "header-custom", "settings": {}},
+                {"type": "XMC", "settings": {}}
+            ]}}})
         };
         let found: Vec<_> = inbound_warnings(&inbound("reality"), None)
             .into_iter()
@@ -1667,9 +2099,11 @@ mod tests {
         let layer = json!([{"type": "salamander", "settings": {"password": "secret-pw"}}]);
         let both = json!({"tcp": [{"type": "fragment", "settings": {}}], "udp": layer});
 
-        let vless = json!({"protocol": "vless", "streamSettings": {"network": "raw", "finalmask": both}});
+        let vless =
+            json!({"protocol": "vless", "streamSettings": {"network": "raw", "finalmask": both}});
         assert_eq!(unused(vless), ["streamSettings.finalmask.udp"]);
-        let kcp = json!({"protocol": "trojan", "streamSettings": {"network": "mkcp", "finalmask": both}});
+        let kcp =
+            json!({"protocol": "trojan", "streamSettings": {"network": "mkcp", "finalmask": both}});
         assert_eq!(unused(kcp), ["streamSettings.finalmask.tcp"]);
         let hysteria = json!({"protocol": "hysteria", "streamSettings": {"network": "hysteria", "finalmask": both}});
         assert_eq!(unused(hysteria), ["streamSettings.finalmask.tcp"]);
@@ -1684,12 +2118,16 @@ mod tests {
         let empty = json!({"protocol": "vless", "streamSettings": {"network": "raw",
                            "finalmask": {"tcp": [], "udp": []}}});
         assert!(unused(empty).is_empty());
-        let vmess = json!({"protocol": "vmess", "streamSettings": {"network": "raw", "finalmask": both}});
+        let vmess =
+            json!({"protocol": "vmess", "streamSettings": {"network": "raw", "finalmask": both}});
         assert!(unused(vmess).is_empty());
     }
 
     /// FinalMask warnings of an *outbound* `finalmask` (the layer part of [`outbound_warnings`]).
-    fn outbound_finalmask_warnings(finalmask: &Value, core: Option<XrayCoreVersion>) -> Vec<CompatibilityWarning> {
+    fn outbound_finalmask_warnings(
+        finalmask: &Value,
+        core: Option<XrayCoreVersion>,
+    ) -> Vec<CompatibilityWarning> {
         let mut warnings = Vec::new();
         finalmask_warnings(finalmask, StreamDirection::Outbound, core, &mut warnings);
         warnings
@@ -1756,7 +2194,9 @@ mod tests {
     /// `mkcp-legacy` itself needs v26.6.1.
     #[test]
     fn mkcp_legacy_keys_follow_the_core_version() {
-        use CompatibilityWarningId::{KcpFieldIgnored, KcpLegacyObfuscationIgnored, KcpLegacyObfuscationRejected};
+        use CompatibilityWarningId::{
+            KcpFieldIgnored, KcpLegacyObfuscationIgnored, KcpLegacyObfuscationRejected,
+        };
         let inbound = json!({"streamSettings": {"network": "mkcp",
             "kcpSettings": {"header": {"type": "utp"}, "seed": null, "congestion": true},
             "finalmask": {"udp": [{"type": "mkcp-legacy", "settings": {}}]}}});
@@ -1779,8 +2219,17 @@ mod tests {
         // Old core: the keys work; only the new layer is unknown to it.
         assert_eq!(found("26.1.23"), vec![too_old("26.1.23")]);
         // `"seed": null` is a nil pointer, not part of the core's removed-feature check.
-        assert_eq!(found("26.5.9"), vec![too_old("26.5.9"), (KcpLegacyObfuscationRejected, at("header"))]);
-        assert_eq!(found("26.9.8"), vec![(KcpLegacyObfuscationRejected, at("header"))]);
+        assert_eq!(
+            found("26.5.9"),
+            vec![
+                too_old("26.5.9"),
+                (KcpLegacyObfuscationRejected, at("header"))
+            ]
+        );
+        assert_eq!(
+            found("26.9.8"),
+            vec![(KcpLegacyObfuscationRejected, at("header"))]
+        );
         let current = vec![
             (KcpFieldIgnored, at("congestion")),
             (KcpLegacyObfuscationIgnored, at("header")),
@@ -1797,8 +2246,15 @@ mod tests {
         }}});
         let warnings = inbound_warnings(&inbound, None);
         assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].id, CompatibilityWarningId::QuicParamsUdpHopClientOnly);
-        assert!(warnings[0].text().starts_with("streamSettings.finalmask.quicParams.udpHop: no effect on an inbound"));
+        assert_eq!(
+            warnings[0].id,
+            CompatibilityWarningId::QuicParamsUdpHopClientOnly
+        );
+        assert!(
+            warnings[0]
+                .text()
+                .starts_with("streamSettings.finalmask.quicParams.udpHop: no effect on an inbound")
+        );
         // Roadmap §2.6 stage 3.2: on an inbound it is dead on every core — before the `udphop`
         // mask (v26.9.9) too, since only the Hysteria dialer ever read it.
         let old_core = inbound_warnings(&inbound, Some(XrayCoreVersion::new(26, 9, 8)));
@@ -1806,10 +2262,16 @@ mod tests {
         // On an outbound it was the port-hopping setting until v26.9.9.
         let finalmask = &inbound["streamSettings"]["finalmask"];
         let outbound_ids = |core| -> Vec<_> {
-            outbound_finalmask_warnings(finalmask, core).into_iter().map(|w| w.id).collect()
+            outbound_finalmask_warnings(finalmask, core)
+                .into_iter()
+                .map(|w| w.id)
+                .collect()
         };
         assert!(outbound_ids(Some(XrayCoreVersion::new(26, 9, 8))).is_empty());
-        assert_eq!(outbound_ids(None), vec![CompatibilityWarningId::QuicParamsUdpHopIgnored]);
+        assert_eq!(
+            outbound_ids(None),
+            vec![CompatibilityWarningId::QuicParamsUdpHopIgnored]
+        );
     }
 
     #[test]
@@ -1821,7 +2283,10 @@ mod tests {
             ],
             "quicParams": {"udpHop": {}}
         }}});
-        let locations: Vec<_> = inbound_warnings(&inbound, None).into_iter().map(|w| w.location).collect();
+        let locations: Vec<_> = inbound_warnings(&inbound, None)
+            .into_iter()
+            .map(|w| w.location)
+            .collect();
         assert_eq!(
             locations,
             vec![
@@ -1839,10 +2304,18 @@ mod tests {
         }});
         let locations: Vec<_> = outbound_warnings(&outbound, None)
             .into_iter()
-            .inspect(|w| assert_eq!(w.id, CompatibilityWarningId::FreedomSettingsDomainStrategyIgnored))
+            .inspect(|w| {
+                assert_eq!(
+                    w.id,
+                    CompatibilityWarningId::FreedomSettingsDomainStrategyIgnored
+                )
+            })
             .map(|w| w.location)
             .collect();
-        assert_eq!(locations, vec!["settings.domainStrategy", "settings.targetStrategy"]);
+        assert_eq!(
+            locations,
+            vec!["settings.domainStrategy", "settings.targetStrategy"]
+        );
 
         let migrated = json!({"protocol": "freedom", "settings": {},
                               "streamSettings": {"sockopt": {"domainStrategy": "UseIP"}}});
@@ -1858,18 +2331,28 @@ mod tests {
             "network": "ws", "wsSettings": {"headers": {"HOST": "a", "User-Agent": "b"}},
             "security": "tls", "tlsSettings": {"allowInsecure": true}
         }});
-        let found: Vec<_> = outbound_warnings(&outbound, None).into_iter().map(|w| (w.id, w.location)).collect();
+        let found: Vec<_> = outbound_warnings(&outbound, None)
+            .into_iter()
+            .map(|w| (w.id, w.location))
+            .collect();
         assert_eq!(
             found,
             vec![
-                (CompatibilityWarningId::WsHostHeaderDeprecated, "streamSettings.wsSettings.headers.HOST".to_owned()),
-                (CompatibilityWarningId::TlsAllowInsecureRemoved, "streamSettings.tlsSettings.allowInsecure".to_owned()),
+                (
+                    CompatibilityWarningId::WsHostHeaderDeprecated,
+                    "streamSettings.wsSettings.headers.HOST".to_owned()
+                ),
+                (
+                    CompatibilityWarningId::TlsAllowInsecureRemoved,
+                    "streamSettings.tlsSettings.allowInsecure".to_owned()
+                ),
             ]
         );
         // TLS settings are built only for `security: tls`; `false` is harmless.
         let reality = json!({"streamSettings": {"security": "reality", "tlsSettings": {"allowInsecure": true}}});
         assert!(outbound_warnings(&reality, None).is_empty());
-        let off = json!({"streamSettings": {"security": "tls", "tlsSettings": {"allowInsecure": false}}});
+        let off =
+            json!({"streamSettings": {"security": "tls", "tlsSettings": {"allowInsecure": false}}});
         assert!(outbound_warnings(&off, None).is_empty());
     }
 
@@ -1877,33 +2360,62 @@ mod tests {
     #[test]
     fn flags_mux_the_core_refuses_or_that_breaks_traffic() {
         let ids = |outbound: Value| -> Vec<_> {
-            outbound_warnings(&outbound, None).into_iter().map(|w| (w.id, w.location)).collect()
+            outbound_warnings(&outbound, None)
+                .into_iter()
+                .map(|w| (w.id, w.location))
+                .collect()
         };
         let vision = |mux: Value| {
             json!({"protocol": "vless", "settings": {"address": "10.0.0.1", "port": 443, "id": "x",
                    "flow": "xtls-rprx-vision", "encryption": "none"},
                    "streamSettings": {"security": "tls"}, "mux": mux})
         };
-        let rejected = |location: &str| vec![(CompatibilityWarningId::MuxRejected, location.to_owned())];
-        assert_eq!(ids(json!({"protocol": "vless", "mux": "on"})), rejected("mux"));
-        assert_eq!(ids(json!({"protocol": "vless", "mux": {"concurrency": "8"}})), rejected("mux"));
+        let rejected =
+            |location: &str| vec![(CompatibilityWarningId::MuxRejected, location.to_owned())];
         assert_eq!(
-            ids(json!({"protocol": "vless", "mux": {"enabled": false, "xudpProxyUDP443": "Reject"}})),
+            ids(json!({"protocol": "vless", "mux": "on"})),
+            rejected("mux")
+        );
+        assert_eq!(
+            ids(json!({"protocol": "vless", "mux": {"concurrency": "8"}})),
+            rejected("mux")
+        );
+        assert_eq!(
+            ids(
+                json!({"protocol": "vless", "mux": {"enabled": false, "xudpProxyUDP443": "Reject"}})
+            ),
             rejected("mux.xudpProxyUDP443")
         );
         assert_eq!(
             ids(json!({"protocol": "freedom", "mux": {"enabled": true}})),
-            vec![(CompatibilityWarningId::MuxOnNonProxyOutbound, "mux.enabled".to_owned())]
+            vec![(
+                CompatibilityWarningId::MuxOnNonProxyOutbound,
+                "mux.enabled".to_owned()
+            )]
         );
         assert_eq!(
             ids(json!({"protocol": "loopback", "mux": {"enabled": true}})),
-            vec![(CompatibilityWarningId::MuxOnNonProxyOutbound, "mux.enabled".to_owned())]
+            vec![(
+                CompatibilityWarningId::MuxOnNonProxyOutbound,
+                "mux.enabled".to_owned()
+            )]
         );
-        assert!(ids(json!({"protocol": "freedom", "mux": {"enabled": false, "concurrency": 8}})).is_empty());
-        let tcp = vec![(CompatibilityWarningId::MuxVisionCarriesTcp, "mux.concurrency".to_owned())];
+        assert!(
+            ids(json!({"protocol": "freedom", "mux": {"enabled": false, "concurrency": 8}}))
+                .is_empty()
+        );
+        let tcp = vec![(
+            CompatibilityWarningId::MuxVisionCarriesTcp,
+            "mux.concurrency".to_owned(),
+        )];
         assert_eq!(ids(vision(json!({"enabled": true}))), tcp);
         assert_eq!(ids(vision(json!({"enabled": true, "concurrency": 0}))), tcp);
-        assert!(ids(vision(json!({"enabled": true, "concurrency": -1, "xudpConcurrency": 16}))).is_empty());
+        assert!(
+            ids(vision(
+                json!({"enabled": true, "concurrency": -1, "xudpConcurrency": 16})
+            ))
+            .is_empty()
+        );
         assert!(ids(vision(json!({"enabled": false}))).is_empty());
         // Legacy vnext form: the flow comes from users[0].
         let legacy = json!({"protocol": "vless", "settings": {"vnext": [{"address": "10.0.0.1", "port": 443,
@@ -1921,27 +2433,44 @@ mod tests {
     #[test]
     fn flags_hysteria_outbound_version_transport_and_tls() {
         let ids = |settings: Value, stream: Value| -> Vec<_> {
-            let outbound = json!({"protocol": "hysteria", "settings": settings, "streamSettings": stream});
-            outbound_warnings(&outbound, None).into_iter().map(|w| (w.id, w.location)).collect()
+            let outbound =
+                json!({"protocol": "hysteria", "settings": settings, "streamSettings": stream});
+            outbound_warnings(&outbound, None)
+                .into_iter()
+                .map(|w| (w.id, w.location))
+                .collect()
         };
         let ok = json!({"version": 2, "address": "a", "port": 443});
         let tls = json!({"network": "hysteria", "security": "tls"});
         assert!(ids(ok.clone(), tls.clone()).is_empty());
-        for version in [json!({"address": "a"}), json!({"version": 1}), json!({"version": "2"})] {
+        for version in [
+            json!({"address": "a"}),
+            json!({"version": 1}),
+            json!({"version": "2"}),
+        ] {
             assert_eq!(
                 ids(version, tls.clone()),
-                vec![(CompatibilityWarningId::HysteriaOutboundVersion, "settings.version".to_owned())]
+                vec![(
+                    CompatibilityWarningId::HysteriaOutboundVersion,
+                    "settings.version".to_owned()
+                )]
             );
         }
         for stream in [json!(null), json!({"network": "raw", "security": "tls"})] {
             assert_eq!(
                 ids(ok.clone(), stream),
-                vec![(CompatibilityWarningId::HysteriaOutboundNeedsTransport, "streamSettings.network".to_owned())]
+                vec![(
+                    CompatibilityWarningId::HysteriaOutboundNeedsTransport,
+                    "streamSettings.network".to_owned()
+                )]
             );
         }
         assert_eq!(
             ids(ok.clone(), json!({"network": "Hysteria"})),
-            vec![(CompatibilityWarningId::HysteriaOutboundNeedsTls, "streamSettings.security".to_owned())]
+            vec![(
+                CompatibilityWarningId::HysteriaOutboundNeedsTls,
+                "streamSettings.security".to_owned()
+            )]
         );
         // Not a Hysteria outbound: nothing.
         let vless = json!({"protocol": "vless", "streamSettings": {"network": "raw"}});
@@ -1958,17 +2487,33 @@ mod tests {
     fn flags_socks_servers_and_users_not_single() {
         let ids = |settings: Value| -> Vec<_> {
             let outbound = json!({"protocol": "socks", "settings": settings});
-            outbound_warnings(&outbound, None).into_iter().map(|w| (w.id, w.location)).collect()
+            outbound_warnings(&outbound, None)
+                .into_iter()
+                .map(|w| (w.id, w.location))
+                .collect()
         };
         let server = json!({"address": "127.0.0.1", "port": 9050});
         assert!(ids(json!({"address": "127.0.0.1", "port": 9050})).is_empty());
         assert!(ids(json!({"servers": [server.clone()]})).is_empty());
-        assert!(ids(json!({"servers": [{"address": "a", "port": 1, "users": [{"user": "u"}]}]})).is_empty());
-        let at = |location: &str| vec![(CompatibilityWarningId::SocksServersNotSingle, location.to_owned())];
+        assert!(
+            ids(json!({"servers": [{"address": "a", "port": 1, "users": [{"user": "u"}]}]}))
+                .is_empty()
+        );
+        let at = |location: &str| {
+            vec![(
+                CompatibilityWarningId::SocksServersNotSingle,
+                location.to_owned(),
+            )]
+        };
         assert_eq!(ids(json!({"servers": []})), at("settings.servers"));
-        assert_eq!(ids(json!({"servers": [server.clone(), server.clone()]})), at("settings.servers"));
         assert_eq!(
-            ids(json!({"servers": [{"address": "a", "port": 1, "users": [{"user": "u"}, {"user": "v"}]}]})),
+            ids(json!({"servers": [server.clone(), server.clone()]})),
+            at("settings.servers")
+        );
+        assert_eq!(
+            ids(
+                json!({"servers": [{"address": "a", "port": 1, "users": [{"user": "u"}, {"user": "v"}]}]})
+            ),
             at("settings.servers[0].users")
         );
         // A flat address wins: servers[] is ignored by the core.
@@ -1980,25 +2525,49 @@ mod tests {
     fn flags_trojan_servers_and_flow() {
         let ids = |settings: Value| -> Vec<_> {
             let outbound = json!({"protocol": "trojan", "settings": settings, "streamSettings": {"security": "tls"}});
-            outbound_warnings(&outbound, None).into_iter().map(|w| (w.id, w.location)).collect()
+            outbound_warnings(&outbound, None)
+                .into_iter()
+                .map(|w| (w.id, w.location))
+                .collect()
         };
         let server = json!({"address": "10.0.0.1", "port": 443, "password": "p"});
         assert!(ids(json!({"address": "10.0.0.1", "port": 443, "password": "p"})).is_empty());
         assert!(ids(json!({"servers": [server.clone()]})).is_empty());
-        let not_single = vec![(CompatibilityWarningId::TrojanServersNotSingle, "settings.servers".to_owned())];
+        let not_single = vec![(
+            CompatibilityWarningId::TrojanServersNotSingle,
+            "settings.servers".to_owned(),
+        )];
         assert_eq!(ids(json!({"servers": []})), not_single);
-        assert_eq!(ids(json!({"address": null, "servers": [server.clone(), server.clone()]})), not_single);
+        assert_eq!(
+            ids(json!({"address": null, "servers": [server.clone(), server.clone()]})),
+            not_single
+        );
         // A flat address wins: servers[] is ignored by the core.
-        assert!(ids(json!({"address": "10.0.0.1", "port": 1, "password": "p", "servers": []})).is_empty());
-        assert_eq!(
-            ids(json!({"address": "10.0.0.1", "port": 1, "password": "p", "flow": "xtls-rprx-direct"})),
-            vec![(CompatibilityWarningId::TrojanFlowRemoved, "settings.flow".to_owned())]
+        assert!(
+            ids(json!({"address": "10.0.0.1", "port": 1, "password": "p", "servers": []}))
+                .is_empty()
         );
         assert_eq!(
-            ids(json!({"servers": [{"address": "10.0.0.1", "port": 1, "password": "p", "flow": "x"}]})),
-            vec![(CompatibilityWarningId::TrojanFlowRemoved, "settings.servers[0].flow".to_owned())]
+            ids(
+                json!({"address": "10.0.0.1", "port": 1, "password": "p", "flow": "xtls-rprx-direct"})
+            ),
+            vec![(
+                CompatibilityWarningId::TrojanFlowRemoved,
+                "settings.flow".to_owned()
+            )]
         );
-        assert!(ids(json!({"address": "10.0.0.1", "port": 1, "password": "p", "flow": ""})).is_empty());
+        assert_eq!(
+            ids(
+                json!({"servers": [{"address": "10.0.0.1", "port": 1, "password": "p", "flow": "x"}]})
+            ),
+            vec![(
+                CompatibilityWarningId::TrojanFlowRemoved,
+                "settings.servers[0].flow".to_owned()
+            )]
+        );
+        assert!(
+            ids(json!({"address": "10.0.0.1", "port": 1, "password": "p", "flow": ""})).is_empty()
+        );
     }
 
     /// Audit v26.10.10 D: `useSystemCA` needs v26.10.10; an older core ignores it.
@@ -2006,12 +2575,20 @@ mod tests {
     fn use_system_ca_requires_26_10_10() {
         let outbound = json!({"protocol": "trojan", "settings": {"address": "10.0.0.1", "port": 443, "password": "p"},
             "streamSettings": {"security": "tls", "tlsSettings": {"useSystemCA": true}}});
-        let ids = |core| -> Vec<_> { outbound_warnings(&outbound, core).into_iter().map(|w| (w.id, w.location)).collect() };
+        let ids = |core| -> Vec<_> {
+            outbound_warnings(&outbound, core)
+                .into_iter()
+                .map(|w| (w.id, w.location))
+                .collect()
+        };
         let old = XrayCoreVersion::new(26, 9, 30);
         assert_eq!(
             ids(Some(old)),
             vec![(
-                CompatibilityWarningId::RequiresNewerCore { feature: CoreFeature::TlsUseSystemCa, installed: old },
+                CompatibilityWarningId::RequiresNewerCore {
+                    feature: CoreFeature::TlsUseSystemCa,
+                    installed: old
+                },
                 "streamSettings.tlsSettings.useSystemCA".to_owned()
             )]
         );
@@ -2025,10 +2602,16 @@ mod tests {
         let inbound = json!({"protocol": "trojan", "streamSettings": {
             "network": "raw", "security": "tls", "tlsSettings": {"allowInsecure": true}
         }});
-        let found: Vec<_> = inbound_warnings(&inbound, None).into_iter().map(|w| (w.id, w.location)).collect();
+        let found: Vec<_> = inbound_warnings(&inbound, None)
+            .into_iter()
+            .map(|w| (w.id, w.location))
+            .collect();
         assert_eq!(
             found,
-            vec![(CompatibilityWarningId::TlsAllowInsecureRemoved, "streamSettings.tlsSettings.allowInsecure".to_owned())]
+            vec![(
+                CompatibilityWarningId::TlsAllowInsecureRemoved,
+                "streamSettings.tlsSettings.allowInsecure".to_owned()
+            )]
         );
         let reality = json!({"protocol": "vless", "streamSettings": {"security": "reality", "tlsSettings": {"allowInsecure": true}}});
         assert!(inbound_warnings(&reality, None).is_empty());
@@ -2041,13 +2624,22 @@ mod tests {
     fn flags_vless_vnext_other_than_one_server_and_user() {
         let found = |settings: Value| -> Vec<_> {
             let outbound = json!({"protocol": "vless", "settings": settings, "streamSettings": {"security": "tls"}});
-            outbound_warnings(&outbound, None).into_iter().map(|w| (w.id, w.location)).collect()
+            outbound_warnings(&outbound, None)
+                .into_iter()
+                .map(|w| (w.id, w.location))
+                .collect()
         };
         let user = json!({"id": "u"});
         let server = json!({"address": "a", "port": 1, "users": [user]});
         let id = CompatibilityWarningId::VlessVnextNotSingle;
-        assert_eq!(found(json!({"vnext": []})), vec![(id, "settings.vnext".to_owned())]);
-        assert_eq!(found(json!({"vnext": [server, server]})), vec![(id, "settings.vnext".to_owned())]);
+        assert_eq!(
+            found(json!({"vnext": []})),
+            vec![(id, "settings.vnext".to_owned())]
+        );
+        assert_eq!(
+            found(json!({"vnext": [server, server]})),
+            vec![(id, "settings.vnext".to_owned())]
+        );
         assert_eq!(
             found(json!({"vnext": [{"address": "a", "users": [user, user]}]})),
             vec![(id, "settings.vnext[0].users".to_owned())]
@@ -2063,21 +2655,33 @@ mod tests {
     #[test]
     fn flags_removed_proxy_settings_on_every_protocol_from_v26_9_8() {
         let found = |outbound: &Value, core| -> Vec<_> {
-            outbound_warnings(outbound, core).into_iter().map(|w| (w.id, w.location)).collect()
+            outbound_warnings(outbound, core)
+                .into_iter()
+                .map(|w| (w.id, w.location))
+                .collect()
         };
-        let expected = vec![(CompatibilityWarningId::OutboundProxySettingsRemoved, "proxySettings".to_owned())];
+        let expected = vec![(
+            CompatibilityWarningId::OutboundProxySettingsRemoved,
+            "proxySettings".to_owned(),
+        )];
         for protocol in ["freedom", "vless", "vmess", "blackhole"] {
             let outbound = json!({"protocol": protocol, "proxySettings": {"tag": "chain"}});
             assert_eq!(found(&outbound, None), expected, "{protocol}");
         }
         // Any non-null shape is refused, `null` is a nil pointer.
-        assert_eq!(found(&json!({"protocol": "freedom", "proxySettings": {}}), None), expected);
+        assert_eq!(
+            found(&json!({"protocol": "freedom", "proxySettings": {}}), None),
+            expected
+        );
         assert!(found(&json!({"protocol": "freedom", "proxySettings": null}), None).is_empty());
 
         // Older cores still build it.
         let outbound = json!({"protocol": "freedom", "proxySettings": {"tag": "chain"}});
         assert!(found(&outbound, Some(XrayCoreVersion::new(26, 7, 28))).is_empty());
-        assert_eq!(found(&outbound, Some(XrayCoreVersion::new(26, 9, 8))), expected);
+        assert_eq!(
+            found(&outbound, Some(XrayCoreVersion::new(26, 9, 8))),
+            expected
+        );
     }
 
     /// Roadmap §4.2: the on-disk side of gate G14, after the Freedom `settings` keys (config order).
@@ -2085,11 +2689,17 @@ mod tests {
     fn flags_freedom_address_port_strategy_from_v26_9_8() {
         let outbound = json!({"protocol": "freedom", "settings": {"domainStrategy": "UseIP"},
             "streamSettings": {"sockopt": {"addressPortStrategy": "SrvPortOnly"}}});
-        let found: Vec<_> = outbound_warnings(&outbound, None).into_iter().map(|w| (w.id, w.location)).collect();
+        let found: Vec<_> = outbound_warnings(&outbound, None)
+            .into_iter()
+            .map(|w| (w.id, w.location))
+            .collect();
         assert_eq!(
             found,
             vec![
-                (CompatibilityWarningId::FreedomSettingsDomainStrategyIgnored, "settings.domainStrategy".to_owned()),
+                (
+                    CompatibilityWarningId::FreedomSettingsDomainStrategyIgnored,
+                    "settings.domainStrategy".to_owned()
+                ),
                 (
                     CompatibilityWarningId::FreedomAddressPortStrategyRejected,
                     "streamSettings.sockopt.addressPortStrategy".to_owned()
@@ -2110,18 +2720,31 @@ mod tests {
     #[test]
     fn flags_outbound_finalmask_by_dial_chain() {
         let ids = |outbound: Value| -> Vec<_> {
-            outbound_warnings(&outbound, None).into_iter().map(|w| (w.id, w.location)).collect()
+            outbound_warnings(&outbound, None)
+                .into_iter()
+                .map(|w| (w.id, w.location))
+                .collect()
         };
         let both = json!({"tcp": [{"type": "fragment", "settings": {}}],
                           "udp": [{"type": "udphop", "settings": {"mode": "intervalRemote", "sockopt": {}}}],
                           "quicParams": {"congestion": "bbr"}});
-        let raw = json!({"protocol": "vless", "streamSettings": {"network": "raw", "finalmask": both}});
+        let raw =
+            json!({"protocol": "vless", "streamSettings": {"network": "raw", "finalmask": both}});
         assert_eq!(
             ids(raw),
             vec![
-                (CompatibilityWarningId::OutboundFinalMaskChainUnused, "streamSettings.finalmask.udp".to_owned()),
-                (CompatibilityWarningId::UdpHopSockoptIgnored, "streamSettings.finalmask.udp[0].settings.sockopt".to_owned()),
-                (CompatibilityWarningId::QuicParamsUnusedTransport, "streamSettings.finalmask.quicParams".to_owned()),
+                (
+                    CompatibilityWarningId::OutboundFinalMaskChainUnused,
+                    "streamSettings.finalmask.udp".to_owned()
+                ),
+                (
+                    CompatibilityWarningId::UdpHopSockoptIgnored,
+                    "streamSettings.finalmask.udp[0].settings.sockopt".to_owned()
+                ),
+                (
+                    CompatibilityWarningId::QuicParamsUnusedTransport,
+                    "streamSettings.finalmask.quicParams".to_owned()
+                ),
             ]
         );
         // udphop is a client mask: no "client only" warning on an outbound.
@@ -2155,8 +2778,14 @@ mod tests {
     fn current_core_keeps_latest_core_warnings() {
         use CompatibilityWarningId::{QuicParamsUdpHopClientOnly, UdpHopClientOnly};
         let latest = vec![
-            (UdpHopClientOnly, "streamSettings.finalmask.udp[0].type".to_owned()),
-            (QuicParamsUdpHopClientOnly, "streamSettings.finalmask.quicParams.udpHop".to_owned()),
+            (
+                UdpHopClientOnly,
+                "streamSettings.finalmask.udp[0].type".to_owned(),
+            ),
+            (
+                QuicParamsUdpHopClientOnly,
+                "streamSettings.finalmask.quicParams.udpHop".to_owned(),
+            ),
         ];
         assert_eq!(ids_at(XrayCoreVersion::new(26, 9, 30)), latest);
         // Unknown version = current core.
@@ -2171,10 +2800,16 @@ mod tests {
     fn udphop_sockopt_is_still_read_before_6754() {
         let finalmask = &finalmask_inbound()["streamSettings"]["finalmask"];
         let ids = |core| -> Vec<_> {
-            outbound_finalmask_warnings(finalmask, Some(core)).into_iter().map(|w| w.id).collect()
+            outbound_finalmask_warnings(finalmask, Some(core))
+                .into_iter()
+                .map(|w| w.id)
+                .collect()
         };
         use CompatibilityWarningId::{QuicParamsUdpHopIgnored, UdpHopSockoptIgnored};
-        assert_eq!(ids(XrayCoreVersion::new(26, 9, 9)), vec![QuicParamsUdpHopIgnored]);
+        assert_eq!(
+            ids(XrayCoreVersion::new(26, 9, 9)),
+            vec![QuicParamsUdpHopIgnored]
+        );
         assert_eq!(
             ids(XrayCoreVersion::new(26, 9, 30)),
             vec![UdpHopSockoptIgnored, QuicParamsUdpHopIgnored]
@@ -2182,7 +2817,10 @@ mod tests {
         // The inbound side is client-only from the first `udphop` release on.
         assert_eq!(
             ids_at(XrayCoreVersion::new(26, 9, 9))[0],
-            (CompatibilityWarningId::UdpHopClientOnly, "streamSettings.finalmask.udp[0].type".to_owned())
+            (
+                CompatibilityWarningId::UdpHopClientOnly,
+                "streamSettings.finalmask.udp[0].type".to_owned()
+            )
         );
     }
 
@@ -2213,7 +2851,10 @@ mod tests {
             .collect();
         assert_eq!(
             outbound,
-            vec![CompatibilityWarningId::RequiresNewerCore { feature: CoreFeature::UdpHopUdpMask, installed }]
+            vec![CompatibilityWarningId::RequiresNewerCore {
+                feature: CoreFeature::UdpHopUdpMask,
+                installed
+            }]
         );
     }
 
@@ -2231,10 +2872,17 @@ mod tests {
         );
         assert_eq!(found[1].location, "streamSettings.finalmask.udp[0].type");
         // From v26.7.11 on, `xmc` is fine.
-        assert!(ids_at(XrayCoreVersion::new(26, 7, 11)).iter().all(|(id, _)| !matches!(
-            id,
-            CompatibilityWarningId::RequiresNewerCore { feature: CoreFeature::XmcTcpMask, .. }
-        )));
+        assert!(
+            ids_at(XrayCoreVersion::new(26, 7, 11))
+                .iter()
+                .all(|(id, _)| !matches!(
+                    id,
+                    CompatibilityWarningId::RequiresNewerCore {
+                        feature: CoreFeature::XmcTcpMask,
+                        ..
+                    }
+                ))
+        );
     }
 
     /// Roadmap §2.6 stage 2.4: `usernames` → `profiles` (#6487, v26.7.28), both directions.
@@ -2244,19 +2892,34 @@ mod tests {
         let legacy = with(json!({"password": "p", "usernames": ["Notch"]}));
         let profiles = with(json!({"password": "p", "profiles": [{"username": "Notch"}]}));
         let ids = |inbound: &Value, core| -> Vec<_> {
-            inbound_warnings(inbound, core).into_iter().map(|w| (w.id, w.location)).collect()
+            inbound_warnings(inbound, core)
+                .into_iter()
+                .map(|w| (w.id, w.location))
+                .collect()
         };
         let new_core = Some(XrayCoreVersion::new(26, 7, 28));
         let old_core = XrayCoreVersion::new(26, 7, 11);
         let usernames_at = "streamSettings.finalmask.tcp[0].settings.usernames".to_owned();
-        assert_eq!(ids(&legacy, new_core), vec![(CompatibilityWarningId::XmcLegacyUsernames, usernames_at.clone())]);
-        assert_eq!(ids(&legacy, None), vec![(CompatibilityWarningId::XmcLegacyUsernames, usernames_at)]);
+        assert_eq!(
+            ids(&legacy, new_core),
+            vec![(
+                CompatibilityWarningId::XmcLegacyUsernames,
+                usernames_at.clone()
+            )]
+        );
+        assert_eq!(
+            ids(&legacy, None),
+            vec![(CompatibilityWarningId::XmcLegacyUsernames, usernames_at)]
+        );
         assert!(ids(&legacy, Some(old_core)).is_empty());
         assert!(ids(&profiles, new_core).is_empty());
         assert_eq!(
             ids(&profiles, Some(old_core)),
             vec![(
-                CompatibilityWarningId::RequiresNewerCore { feature: CoreFeature::XmcProfilesSchema, installed: old_core },
+                CompatibilityWarningId::RequiresNewerCore {
+                    feature: CoreFeature::XmcProfilesSchema,
+                    installed: old_core
+                },
                 "streamSettings.finalmask.tcp[0].settings.profiles".to_owned()
             )]
         );
@@ -2265,7 +2928,10 @@ mod tests {
         assert_eq!(
             ids(&profiles, Some(ancient)),
             vec![(
-                CompatibilityWarningId::RequiresNewerCore { feature: CoreFeature::XmcTcpMask, installed: ancient },
+                CompatibilityWarningId::RequiresNewerCore {
+                    feature: CoreFeature::XmcTcpMask,
+                    installed: ancient
+                },
                 "streamSettings.finalmask.tcp[0].type".to_owned()
             )]
         );
@@ -2280,25 +2946,49 @@ mod tests {
         let objects = with(json!({"domains": [{"name": "t.example.com", "types": [16]}]}));
         let resolver_objects = with(json!({"domains": [{"names": ["t.example.com"]}],
                                            "resolvers": [{"type": "udp", "settings": {"addr": "1.1.1.1:53"}}]}));
-        let names = with(json!({"domains": [{"names": ["t.example.com"]}], "resolvers": [{"addrs": ["1.1.1.1"]}]}));
+        let names = with(
+            json!({"domains": [{"names": ["t.example.com"]}], "resolvers": [{"addrs": ["1.1.1.1"]}]}),
+        );
         let ids = |inbound: &Value, core| -> Vec<_> {
-            inbound_warnings(inbound, core).into_iter().map(|w| (w.id, w.location)).collect()
+            inbound_warnings(inbound, core)
+                .into_iter()
+                .map(|w| (w.id, w.location))
+                .collect()
         };
         let at = "streamSettings.finalmask.udp[0].settings".to_owned();
         let v26_10_10 = XrayCoreVersion::new(26, 10, 10);
         let v26_9_30 = XrayCoreVersion::new(26, 9, 30);
         let old_core = XrayCoreVersion::new(26, 9, 20);
-        let too_old = |feature, installed| CompatibilityWarningId::RequiresNewerCore { feature, installed };
+        let too_old =
+            |feature, installed| CompatibilityWarningId::RequiresNewerCore { feature, installed };
 
-        assert_eq!(ids(&strings, Some(v26_9_30)), vec![(CompatibilityWarningId::XdnsLegacySchema, at.clone())]);
-        assert_eq!(ids(&strings, None), vec![(CompatibilityWarningId::XdnsLegacySchema, at.clone())]);
+        assert_eq!(
+            ids(&strings, Some(v26_9_30)),
+            vec![(CompatibilityWarningId::XdnsLegacySchema, at.clone())]
+        );
+        assert_eq!(
+            ids(&strings, None),
+            vec![(CompatibilityWarningId::XdnsLegacySchema, at.clone())]
+        );
         assert!(ids(&strings, Some(old_core)).is_empty());
 
         assert!(ids(&objects, Some(v26_9_30)).is_empty());
-        assert_eq!(ids(&objects, Some(v26_10_10)), vec![(CompatibilityWarningId::XdnsV26930Schema, at.clone())]);
-        assert_eq!(ids(&objects, None), vec![(CompatibilityWarningId::XdnsV26930Schema, at.clone())]);
-        assert_eq!(ids(&objects, Some(old_core)), vec![(too_old(CoreFeature::XdnsObjectSchema, old_core), at.clone())]);
-        assert_eq!(CompatibilityWarningId::XdnsV26930Schema.severity(), WarningSeverity::Danger);
+        assert_eq!(
+            ids(&objects, Some(v26_10_10)),
+            vec![(CompatibilityWarningId::XdnsV26930Schema, at.clone())]
+        );
+        assert_eq!(
+            ids(&objects, None),
+            vec![(CompatibilityWarningId::XdnsV26930Schema, at.clone())]
+        );
+        assert_eq!(
+            ids(&objects, Some(old_core)),
+            vec![(too_old(CoreFeature::XdnsObjectSchema, old_core), at.clone())]
+        );
+        assert_eq!(
+            CompatibilityWarningId::XdnsV26930Schema.severity(),
+            WarningSeverity::Danger
+        );
 
         // A half-migrated layer: `names` already, resolvers still v26.9.30.
         assert_eq!(
@@ -2307,19 +2997,31 @@ mod tests {
         );
         assert_eq!(
             ids(&resolver_objects, Some(v26_9_30)),
-            vec![(too_old(CoreFeature::XdnsNamesAddrsSchema, v26_9_30), at.clone())]
+            vec![(
+                too_old(CoreFeature::XdnsNamesAddrsSchema, v26_9_30),
+                at.clone()
+            )]
         );
 
         assert!(ids(&names, Some(v26_10_10)).is_empty());
         assert!(ids(&names, None).is_empty());
-        assert_eq!(ids(&names, Some(v26_9_30)), vec![(too_old(CoreFeature::XdnsNamesAddrsSchema, v26_9_30), at.clone())]);
+        assert_eq!(
+            ids(&names, Some(v26_9_30)),
+            vec![(
+                too_old(CoreFeature::XdnsNamesAddrsSchema, v26_9_30),
+                at.clone()
+            )]
+        );
 
         // Audit v26.10.21 B: DoH resolvers (#7140) need v26.10.17.
         let doh = with(json!({"domains": [{"names": ["t.example.com"]}],
                               "resolvers": [{"addrs": ["https://dns.google/dns-query"], "tlsConfig": {"serverName": "dns.google"}}]}));
         assert_eq!(
             ids(&doh, Some(v26_10_10)),
-            vec![(too_old(CoreFeature::XdnsDohResolver, v26_10_10), format!("{at}.resolvers"))]
+            vec![(
+                too_old(CoreFeature::XdnsDohResolver, v26_10_10),
+                format!("{at}.resolvers")
+            )]
         );
         assert!(ids(&doh, Some(XrayCoreVersion::new(26, 10, 17))).is_empty());
         assert!(ids(&doh, None).is_empty());
@@ -2333,9 +3035,14 @@ mod tests {
             "tcp": [{"type": "filter", "settings": {"blockedSourceIPs": ["10.0.0.0/8"]}}],
             "udp": [{"type": "Filter"}]
         }}});
-        let ids = |found: Vec<CompatibilityWarning>| -> Vec<_> { found.into_iter().map(|w| (w.id, w.location)).collect() };
+        let ids = |found: Vec<CompatibilityWarning>| -> Vec<_> {
+            found.into_iter().map(|w| (w.id, w.location)).collect()
+        };
         let old = XrayCoreVersion::new(26, 10, 17);
-        let too_old = CompatibilityWarningId::RequiresNewerCore { feature: CoreFeature::FinalMaskFilter, installed: old };
+        let too_old = CompatibilityWarningId::RequiresNewerCore {
+            feature: CoreFeature::FinalMaskFilter,
+            installed: old,
+        };
         assert_eq!(
             ids(inbound_warnings(&stream, Some(old))),
             vec![
@@ -2344,10 +3051,18 @@ mod tests {
             ]
         );
         assert!(inbound_warnings(&stream, None).is_empty());
-        let outbound = json!({"protocol": "freedom", "streamSettings": stream["streamSettings"].clone()});
-        let found = ids(outbound_warnings(&outbound, Some(XrayCoreVersion::new(26, 10, 21))));
+        let outbound =
+            json!({"protocol": "freedom", "streamSettings": stream["streamSettings"].clone()});
+        let found = ids(outbound_warnings(
+            &outbound,
+            Some(XrayCoreVersion::new(26, 10, 21)),
+        ));
         assert_eq!(found.len(), 2, "{found:?}");
-        assert!(found.iter().all(|(id, _)| *id == CompatibilityWarningId::FinalMaskFilterServerOnly));
+        assert!(
+            found
+                .iter()
+                .all(|(id, _)| *id == CompatibilityWarningId::FinalMaskFilterServerOnly)
+        );
     }
 
     /// Roadmap §2.6 stage 1.4: `noise` `type: "exp"` (#6862) needs v26.9.30.
@@ -2358,10 +3073,16 @@ mod tests {
         ]}}]}}});
         let found = inbound_warnings(&inbound, Some(XrayCoreVersion::new(26, 9, 9)));
         assert_eq!(found.len(), 1);
-        assert_eq!(found[0].location, "streamSettings.finalmask.udp[0].settings.noise[1].type");
+        assert_eq!(
+            found[0].location,
+            "streamSettings.finalmask.udp[0].settings.noise[1].type"
+        );
         assert!(matches!(
             found[0].id,
-            CompatibilityWarningId::RequiresNewerCore { feature: CoreFeature::NoiseExpPacket, .. }
+            CompatibilityWarningId::RequiresNewerCore {
+                feature: CoreFeature::NoiseExpPacket,
+                ..
+            }
         ));
         assert!(inbound_warnings(&inbound, Some(XrayCoreVersion::new(26, 9, 30))).is_empty());
         assert!(inbound_warnings(&inbound, None).is_empty());
@@ -2370,8 +3091,17 @@ mod tests {
         let scripted = json!({"streamSettings": {"finalmask": {"udp": [{"type": "noise", "settings": {"script": "/etc/xray/noise.lua"}}]}}});
         let found = inbound_warnings(&scripted, Some(XrayCoreVersion::new(26, 10, 10)));
         assert_eq!(found.len(), 1);
-        assert_eq!(found[0].location, "streamSettings.finalmask.udp[0].settings.script");
-        assert!(matches!(found[0].id, CompatibilityWarningId::RequiresNewerCore { feature: CoreFeature::NoiseLuaScript, .. }));
+        assert_eq!(
+            found[0].location,
+            "streamSettings.finalmask.udp[0].settings.script"
+        );
+        assert!(matches!(
+            found[0].id,
+            CompatibilityWarningId::RequiresNewerCore {
+                feature: CoreFeature::NoiseLuaScript,
+                ..
+            }
+        ));
         assert!(inbound_warnings(&scripted, Some(XrayCoreVersion::new(26, 10, 17))).is_empty());
     }
 
@@ -2384,7 +3114,10 @@ mod tests {
         };
         assert_eq!(
             with_warning_suffix("Saved.", &[warning.clone(), warning]),
-            format!("Saved. Warnings: x: {m}; x: {m}", m = CompatibilityWarningId::QuicParamsUdpHopIgnored.message())
+            format!(
+                "Saved. Warnings: x: {m}; x: {m}",
+                m = CompatibilityWarningId::QuicParamsUdpHopIgnored.message()
+            )
         );
     }
 }

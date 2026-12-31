@@ -57,9 +57,7 @@ where
                 detail = %crate::logging::redact::sanitize_detail(error.message().as_str()),
                 "Xray routing settings validation failed"
             );
-            return RoutingSettingsMutationOutcome {
-                result: Err(error),
-            };
+            return RoutingSettingsMutationOutcome { result: Err(error) };
         }
     };
 
@@ -100,9 +98,7 @@ where
                 result: Ok(RoutingSettingsMutationSuccess { editable }),
             }
         }
-        Err(error) => RoutingSettingsMutationOutcome {
-            result: Err(error),
-        },
+        Err(error) => RoutingSettingsMutationOutcome { result: Err(error) },
     }
 }
 

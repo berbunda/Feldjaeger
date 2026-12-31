@@ -13,8 +13,8 @@ use super::parse::parse_generated_xray_outbound;
 use super::registration::WarpRegistrationService;
 use super::remote::{chmod, join_path, remote_path_is_file, run_remote};
 use super::types::{
-    WarpCredentials, WarpOwnershipRecord, GENERATED_XRAY_FILE_NAME, MANAGED_WARP_DIR,
-    OWNERSHIP_FILE_NAME,
+    GENERATED_XRAY_FILE_NAME, MANAGED_WARP_DIR, OWNERSHIP_FILE_NAME, WarpCredentials,
+    WarpOwnershipRecord,
 };
 use crate::logging::redact::sanitize_detail;
 
@@ -79,7 +79,10 @@ impl WarpConfigurationService {
                 "WARP outbound generation command failed"
             );
             let detail = if stderr.is_empty() {
-                format!("wgcf-cli generate --xray exited with code {}", result.exit_code)
+                format!(
+                    "wgcf-cli generate --xray exited with code {}",
+                    result.exit_code
+                )
             } else {
                 format!(
                     "wgcf-cli generate --xray exited with code {}: {stderr}",
@@ -98,7 +101,10 @@ impl WarpConfigurationService {
         }
 
         let bytes = session.read_file(&outbound_path).await.map_err(|error| {
-            WarpError::new(WarpErrorKind::GeneratedConfigurationMissing, sanitize_detail(error.message()))
+            WarpError::new(
+                WarpErrorKind::GeneratedConfigurationMissing,
+                sanitize_detail(error.message()),
+            )
         })?;
         let credentials = parse_generated_xray_outbound(&bytes)?;
 
@@ -117,7 +123,10 @@ impl WarpConfigurationService {
         }
 
         let bytes = session.read_file(&path).await.map_err(|error| {
-            WarpError::new(WarpErrorKind::RemoteWriteFailed, sanitize_detail(error.message()))
+            WarpError::new(
+                WarpErrorKind::RemoteWriteFailed,
+                sanitize_detail(error.message()),
+            )
         })?;
         let record: WarpOwnershipRecord = serde_json::from_slice(&bytes).map_err(|_| {
             WarpError::new(
@@ -136,12 +145,21 @@ impl WarpConfigurationService {
     ) -> WarpResult<()> {
         let path = Self::ownership_path()?;
         let bytes = serde_json::to_vec_pretty(record).map_err(|_| {
-            WarpError::new(WarpErrorKind::RemoteWriteFailed, "failed to serialize ownership marker")
+            WarpError::new(
+                WarpErrorKind::RemoteWriteFailed,
+                "failed to serialize ownership marker",
+            )
         })?;
 
-        session.write_file_atomic(&path, &bytes).await.map_err(|error| {
-            WarpError::new(WarpErrorKind::RemoteWriteFailed, sanitize_detail(error.message()))
-        })?;
+        session
+            .write_file_atomic(&path, &bytes)
+            .await
+            .map_err(|error| {
+                WarpError::new(
+                    WarpErrorKind::RemoteWriteFailed,
+                    sanitize_detail(error.message()),
+                )
+            })?;
         if let Err(error) = chmod(session, "644", path.as_str()).await {
             warn!(
                 target: "xray",
@@ -157,11 +175,17 @@ impl WarpConfigurationService {
     /// Removes the generated Xray outbound file only (`wgcf.xray.json`).
     ///
     /// Never touches the registration file or the ownership marker.
-    pub async fn remove_generated_files<S: SshSession + Sync>(&self, session: &S) -> WarpResult<()> {
+    pub async fn remove_generated_files<S: SshSession + Sync>(
+        &self,
+        session: &S,
+    ) -> WarpResult<()> {
         let path = Self::generated_outbound_path()?;
         if remote_path_is_file(session, path.as_str()).await? {
             session.remove_file(&path).await.map_err(|error| {
-                WarpError::new(WarpErrorKind::RemoteWriteFailed, sanitize_detail(error.message()))
+                WarpError::new(
+                    WarpErrorKind::RemoteWriteFailed,
+                    sanitize_detail(error.message()),
+                )
             })?;
         }
         Ok(())

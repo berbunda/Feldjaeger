@@ -74,9 +74,7 @@ impl XrayLifecycleOperation {
                 }
                 _ => format!("Update Xray ({channel_label})?"),
             },
-            Self::Remove => {
-                "Remove Xray?\nConfiguration files will be preserved.".to_owned()
-            }
+            Self::Remove => "Remove Xray?\nConfiguration files will be preserved.".to_owned(),
         }
     }
 }
@@ -175,6 +173,10 @@ pub struct XrayManagementPageModel {
 /// Snapshot of discovery data required by the lifecycle worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LifecycleDiscoverySnapshot {
+    /// Exact before/after roots reviewed by the operator.
+    pub(crate) migration: Option<crate::xray::config::year_end::Migration>,
+    /// Release pinned when the update was confirmed.
+    pub target_version: Option<String>,
     /// Whether Xray is already installed (Succeeded discovery).
     pub installed: bool,
     /// Init system from discovery (Succeeded or NotFound).
@@ -249,16 +251,20 @@ where
     let result = match operation {
         XrayLifecycleOperation::Install => {
             installer
-                .install(
-                    &session,
-                    snapshot.init_system,
-                    snapshot.installed,
-                    channel,
-                )
+                .install(&session, snapshot.init_system, snapshot.installed, channel)
                 .await
         }
         XrayLifecycleOperation::Update => match &snapshot.installation {
-            Some(installation) => installer.update(&session, installation, channel).await,
+            Some(installation) => {
+                installer
+                    .update_reviewed(
+                        &session,
+                        installation,
+                        snapshot.target_version.as_deref().unwrap_or_default(),
+                        snapshot.migration.as_ref(),
+                    )
+                    .await
+            }
             None => Err(InstallerError::new(
                 InstallerErrorKind::CommandFailed,
                 "Xray is not installed.",
@@ -354,10 +360,9 @@ where
 /// Maps an installer error to a short user-facing Status Bar message.
 pub fn user_facing_installer_error(error: &InstallerError) -> String {
     match error.kind() {
-        InstallerErrorKind::SshConnectionFailed => {
-            user_message_see_log("SSH connection failed.")
-        }
+        InstallerErrorKind::SshConnectionFailed => user_message_see_log("SSH connection failed."),
         InstallerErrorKind::DownloadFailed => user_message_see_log("Download failed."),
+        InstallerErrorKind::CandidateFailed => error.detail().to_owned(),
         InstallerErrorKind::VerificationFailed => user_message_see_log("Verification failed."),
         InstallerErrorKind::PermissionDenied => user_message_see_log("Permission denied."),
         InstallerErrorKind::ServiceCreationFailed => {
@@ -453,30 +458,30 @@ pub fn build_xray_management_page_model(
                 version_check_busy,
             }
         }
-        DiscoveryState::Idle
-        | DiscoveryState::Discovering
-        | DiscoveryState::Failed { .. } => XrayManagementPageModel {
-            status: InstallationStatus::Unknown,
-            current_version: None,
-            channel,
-            available_stable: available.stable.clone(),
-            available_beta: available.beta.clone(),
-            available_version: selected_tag,
-            stable_error: available.stable_error.clone(),
-            beta_error: available.beta_error.clone(),
-            binary_path: None,
-            service_name: None,
-            config_path: None,
-            init_system: None,
-            can_install: false,
-            can_update: false,
-            can_remove: false,
-            can_check_version: false,
-            blocked_reason: Some("Run discovery on the Connection page first."),
-            channel_hint: None,
-            lifecycle: lifecycle.clone(),
-            version_check_busy,
-        },
+        DiscoveryState::Idle | DiscoveryState::Discovering | DiscoveryState::Failed { .. } => {
+            XrayManagementPageModel {
+                status: InstallationStatus::Unknown,
+                current_version: None,
+                channel,
+                available_stable: available.stable.clone(),
+                available_beta: available.beta.clone(),
+                available_version: selected_tag,
+                stable_error: available.stable_error.clone(),
+                beta_error: available.beta_error.clone(),
+                binary_path: None,
+                service_name: None,
+                config_path: None,
+                init_system: None,
+                can_install: false,
+                can_update: false,
+                can_remove: false,
+                can_check_version: false,
+                blocked_reason: Some("Run discovery on the Connection page first."),
+                channel_hint: None,
+                lifecycle: lifecycle.clone(),
+                version_check_busy,
+            }
+        }
     }
 }
 
@@ -507,10 +512,7 @@ fn channel_action_gate(
 
     match current {
         Some(cur) if version_gt(tag, cur) => (true, None),
-        Some(_) => (
-            false,
-            Some("Already on latest/newer for this channel."),
-        ),
+        Some(_) => (false, Some("Already on latest/newer for this channel.")),
         None => (true, None),
     }
 }
@@ -521,11 +523,15 @@ pub fn lifecycle_snapshot_from_discovery(
 ) -> Option<LifecycleDiscoverySnapshot> {
     match discovery {
         DiscoveryState::Succeeded(installation) => Some(LifecycleDiscoverySnapshot {
+            target_version: None,
+            migration: None,
             installed: true,
             init_system: installation.init_system,
             installation: Some(installation.clone()),
         }),
         DiscoveryState::NotFound { init_system, .. } => Some(LifecycleDiscoverySnapshot {
+            target_version: None,
+            migration: None,
             installed: false,
             init_system: *init_system,
             installation: None,
@@ -568,8 +574,7 @@ mod tests {
 
     #[test]
     fn page_model_blocks_install_when_installed() {
-        let discovery =
-            DiscoveryState::Succeeded(sample_installation(InitSystemKind::Systemd));
+        let discovery = DiscoveryState::Succeeded(sample_installation(InitSystemKind::Systemd));
         let available = versions(Some("26.3.31"), None);
         let model = build_xray_management_page_model(
             &discovery,
@@ -581,16 +586,12 @@ mod tests {
         assert!(!model.can_install);
         assert!(model.can_update);
         assert!(model.can_remove);
-        assert_eq!(
-            model.blocked_reason,
-            Some("Xray is already installed.")
-        );
+        assert_eq!(model.blocked_reason, Some("Xray is already installed."));
     }
 
     #[test]
     fn page_model_update_requires_newer_tag() {
-        let discovery =
-            DiscoveryState::Succeeded(sample_installation(InitSystemKind::Systemd));
+        let discovery = DiscoveryState::Succeeded(sample_installation(InitSystemKind::Systemd));
         let available = versions(Some("26.3.27"), None);
         let model = build_xray_management_page_model(
             &discovery,

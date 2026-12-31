@@ -56,6 +56,10 @@ pub enum GeoDataErrorKind {
     VerificationFailed,
     /// Remote user lacks permission for a required read/write/exec.
     PermissionDenied,
+    /// sudo prompted for a password before installation.
+    SudoPasswordRequired,
+    /// sudo prompted again after one password submission.
+    SudoPasswordRejected,
     /// Backing up an existing live database before replace failed.
     BackupFailed,
     /// A required database file is missing on the remote host.
@@ -80,6 +84,8 @@ impl GeoDataErrorKind {
             Self::DownloadFailed => "Download failed",
             Self::VerificationFailed => "Verification failed",
             Self::PermissionDenied => "Permission denied",
+            Self::SudoPasswordRequired => "Sudo password required",
+            Self::SudoPasswordRejected => "Sudo password rejected",
             Self::BackupFailed => "Backup failed",
             Self::DatabaseMissing => "Database missing",
             Self::UnsupportedInstallation => "Unsupported installation",
@@ -239,11 +245,33 @@ impl GeoDataManager {
         session: &S,
         hints: &GeoDataResolveHints,
     ) -> GeoDataResult<GeoDataSummary> {
+        self.update_with_options(session, hints, false, None).await
+    }
+
+    /// Only explicit user selection may elevate the final installation step.
+    pub(crate) async fn update_with_options<S: SshSession + Sync>(
+        &self,
+        session: &S,
+        hints: &GeoDataResolveHints,
+        sudo: bool,
+        password: Option<&str>,
+    ) -> GeoDataResult<GeoDataSummary> {
         info!(target: "xray", "GeoData update started");
 
         let asset_dir = self.resolve_asset_dir(session, hints).await?;
 
-        match self.run_update(session, &asset_dir).await {
+        let directory = asset_dir.as_str().trim_end_matches('/');
+        let result = if DEFAULT_ASSET_DIR_CANDIDATES.contains(&directory) {
+            install_standard_assets(session, directory, sudo, password).await
+        } else if sudo {
+            Err(GeoDataError::new(
+                GeoDataErrorKind::UnsupportedInstallation,
+                "sudo is limited to /usr/local/share/xray and /usr/share/xray",
+            ))
+        } else {
+            self.run_update(session, &asset_dir).await
+        };
+        match result {
             Ok(()) => {
                 info!(target: "xray", "GeoData updated successfully");
                 let mut summary = self.discover(session, hints).await?;
@@ -269,7 +297,10 @@ impl GeoDataManager {
         let mut plans: Vec<DatabasePlan> = Vec::with_capacity(DATABASE_NAMES.len());
 
         for name in DATABASE_NAMES {
-            if let Err(error) = self.download_and_verify(session, asset_dir, name, &mut plans).await {
+            if let Err(error) = self
+                .download_and_verify(session, asset_dir, name, &mut plans)
+                .await
+            {
                 cleanup_temp_files(session, &plans).await;
                 return Err(error);
             }
@@ -376,7 +407,9 @@ impl GeoDataManager {
         }
 
         if let Some(service_name) = &hints.service_name
-            && let Some(dir) = self.query_environment_asset_dir(session, service_name).await?
+            && let Some(dir) = self
+                .query_environment_asset_dir(session, service_name)
+                .await?
             && let Ok(path) = RemotePath::new(dir)
             && remote_path_is_dir(session, path.as_str()).await?
         {
@@ -401,7 +434,9 @@ impl GeoDataManager {
         for candidate in &candidates {
             let geoip = format!("{}/geoip.dat", candidate.trim_end_matches('/'));
             let geosite = format!("{}/geosite.dat", candidate.trim_end_matches('/'));
-            if remote_path_is_file(session, &geoip).await? || remote_path_is_file(session, &geosite).await? {
+            if remote_path_is_file(session, &geoip).await?
+                || remote_path_is_file(session, &geosite).await?
+            {
                 return RemotePath::new(candidate.clone()).map_err(|error| {
                     GeoDataError::new(GeoDataErrorKind::CommandFailed, error.message())
                 });
@@ -412,13 +447,15 @@ impl GeoDataManager {
             && let Some(parent) = parent_dir_str(binary.as_str())
             && remote_path_is_dir(session, parent).await?
         {
-            return RemotePath::new(parent.to_owned())
-                .map_err(|error| GeoDataError::new(GeoDataErrorKind::CommandFailed, error.message()));
+            return RemotePath::new(parent.to_owned()).map_err(|error| {
+                GeoDataError::new(GeoDataErrorKind::CommandFailed, error.message())
+            });
         }
 
         if remote_path_is_dir(session, DEFAULT_ASSET_DIR).await? {
-            return RemotePath::new(DEFAULT_ASSET_DIR)
-                .map_err(|error| GeoDataError::new(GeoDataErrorKind::CommandFailed, error.message()));
+            return RemotePath::new(DEFAULT_ASSET_DIR).map_err(|error| {
+                GeoDataError::new(GeoDataErrorKind::CommandFailed, error.message())
+            });
         }
 
         Err(GeoDataError::new(
@@ -503,6 +540,93 @@ async fn probe_database<S: SshSession + Sync>(
     })
 }
 
+async fn install_standard_assets<S: SshSession + Sync>(
+    session: &S,
+    directory: &str,
+    sudo: bool,
+    password: Option<&str>,
+) -> GeoDataResult<()> {
+    use GeoDataErrorKind::*;
+    info!(target: "xray", sudo, "Staging both GeoData downloads on the server");
+    let mode = match (sudo, password) {
+        (false, _) => "direct",
+        (true, None) => "sudo",
+        (true, Some(_)) => "password",
+    };
+    let command = RemoteCommand::new(
+        "/usr/bin/python3",
+        vec![
+            "-I".into(),
+            "-c".into(),
+            include_str!("geodata/download.py").into(),
+            include_str!("geodata/install.py").into(),
+            directory.into(),
+            mode.into(),
+            GEOIP_URL.into(),
+            GEOSITE_URL.into(),
+        ],
+    )
+    .map_err(classify_exec_error)?;
+    let result = if let (true, Some(password)) = (sudo, password) {
+        if password.is_empty() || password.len() >= 4096 || password.contains(['\n', '\r', '\0']) {
+            return Err(GeoDataError::new(
+                SudoPasswordRequired,
+                "Enter a single-line password",
+            ));
+        }
+        let mut input = password.as_bytes().to_vec();
+        input.push(b'\n');
+        let response = session.exec_with_stdin(&command, &input).await;
+        input.fill(0);
+        response
+    } else {
+        session.exec(&command).await
+    }
+    .map_err(classify_exec_error)?;
+    let (kind, message) = match result.exit_code {
+        0 => return Ok(()),
+        20 => (
+            DownloadFailed,
+            "Check curl and HTTPS access to the release files",
+        ),
+        21 => (
+            VerificationFailed,
+            "Empty, incomplete or oversized GeoData download",
+        ),
+        22 => (UnsupportedInstallation, "Unsafe GeoData path or file type"),
+        23 => (
+            PermissionDenied,
+            "Cannot preserve GeoData ownership or write files. Use sudo or connect as root",
+        ),
+        24 => (BackupFailed, "Failed to prepare GeoData files and backups"),
+        25 => (ReplaceFailed, "Could not commit both GeoData files"),
+        26 => (
+            RollbackFailed,
+            "Check both databases and their .feldjaeger.prev backups",
+        ),
+        27 => (CommandFailed, "Cannot lock or access the GeoData directory"),
+        28 => (SudoPasswordRequired, "Enter the sudo password to continue"),
+        29 => (
+            SudoPasswordRejected,
+            "Check the sudo password and try again",
+        ),
+        30 => (CommandFailed, "Cannot start /usr/bin/sudo"),
+        126 | 127 => (
+            CommandFailed,
+            "GeoData installation requires /usr/bin/python3",
+        ),
+        1 if sudo => (
+            PermissionDenied,
+            "Check sudo permissions and server authentication policy",
+        ),
+        _ => (
+            CommandFailed,
+            "Check Python 3, curl and temporary storage on the server",
+        ),
+    };
+    Err(GeoDataError::new(kind, message))
+}
+
 async fn download_file<S: SshSession + Sync>(
     session: &S,
     temp_path: &RemotePath,
@@ -547,7 +671,10 @@ async fn verify_download<S: SshSession + Sync>(
     }
 
     let bytes = session.read_file(temp_path).await.map_err(|error| {
-        GeoDataError::new(GeoDataErrorKind::VerificationFailed, sanitize_detail(error.message()))
+        GeoDataError::new(
+            GeoDataErrorKind::VerificationFailed,
+            sanitize_detail(error.message()),
+        )
     })?;
 
     if bytes.is_empty() {
@@ -566,14 +693,20 @@ async fn backup_live_file<S: SshSession + Sync>(
     backup_path: &RemotePath,
 ) -> GeoDataResult<()> {
     let contents = session.read_file(live_path).await.map_err(|error| {
-        GeoDataError::new(GeoDataErrorKind::BackupFailed, sanitize_detail(error.message()))
+        GeoDataError::new(
+            GeoDataErrorKind::BackupFailed,
+            sanitize_detail(error.message()),
+        )
     })?;
 
     session
         .write_file(backup_path, &contents)
         .await
         .map_err(|error| {
-            GeoDataError::new(GeoDataErrorKind::BackupFailed, sanitize_detail(error.message()))
+            GeoDataError::new(
+                GeoDataErrorKind::BackupFailed,
+                sanitize_detail(error.message()),
+            )
         })
 }
 
@@ -584,19 +717,34 @@ async fn rollback<S: SshSession + Sync>(session: &S, plans: &[DatabasePlan]) -> 
         }
 
         if plan.had_existing && plan.backed_up {
-            let contents = session.read_file(&plan.backup_path).await.map_err(|error| {
-                GeoDataError::new(GeoDataErrorKind::RollbackFailed, sanitize_detail(error.message()))
-            })?;
+            let contents = session
+                .read_file(&plan.backup_path)
+                .await
+                .map_err(|error| {
+                    GeoDataError::new(
+                        GeoDataErrorKind::RollbackFailed,
+                        sanitize_detail(error.message()),
+                    )
+                })?;
             session
                 .write_file_atomic(&plan.live_path, &contents)
                 .await
                 .map_err(|error| {
-                    GeoDataError::new(GeoDataErrorKind::RollbackFailed, sanitize_detail(error.message()))
+                    GeoDataError::new(
+                        GeoDataErrorKind::RollbackFailed,
+                        sanitize_detail(error.message()),
+                    )
                 })?;
         } else if !plan.had_existing {
-            session.remove_file(&plan.live_path).await.map_err(|error| {
-                GeoDataError::new(GeoDataErrorKind::RollbackFailed, sanitize_detail(error.message()))
-            })?;
+            session
+                .remove_file(&plan.live_path)
+                .await
+                .map_err(|error| {
+                    GeoDataError::new(
+                        GeoDataErrorKind::RollbackFailed,
+                        sanitize_detail(error.message()),
+                    )
+                })?;
         }
     }
 
@@ -687,7 +835,8 @@ fn url_for(name: &str) -> &'static str {
 fn join_asset_path(dir: &RemotePath, file_name: &str) -> GeoDataResult<RemotePath> {
     let dir_str = dir.as_str().trim_end_matches('/');
     let joined = format!("{dir_str}/{file_name}");
-    RemotePath::new(joined).map_err(|error| GeoDataError::new(GeoDataErrorKind::CommandFailed, error.message()))
+    RemotePath::new(joined)
+        .map_err(|error| GeoDataError::new(GeoDataErrorKind::CommandFailed, error.message()))
 }
 
 fn parent_dir_str(path: &str) -> Option<&str> {
@@ -703,9 +852,11 @@ fn parent_dir_str(path: &str) -> Option<&str> {
 }
 
 fn format_mtime_date(modified_unix: u64) -> Option<String> {
-    let secs = i64::try_from(modified_unix).ok()?;
-    let datetime = chrono::DateTime::from_timestamp(secs, 0)?;
-    Some(datetime.format("%Y-%m-%d").to_string())
+    Some(
+        crate::timestamps::utc_from_unix(modified_unix)?
+            .date()
+            .to_string(),
+    )
 }
 
 /// Parses a GeoData asset directory from `systemctl show --property=Environment`
@@ -725,7 +876,9 @@ pub fn parse_asset_dir_from_environment(stdout: &str) -> Option<String> {
 fn find_asset_dir_in_tokens(line: &str) -> Option<String> {
     for token in split_whitespace_respecting_quotes(line) {
         let (key, value) = token.split_once('=')?;
-        if key.eq_ignore_ascii_case("XRAY_LOCATION_ASSET") || key.eq_ignore_ascii_case("xray.location.asset") {
+        if key.eq_ignore_ascii_case("XRAY_LOCATION_ASSET")
+            || key.eq_ignore_ascii_case("xray.location.asset")
+        {
             let value = value.trim_matches('"');
             if !value.is_empty() {
                 return Some(value.to_owned());
@@ -803,7 +956,10 @@ mod tests {
         /// any invocation of that program, useful when arguments contain a
         /// randomly generated temp path).
         fn with_exec_error(self, key: impl Into<String>, message: impl Into<String>) -> Self {
-            self.exec_errors.lock().unwrap().insert(key.into(), message.into());
+            self.exec_errors
+                .lock()
+                .unwrap()
+                .insert(key.into(), message.into());
             self
         }
 
@@ -854,7 +1010,10 @@ mod tests {
             path: &RemotePath,
             contents: &[u8],
         ) -> impl Future<Output = SshResult<()>> + Send {
-            self.write_calls.lock().unwrap().push(path.as_str().to_owned());
+            self.write_calls
+                .lock()
+                .unwrap()
+                .push(path.as_str().to_owned());
             self.files
                 .lock()
                 .unwrap()
@@ -891,10 +1050,7 @@ mod tests {
             future::ready(Ok(()))
         }
 
-        fn path_is_file(
-            &self,
-            path: &RemotePath,
-        ) -> impl Future<Output = SshResult<bool>> + Send {
+        fn path_is_file(&self, path: &RemotePath) -> impl Future<Output = SshResult<bool>> + Send {
             let is_file = self.files.lock().unwrap().contains_key(path.as_str());
             future::ready(Ok(is_file))
         }
@@ -927,14 +1083,15 @@ mod tests {
             future::ready(Ok(result))
         }
 
-    fn exec_with_stdin(
-        &self,
-        command: &feldjaeger_ssh::RemoteCommand,
-        stdin: &[u8],
-    ) -> impl Future<Output = feldjaeger_ssh::SshResult<feldjaeger_ssh::ExecResult>> + Send {
-        let _ = stdin;
-        self.exec(command)
-    }
+        fn exec_with_stdin(
+            &self,
+            command: &feldjaeger_ssh::RemoteCommand,
+            stdin: &[u8],
+        ) -> impl Future<Output = feldjaeger_ssh::SshResult<feldjaeger_ssh::ExecResult>> + Send
+        {
+            let _ = stdin;
+            self.exec(command)
+        }
 
         fn disconnect(self) -> impl Future<Output = SshResult<()>> + Send {
             future::ready(Ok(()))
@@ -958,8 +1115,18 @@ mod tests {
                 let files = session.files.lock().unwrap();
                 match files.get(path) {
                     Some(bytes) => {
-                        let mtime = session.mtimes.lock().unwrap().get(path).copied().unwrap_or(0);
-                        ExecResult::new(format!("{} {mtime}", bytes.len()).into_bytes(), Vec::new(), 0)
+                        let mtime = session
+                            .mtimes
+                            .lock()
+                            .unwrap()
+                            .get(path)
+                            .copied()
+                            .unwrap_or(0);
+                        ExecResult::new(
+                            format!("{} {mtime}", bytes.len()).into_bytes(),
+                            Vec::new(),
+                            0,
+                        )
                     }
                     None => ExecResult::new(Vec::new(), b"no such file".to_vec(), 1),
                 }
@@ -985,8 +1152,13 @@ mod tests {
                     .insert(out_path.to_owned(), payload);
                 ExecResult::new(Vec::new(), Vec::new(), 0)
             }
+            "/usr/bin/python3" => ExecResult::new(Vec::new(), Vec::new(), 0),
             "systemctl" => ExecResult::new(Vec::new(), Vec::new(), 1),
-            _ => ExecResult::new(Vec::new(), format!("no mock for {}", command.program()).into_bytes(), 1),
+            _ => ExecResult::new(
+                Vec::new(),
+                format!("no mock for {}", command.program()).into_bytes(),
+                1,
+            ),
         }
     }
 
@@ -1005,6 +1177,58 @@ mod tests {
             binary_path: Some(RemotePath::new("/usr/local/bin/xray").unwrap()),
             service_name: Some("xray.service".to_owned()),
         }
+    }
+
+    // ---- standard GeoData installer -----------------------------------
+
+    #[tokio::test]
+    async fn standard_install_only_uses_sudo_when_requested() {
+        for sudo in [false, true] {
+            let session = MockSession::new()
+                .with_file("/usr/local/share/xray/geoip.dat", b"existing".to_vec());
+            GeoDataManager::new()
+                .update_with_options(&session, &hints_with_binary(), sudo, None)
+                .await
+                .unwrap();
+            let calls = session.exec_calls.lock().unwrap();
+            let command = calls
+                .iter()
+                .find(|c| c.program() == "/usr/bin/python3")
+                .unwrap();
+            assert_eq!(command.args()[4], DEFAULT_ASSET_DIR);
+            assert_eq!(command.args()[5], if sudo { "sudo" } else { "direct" });
+            assert_eq!(&command.args()[6..], &[GEOIP_URL, GEOSITE_URL]);
+            assert!(session.write_calls().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn sudo_secret_never_enters_command_arguments() {
+        let session = MockSession::new();
+        install_standard_assets(&session, DEFAULT_ASSET_DIR, true, Some("secret-test-value"))
+            .await
+            .unwrap();
+        let commands = session.exec_calls.lock().unwrap();
+        assert_eq!(commands[0].args()[5], "password");
+        assert!(!format!("{commands:?}").contains("secret-test-value"));
+    }
+
+    #[tokio::test]
+    async fn sudo_rejects_nonstandard_directory_before_download() {
+        let session = MockSession::new().with_dir("/usr/local/bin");
+        let error = GeoDataManager::new()
+            .update_with_options(&session, &hints_with_binary(), true, None)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), GeoDataErrorKind::UnsupportedInstallation);
+        assert!(
+            session
+                .exec_calls
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|c| { !matches!(c.program(), "curl" | "/usr/bin/python3" | "sudo") })
+        );
     }
 
     // ---- discover -----------------------------------------------------
@@ -1037,8 +1261,16 @@ mod tests {
             .await
             .expect("discover should succeed");
 
-        let geoip = summary.databases.iter().find(|d| d.name == "geoip.dat").unwrap();
-        let geosite = summary.databases.iter().find(|d| d.name == "geosite.dat").unwrap();
+        let geoip = summary
+            .databases
+            .iter()
+            .find(|d| d.name == "geoip.dat")
+            .unwrap();
+        let geosite = summary
+            .databases
+            .iter()
+            .find(|d| d.name == "geosite.dat")
+            .unwrap();
         assert!(geoip.installed);
         assert_eq!(geoip.size_bytes, Some(11));
         assert_eq!(geoip.version.as_deref(), Some("2023-11-14"));
@@ -1058,8 +1290,16 @@ mod tests {
             .await
             .expect("discover should succeed");
 
-        let geoip = summary.databases.iter().find(|d| d.name == "geoip.dat").unwrap();
-        let geosite = summary.databases.iter().find(|d| d.name == "geosite.dat").unwrap();
+        let geoip = summary
+            .databases
+            .iter()
+            .find(|d| d.name == "geoip.dat")
+            .unwrap();
+        let geosite = summary
+            .databases
+            .iter()
+            .find(|d| d.name == "geosite.dat")
+            .unwrap();
         assert!(!geoip.installed);
         assert!(geosite.installed);
         assert_eq!(geosite.size_bytes, Some(13));
@@ -1071,7 +1311,10 @@ mod tests {
             .with_dir("/usr/local/bin")
             .with_file("/usr/local/bin/geoip.dat", b"geoip-bytes".to_vec())
             .with_mtime("/usr/local/bin/geoip.dat", 1_700_000_000)
-            .with_file("/usr/local/bin/geosite.dat", b"geosite-bytes-longer".to_vec())
+            .with_file(
+                "/usr/local/bin/geosite.dat",
+                b"geosite-bytes-longer".to_vec(),
+            )
             .with_mtime("/usr/local/bin/geosite.dat", 1_700_086_400);
         let manager = GeoDataManager::new();
         let summary = manager
@@ -1100,17 +1343,20 @@ mod tests {
             .expect("first discover should succeed");
         assert!(first.databases.iter().all(|d| !d.installed));
 
-        session
-            .files
-            .lock()
-            .unwrap()
-            .insert("/usr/local/bin/geoip.dat".to_owned(), b"now-present".to_vec());
+        session.files.lock().unwrap().insert(
+            "/usr/local/bin/geoip.dat".to_owned(),
+            b"now-present".to_vec(),
+        );
 
         let second = manager
             .discover(&session, &hints_with_binary())
             .await
             .expect("second discover should succeed");
-        let geoip = second.databases.iter().find(|d| d.name == "geoip.dat").unwrap();
+        let geoip = second
+            .databases
+            .iter()
+            .find(|d| d.name == "geoip.dat")
+            .unwrap();
         assert!(geoip.installed);
     }
 
@@ -1118,12 +1364,14 @@ mod tests {
 
     #[tokio::test]
     async fn resolve_uses_systemd_environment_asset_dir() {
-        let session = MockSession::new()
-            .with_dir("/opt/xray-assets")
-            .with_exec(
-                "systemctl show --property=Environment --value -- xray.service",
-                ExecResult::new(b"XRAY_LOCATION_ASSET=/opt/xray-assets\n".to_vec(), Vec::new(), 0),
-            );
+        let session = MockSession::new().with_dir("/opt/xray-assets").with_exec(
+            "systemctl show --property=Environment --value -- xray.service",
+            ExecResult::new(
+                b"XRAY_LOCATION_ASSET=/opt/xray-assets\n".to_vec(),
+                Vec::new(),
+                0,
+            ),
+        );
         let manager = GeoDataManager::new();
         let summary = manager
             .discover(&session, &hints_with_binary())
@@ -1149,13 +1397,15 @@ mod tests {
 
     #[test]
     fn parse_asset_dir_from_environment_finds_xray_location_asset() {
-        let dir = parse_asset_dir_from_environment("XRAY_LOCATION_ASSET=/usr/local/share/xray OTHER=1\n");
+        let dir =
+            parse_asset_dir_from_environment("XRAY_LOCATION_ASSET=/usr/local/share/xray OTHER=1\n");
         assert_eq!(dir, Some("/usr/local/share/xray".to_owned()));
     }
 
     #[test]
     fn parse_asset_dir_from_environment_handles_property_prefix_and_dotted_key() {
-        let dir = parse_asset_dir_from_environment("Environment=xray.location.asset=/srv/xray-geo\n");
+        let dir =
+            parse_asset_dir_from_environment("Environment=xray.location.asset=/srv/xray-geo\n");
         assert_eq!(dir, Some("/srv/xray-geo".to_owned()));
     }
 
@@ -1185,12 +1435,18 @@ mod tests {
         assert!(summary.restart_recommended);
         assert!(summary.databases.iter().all(|d| d.installed));
 
-        assert_eq!(session.file("/usr/local/bin/geoip.dat"), Some(b"new-geoip-bytes".to_vec()));
+        assert_eq!(
+            session.file("/usr/local/bin/geoip.dat"),
+            Some(b"new-geoip-bytes".to_vec())
+        );
         assert_eq!(
             session.file("/usr/local/bin/geosite.dat"),
             Some(b"new-geosite-bytes".to_vec())
         );
-        assert_eq!(session.file("/usr/local/bin/geoip.dat.feldjaeger.prev"), Some(b"old-geoip".to_vec()));
+        assert_eq!(
+            session.file("/usr/local/bin/geoip.dat.feldjaeger.prev"),
+            Some(b"old-geoip".to_vec())
+        );
         assert_eq!(
             session.file("/usr/local/bin/geosite.dat.feldjaeger.prev"),
             Some(b"old-geosite".to_vec())
@@ -1219,8 +1475,16 @@ mod tests {
             .expect("update should succeed");
 
         assert!(summary.restart_recommended);
-        assert!(session.file("/usr/local/bin/geoip.dat.feldjaeger.prev").is_none());
-        assert!(session.file("/usr/local/bin/geosite.dat.feldjaeger.prev").is_none());
+        assert!(
+            session
+                .file("/usr/local/bin/geoip.dat.feldjaeger.prev")
+                .is_none()
+        );
+        assert!(
+            session
+                .file("/usr/local/bin/geosite.dat.feldjaeger.prev")
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -1302,10 +1566,7 @@ mod tests {
             self.inner.remove_file(path)
         }
 
-        fn path_is_file(
-            &self,
-            path: &RemotePath,
-        ) -> impl Future<Output = SshResult<bool>> + Send {
+        fn path_is_file(&self, path: &RemotePath) -> impl Future<Output = SshResult<bool>> + Send {
             self.inner.path_is_file(path)
         }
 
@@ -1316,15 +1577,16 @@ mod tests {
             self.inner.exec(command)
         }
 
-
-    fn exec_with_stdin(
-        &self,
-        command: &feldjaeger_ssh::RemoteCommand,
-        stdin: &[u8],
-    ) -> impl std::future::Future<Output = feldjaeger_ssh::SshResult<feldjaeger_ssh::ExecResult>> + Send {
-        let _ = stdin;
-        self.exec(command)
-    }
+        fn exec_with_stdin(
+            &self,
+            command: &feldjaeger_ssh::RemoteCommand,
+            stdin: &[u8],
+        ) -> impl std::future::Future<
+            Output = feldjaeger_ssh::SshResult<feldjaeger_ssh::ExecResult>,
+        > + Send {
+            let _ = stdin;
+            self.exec(command)
+        }
 
         fn disconnect(self) -> impl Future<Output = SshResult<()>> + Send {
             future::ready(Ok(()))

@@ -38,13 +38,13 @@ pub fn apply_inbound_general(
 ) -> ConfigModifyResult<()> {
     let port_editable = port_is_shell_editable(inbound);
 
-    if let Some(port) = general.port {
-        if port > u64::from(u16::MAX) {
-            return Err(ConfigModifyError::new(
-                ConfigModifyErrorKind::ValidationFailed,
-                format!("port out of range: {port}"),
-            ));
-        }
+    if let Some(port) = general.port
+        && port > u64::from(u16::MAX)
+    {
+        return Err(ConfigModifyError::new(
+            ConfigModifyErrorKind::ValidationFailed,
+            format!("port out of range: {port}"),
+        ));
     }
 
     if let Some(listen) = &general.listen {
@@ -102,7 +102,11 @@ pub fn port_hop_syntax(inbound: &Value) -> Option<String> {
     match inbound.get("port")? {
         Value::String(s) => {
             let s = s.trim();
-            if s.is_empty() { None } else { Some(s.to_owned()) }
+            if s.is_empty() {
+                None
+            } else {
+                Some(s.to_owned())
+            }
         }
         Value::Array(items) => {
             let parts: Vec<String> = items

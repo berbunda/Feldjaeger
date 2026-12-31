@@ -75,7 +75,7 @@ fn validate_settings_value(value: &Value) -> Result<(), String> {
     let object = value
         .as_object()
         .ok_or_else(|| fail(path, "must be an object or null"))?;
-    for key in ["service", "remoteFolder"] {
+    for key in ["service", "remoteFolder", "endpoint"] {
         if object
             .get(key)
             .is_some_and(|v| !v.is_null() && !v.is_string())
@@ -125,11 +125,11 @@ fn validate_settings_value(value: &Value) -> Result<(), String> {
         }
         "template" if object.contains_key("template") => {}
         "template" => return Err(fail(path, "template service needs a template node")),
-        "s3" => {}
+        "s3" | "db" => {}
         _ => {
             return Err(fail(
                 &format!("{path}.service"),
-                "expected local, google-drive, template or s3",
+                "expected local, google-drive, template, db or s3",
             ));
         }
     }
@@ -200,7 +200,67 @@ fn validate_settings_value(value: &Value) -> Result<(), String> {
             ));
         }
     }
-    if service == "s3" {
+    let endpoint = text(value, "endpoint");
+    let folder = text(value, "remoteFolder");
+    if !endpoint.is_empty() && !folder.is_empty() && endpoint != folder {
+        return Err(fail(path, "endpoint conflicts with remoteFolder"));
+    }
+    if let Some(db) = value.get("db").filter(|v| !v.is_null()) {
+        let map = db
+            .as_object()
+            .ok_or_else(|| fail(path, "db must be an object"))?;
+        for (k, v) in map.iter().filter(|(_, v)| !v.is_null()) {
+            let valid = match k.as_str() {
+                "prefix" => v.is_string(),
+                "autoCreateTable" | "disablePrefetch" => v.is_boolean(),
+                "deleteBatchSize" | "prefetchCount" | "prefetchBytes" | "maxOpenConns"
+                | "maxIdleConns" => v.as_u64().is_some_and(|n| u32::try_from(n).is_ok()),
+                _ => true,
+            };
+            if !valid {
+                return Err(fail(path, "invalid db parameter type"));
+            }
+        }
+    }
+    let endpoint = if endpoint.is_empty() {
+        folder
+    } else {
+        endpoint
+    };
+    if service == "db" {
+        validate_db(endpoint, &value["db"], secrets)?;
+    }
+    if service == "s3" && (endpoint.contains("://") || !text(value, "endpoint").is_empty()) {
+        validate_s3_credentials(value)?;
+        let url = url::Url::parse(endpoint)
+            .map_err(|_| fail(path, "S3 endpoint requires a bucket URL"))?;
+        if !matches!(url.scheme(), "http" | "https")
+            || url.host_str().is_none()
+            || endpoint.contains(['?', '#'])
+            || endpoint.split_once("://").is_none_or(|(_, s)| {
+                s.split('/')
+                    .next()
+                    .is_none_or(|h| h.is_empty() || h.contains('@'))
+            })
+            || url.path().to_ascii_lowercase().contains("%2f")
+        {
+            return Err(fail(path, "Invalid S3 bucket URL"));
+        }
+        let region = text(&value["s3"], "region");
+        let prefix = text(&value["s3"], "prefix");
+        if !valid_header(region)
+            || region.contains(['/', ',', ' ', '\t'])
+            || (!prefix.trim_matches('/').is_empty() && !valid_name(prefix.trim_matches('/')))
+        {
+            return Err(fail(path, "Invalid S3 region or prefix"));
+        }
+        if value["s3"]
+            .get("prefix")
+            .is_some_and(|v| !v.is_null() && !v.is_string())
+        {
+            return Err(fail(path, "s3.prefix must be a string"));
+        }
+    } else if service == "s3" {
         validate_s3(value)?;
     }
     Ok(())
@@ -267,6 +327,71 @@ fn valid_name(value: &str) -> bool {
         && value
             .split('/')
             .all(|part| !matches!(part, "" | "." | ".."))
+}
+fn validate_db(raw: &str, db: &Value, secrets: &[Value]) -> Result<(), String> {
+    let error = || "Invalid XDRIVE database endpoint, credentials or pool settings.".to_owned();
+    let url = url::Url::parse(raw).map_err(|_| error())?;
+    if raw.contains(['@', '?', '#', '%'])
+        || raw.contains(char::is_whitespace)
+        || url.host_str().is_none()
+        || url.port() == Some(0)
+        || secrets
+            .iter()
+            .any(|s| s.as_str().is_none_or(|s| s.is_empty() || s.contains('\0')))
+    {
+        return Err(error());
+    }
+    let path = raw
+        .split_once("://")
+        .and_then(|(_, s)| s.split_once('/'))
+        .map(|(_, s)| s)
+        .ok_or_else(error)?;
+    let valid = |s: &str| valid_name(s) && s.len() <= 128 && !s.contains(['/', '{', '}', ' ']);
+    let n = |key: &str, default: u64| db[key].as_u64().filter(|v| *v != 0).unwrap_or(default);
+    let prefix = text(db, "prefix");
+    if url.scheme() == "redis" {
+        if path.parse::<u32>().ok().is_none_or(|v| v > i32::MAX as u32)
+            || !path.bytes().all(|c| c.is_ascii_digit())
+            || (!prefix.is_empty() && !valid(prefix))
+            || !(1..=2).contains(&secrets.len())
+            || !db["autoCreateTable"].is_null()
+            || db["disablePrefetch"] == true
+            || [
+                "maxOpenConns",
+                "maxIdleConns",
+                "prefetchBytes",
+                "prefetchCount",
+                "deleteBatchSize",
+            ]
+            .iter()
+            .any(|k| n(k, 0) != 0)
+        {
+            return Err(error());
+        }
+    } else {
+        let (database, table) = path.split_once('/').ok_or_else(error)?;
+        let open = n("maxOpenConns", 8);
+        let count = n("prefetchCount", 8);
+        let bytes = n("prefetchBytes", 4 << 20);
+        if !matches!(url.scheme(), "mysql" | "postgres")
+            || !valid(database)
+            || table.is_empty()
+            || table.len() > 63
+            || !table
+                .bytes()
+                .enumerate()
+                .all(|(i, c)| c == b'_' || c.is_ascii_alphabetic() || i > 0 && c.is_ascii_digit())
+            || secrets.len() != 2
+            || !prefix.is_empty()
+            || open > 128
+            || n("maxIdleConns", open.min(4)) > open
+            || n("deleteBatchSize", 8) > 64
+            || (db["disablePrefetch"] != true && (count > 32 || bytes > 8 << 20 || bytes < count))
+        {
+            return Err(error());
+        }
+    }
+    Ok(())
 }
 fn validate_s3(value: &Value) -> Result<(), String> {
     let path = "streamSettings.xdriveSettings.s3";
@@ -348,9 +473,12 @@ fn validate_s3(value: &Value) -> Result<(), String> {
             "S3 needs a nonempty relative prefix without empty, '.' or '..' components",
         ));
     }
-    let secrets = value
-        .get("secrets")
-        .and_then(Value::as_array)
+    validate_s3_credentials(value)
+}
+
+fn validate_s3_credentials(value: &Value) -> Result<(), String> {
+    let secrets = value["secrets"]
+        .as_array()
         .map(Vec::as_slice)
         .unwrap_or(&[]);
     if !(2..=3).contains(&secrets.len())
@@ -379,11 +507,35 @@ fn validate_s3(value: &Value) -> Result<(), String> {
 /// Format checks never generate keys or claim that two independently supplied keys form a pair;
 /// key generation and final cryptographic/runtime validation remain with the official core.
 pub fn validate_xdrive_entity(entity: &Value, direction: StreamDirection) -> Result<(), String> {
+    validate_xdrive_for_core(entity, direction, None)
+}
+
+pub(crate) fn validate_xdrive_for_core(
+    entity: &Value,
+    direction: StreamDirection,
+    core: Option<crate::xray::config::XrayCoreVersion>,
+) -> Result<(), String> {
     let Some(stream) = entity.get("streamSettings") else {
         return Ok(());
     };
     if let Some(settings) = stream.get("xdriveSettings") {
         validate_settings_value(settings)?;
+        if let Some(version) = core {
+            let modern = version >= crate::xray::XrayCoreVersion::YEAR_END;
+            let service = text(settings, "service");
+            if modern
+                && (service == "Google Drive"
+                    || (service == "s3"
+                        && text(settings, "endpoint").is_empty()
+                        && !text(settings, "remoteFolder").starts_with("https://")
+                        && !text(settings, "remoteFolder").starts_with("http://")))
+            {
+                return Err("Review the XDRIVE migration for 26.12.31.".into());
+            }
+            if !modern && (service == "db" || settings.get("endpoint").is_some()) {
+                return Err("XDRIVE db and endpoint require Xray 26.12.31.".into());
+            }
+        }
     }
     if !xdrive_is_active(entity) {
         return Ok(());
@@ -443,20 +595,26 @@ pub fn validate_xdrive_entity(entity: &Value, direction: StreamDirection) -> Res
             }
             let reverse = settings.get("address").is_some_and(|v| !v.is_null())
                 && account.get("reverse").is_some_and(|v| !v.is_null());
-            // Reverse supplies its own Mux, but does not bypass JSON decoding of a supplied mux.
-            let mux = crate::xray::config::outbound_edit::parse_outbound_mux(entity);
-            crate::xray::config::outbound_edit::validate_outbound_mux(&mux)
-                .map_err(|_| fail("mux", "XDRIVE requires valid Mux settings"))?;
-            if !reverse
-                && (!mux.enabled
-                    || mux.effective_concurrency().is_none_or(|v| v < 0)
-                    || mux.xudp_concurrency.parse::<i16>().is_ok_and(|v| v < 0)
-                    || mux.xudp_proxy_udp443 == "skip")
-            {
-                return Err(fail(
-                    "mux",
-                    "XDRIVE needs enabled Mux, nonnegative concurrency/xudpConcurrency and UDP443 other than skip",
-                ));
+            if core.is_some_and(|v| v >= crate::xray::config::DECEMBER_RELEASE) {
+                // NormalizeConfig discards two zero pools before XDRIVE creates its default.
+                let draft = crate::xray::config::MultiplexDraft::parse(settings.get("multiplex"));
+                draft.description(true, reverse)?;
+            } else {
+                // Reverse supplies its own Mux, but does not bypass JSON decoding of a supplied mux.
+                let mux = crate::xray::config::outbound_edit::parse_outbound_mux(entity);
+                crate::xray::config::outbound_edit::validate_outbound_mux(&mux)
+                    .map_err(|_| fail("mux", "XDRIVE requires valid Mux settings"))?;
+                if !reverse
+                    && (!mux.enabled
+                        || mux.effective_concurrency().is_none_or(|v| v < 0)
+                        || mux.xudp_concurrency.parse::<i16>().is_ok_and(|v| v < 0)
+                        || mux.xudp_proxy_udp443 == "skip")
+                {
+                    return Err(fail(
+                        "mux",
+                        "XDRIVE needs enabled Mux, nonnegative concurrency/xudpConcurrency and UDP443 other than skip",
+                    ));
+                }
             }
         }
     }

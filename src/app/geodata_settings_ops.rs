@@ -57,9 +57,7 @@ where
                 detail = %crate::logging::redact::sanitize_detail(error.message().as_str()),
                 "Xray geodata settings validation failed"
             );
-            return GeodataSettingsMutationOutcome {
-                result: Err(error),
-            };
+            return GeodataSettingsMutationOutcome { result: Err(error) };
         }
     };
 
@@ -100,9 +98,7 @@ where
                 result: Ok(GeodataSettingsMutationSuccess { editable }),
             }
         }
-        Err(error) => GeodataSettingsMutationOutcome {
-            result: Err(error),
-        },
+        Err(error) => GeodataSettingsMutationOutcome { result: Err(error) },
     }
 }
 

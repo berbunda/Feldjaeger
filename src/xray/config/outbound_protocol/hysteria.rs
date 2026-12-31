@@ -12,7 +12,9 @@
 
 use serde_json::{Map, Value};
 
-use crate::xray::config::modify_error::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
+use crate::xray::config::modify_error::{
+    ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult,
+};
 
 /// The only `settings.version` Xray-core accepts.
 pub const HYSTERIA_OUTBOUND_VERSION: u64 = 2;
@@ -42,7 +44,10 @@ impl HysteriaOutboundSettings {
 /// Reads a Hysteria outbound's `settings` into a draft.
 pub fn parse_hysteria_outbound_settings(outbound: &Value) -> HysteriaOutboundSettings {
     let settings = outbound.get("settings").and_then(Value::as_object);
-    let version = settings.and_then(|s| s.get("version")).cloned().unwrap_or(Value::Null);
+    let version = settings
+        .and_then(|s| s.get("version"))
+        .cloned()
+        .unwrap_or(Value::Null);
     HysteriaOutboundSettings {
         address: settings
             .and_then(|s| s.get("address"))
@@ -92,7 +97,10 @@ pub fn apply_hysteria_outbound_settings(
         .get_mut("settings")
         .and_then(Value::as_object_mut)
         .ok_or_else(|| invalid("settings must be a JSON object"))?;
-    settings.insert("version".to_owned(), Value::Number(HYSTERIA_OUTBOUND_VERSION.into()));
+    settings.insert(
+        "version".to_owned(),
+        Value::Number(HYSTERIA_OUTBOUND_VERSION.into()),
+    );
     settings.insert("address".to_owned(), Value::String(address.to_owned()));
     settings.insert("port".to_owned(), Value::Number(port.into()));
     Ok(())
@@ -123,14 +131,22 @@ mod tests {
     /// replaced on Save.
     #[test]
     fn wrong_version_is_reported_and_fixed_on_save() {
-        for (version, label) in [(json!(null), "missing"), (json!(1), "1"), (json!("2"), "\"2\"")] {
+        for (version, label) in [
+            (json!(null), "missing"),
+            (json!(1), "1"),
+            (json!("2"), "\"2\""),
+        ] {
             let mut settings = json!({"address": "a", "port": 1});
             if !version.is_null() {
                 settings["version"] = version.clone();
             }
             let original = json!({"protocol": "hysteria", "settings": settings});
             let draft = parse_hysteria_outbound_settings(&original);
-            assert_eq!(draft.version_on_disk_label().as_deref(), Some(label), "{version}");
+            assert_eq!(
+                draft.version_on_disk_label().as_deref(),
+                Some(label),
+                "{version}"
+            );
             let mut outbound = original.clone();
             apply_hysteria_outbound_settings(&mut outbound, &draft).expect("apply");
             assert_eq!(outbound["settings"]["version"], 2);
@@ -146,12 +162,21 @@ mod tests {
             version_on_disk: None,
         };
         apply_hysteria_outbound_settings(&mut outbound, &draft).expect("apply");
-        assert_eq!(outbound["settings"], json!({"version": 2, "address": "10.0.0.1", "port": 8443}));
+        assert_eq!(
+            outbound["settings"],
+            json!({"version": 2, "address": "10.0.0.1", "port": 8443})
+        );
     }
 
     #[test]
     fn apply_refuses_what_the_core_refuses() {
-        for (address, port) in [("", "443"), ("a", ""), ("a", "0"), ("a", "65536"), ("a", "443-445")] {
+        for (address, port) in [
+            ("", "443"),
+            ("a", ""),
+            ("a", "0"),
+            ("a", "65536"),
+            ("a", "443-445"),
+        ] {
             let draft = HysteriaOutboundSettings {
                 address: address.to_owned(),
                 port: port.to_owned(),
@@ -159,7 +184,11 @@ mod tests {
             };
             let mut outbound = json!({"protocol": "hysteria", "settings": {}});
             let error = apply_hysteria_outbound_settings(&mut outbound, &draft).unwrap_err();
-            assert_eq!(error.kind(), ConfigModifyErrorKind::ValidationFailed, "{address} {port}");
+            assert_eq!(
+                error.kind(),
+                ConfigModifyErrorKind::ValidationFailed,
+                "{address} {port}"
+            );
             assert_eq!(outbound["settings"], json!({}));
         }
     }

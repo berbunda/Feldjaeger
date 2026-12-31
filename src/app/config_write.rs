@@ -1,4 +1,7 @@
-//! Shared remote configuration write + optional `xray run -test` (IB-L6).
+//! Validate proposed inputs, commit through RemoteAdmin and verify the actual on-disk layout.
+mod candidate;
+#[cfg(test)]
+mod systemd_acceptance;
 
 use std::time::Duration;
 
@@ -18,16 +21,19 @@ const CONFIG_TEST_TIMEOUT: Duration = Duration::from_secs(45);
 /// Discovery hint used to decide whether / how to run post-write validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteConfigValidateHint {
-    /// Absolute path to the remote `xray` binary, when known.
+    /// Version discovered on the server.
+    pub core: Option<crate::xray::XrayCoreVersion>,
+    /// Absolute binary path.
     pub binary_path: Option<String>,
     /// Layout discovered on the host (single file vs confdir).
     pub config_source: ConfigSource,
 }
 
 impl RemoteConfigValidateHint {
-    /// No binary / unknown layout — write only, skip `-test`.
+    /// No binary available. Preview is possible but committing requires Discovery.
     pub fn skip() -> Self {
         Self {
+            core: None,
             binary_path: None,
             config_source: ConfigSource::Unknown,
         }
@@ -39,13 +45,14 @@ impl RemoteConfigValidateHint {
         config_source: &ConfigSource,
     ) -> Self {
         Self {
+            core: None,
             binary_path: binary_path.map(|p| p.as_str().to_owned()),
             config_source: config_source.clone(),
         }
     }
 }
 
-/// Backup + atomic write, then optional `xray run -test` with restore on failure.
+/// Validate the candidate before backup and atomic write, then `xray run -test` with restore on failure.
 pub async fn write_config_validated<S: SshSession + Sync>(
     remote: &RemoteAdmin,
     session: &S,
@@ -53,24 +60,11 @@ pub async fn write_config_validated<S: SshSession + Sync>(
     contents: &[u8],
     hint: &RemoteConfigValidateHint,
 ) -> Result<(), ConfigModifyError> {
+    let binary = candidate::validate(session, path, Some(contents), hint).await?;
     let backup = remote
         .write_config_safe(session, path, contents)
         .await
         .map_err(map_app_error_to_modify)?;
-
-    let Some(binary) = hint
-        .binary_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    else {
-        info!(
-            target: "app",
-            path = %path.as_str(),
-            "skipping xray run -test (binary path unknown)"
-        );
-        return Ok(());
-    };
 
     let target = ConfigTestTarget::from_source_or_file(&hint.config_source, path.as_str());
     info!(
@@ -80,8 +74,11 @@ pub async fn write_config_validated<S: SshSession + Sync>(
         "post-write xray run -test"
     );
 
-    let test_result = match timeout(CONFIG_TEST_TIMEOUT, run_config_test(session, binary, &target))
-        .await
+    let test_result = match timeout(
+        CONFIG_TEST_TIMEOUT,
+        run_config_test(session, binary, &target),
+    )
+    .await
     {
         Ok(inner) => inner,
         Err(_elapsed) => {
@@ -101,11 +98,9 @@ pub async fn write_config_validated<S: SshSession + Sync>(
     match test_result {
         Ok(()) => Ok(()),
         Err(error) => {
-            let detail = crate::logging::redact::sanitize_detail(error.detail());
             warn!(
                 target: "app",
                 kind = ?error.kind(),
-                detail = %detail,
                 "xray run -test failed; restoring backup"
             );
             restore_after_failed_test(remote, session, &backup).await?;
@@ -117,17 +112,13 @@ pub async fn write_config_validated<S: SshSession + Sync>(
                 | RemoteCliErrorKind::NonZeroExit
                 | RemoteCliErrorKind::ParseFailed => ConfigModifyErrorKind::XrayValidationFailed,
             };
-            let message = if detail.is_empty() {
-                "xray run -test failed; previous config restored".to_owned()
-            } else {
-                format!("{detail}; previous config restored")
-            };
+            let message = "xray run -test failed; previous config restored".to_owned();
             Err(ConfigModifyError::new(kind, message))
         }
     }
 }
 
-/// Creates a new, empty confdir file, then optional `xray run -test`; removes the file again
+/// Creates a new, empty confdir file, then `xray run -test`; removes the file again
 /// on failure — nothing existed before, so there's no backup to restore (Roadmap §2.5:107).
 pub async fn create_confdir_file_validated<S: SshSession + Sync>(
     remote: &RemoteAdmin,
@@ -136,24 +127,11 @@ pub async fn create_confdir_file_validated<S: SshSession + Sync>(
     contents: &[u8],
     hint: &RemoteConfigValidateHint,
 ) -> Result<(), ConfigModifyError> {
+    let binary = candidate::validate(session, path, Some(contents), hint).await?;
     remote
         .create_config_file(session, path, contents)
         .await
         .map_err(map_app_error_to_modify)?;
-
-    let Some(binary) = hint
-        .binary_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    else {
-        info!(
-            target: "app",
-            path = %path.as_str(),
-            "skipping xray run -test (binary path unknown)"
-        );
-        return Ok(());
-    };
 
     let target = ConfigTestTarget::from_source_or_file(&hint.config_source, path.as_str());
     info!(
@@ -163,8 +141,11 @@ pub async fn create_confdir_file_validated<S: SshSession + Sync>(
         "post-create xray run -test"
     );
 
-    let test_result = match timeout(CONFIG_TEST_TIMEOUT, run_config_test(session, binary, &target))
-        .await
+    let test_result = match timeout(
+        CONFIG_TEST_TIMEOUT,
+        run_config_test(session, binary, &target),
+    )
+    .await
     {
         Ok(inner) => inner,
         Err(_elapsed) => {
@@ -184,11 +165,9 @@ pub async fn create_confdir_file_validated<S: SshSession + Sync>(
     match test_result {
         Ok(()) => Ok(()),
         Err(error) => {
-            let detail = crate::logging::redact::sanitize_detail(error.detail());
             warn!(
                 target: "app",
                 kind = ?error.kind(),
-                detail = %detail,
                 "xray run -test failed; removing newly-created file"
             );
             remove_after_failed_test(session, path).await?;
@@ -200,17 +179,13 @@ pub async fn create_confdir_file_validated<S: SshSession + Sync>(
                 | RemoteCliErrorKind::NonZeroExit
                 | RemoteCliErrorKind::ParseFailed => ConfigModifyErrorKind::XrayValidationFailed,
             };
-            let message = if detail.is_empty() {
-                "xray run -test failed; new file removed".to_owned()
-            } else {
-                format!("{detail}; new file removed")
-            };
+            let message = "xray run -test failed; new file removed".to_owned();
             Err(ConfigModifyError::new(kind, message))
         }
     }
 }
 
-/// Backs up and removes a confdir file, then optional `xray run -test`; restores the file
+/// Backs up and removes a confdir file, then `xray run -test`; restores the file
 /// from backup on failure (mirrors [`write_config_validated`]; Roadmap §2.5:107).
 pub async fn remove_confdir_file_validated<S: SshSession + Sync>(
     remote: &RemoteAdmin,
@@ -218,24 +193,11 @@ pub async fn remove_confdir_file_validated<S: SshSession + Sync>(
     path: &RemotePath,
     hint: &RemoteConfigValidateHint,
 ) -> Result<(), ConfigModifyError> {
+    let binary = candidate::validate(session, path, None, hint).await?;
     let backup = remote
         .remove_config_file(session, path)
         .await
         .map_err(map_app_error_to_modify)?;
-
-    let Some(binary) = hint
-        .binary_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    else {
-        info!(
-            target: "app",
-            path = %path.as_str(),
-            "skipping xray run -test (binary path unknown)"
-        );
-        return Ok(());
-    };
 
     let target = ConfigTestTarget::from_source_or_file(&hint.config_source, path.as_str());
     info!(
@@ -245,8 +207,11 @@ pub async fn remove_confdir_file_validated<S: SshSession + Sync>(
         "post-remove xray run -test"
     );
 
-    let test_result = match timeout(CONFIG_TEST_TIMEOUT, run_config_test(session, binary, &target))
-        .await
+    let test_result = match timeout(
+        CONFIG_TEST_TIMEOUT,
+        run_config_test(session, binary, &target),
+    )
+    .await
     {
         Ok(inner) => inner,
         Err(_elapsed) => {
@@ -266,11 +231,9 @@ pub async fn remove_confdir_file_validated<S: SshSession + Sync>(
     match test_result {
         Ok(()) => Ok(()),
         Err(error) => {
-            let detail = crate::logging::redact::sanitize_detail(error.detail());
             warn!(
                 target: "app",
                 kind = ?error.kind(),
-                detail = %detail,
                 "xray run -test failed; restoring removed file"
             );
             restore_after_failed_test(remote, session, &backup).await?;
@@ -282,11 +245,7 @@ pub async fn remove_confdir_file_validated<S: SshSession + Sync>(
                 | RemoteCliErrorKind::NonZeroExit
                 | RemoteCliErrorKind::ParseFailed => ConfigModifyErrorKind::XrayValidationFailed,
             };
-            let message = if detail.is_empty() {
-                "xray run -test failed; removed file restored".to_owned()
-            } else {
-                format!("{detail}; removed file restored")
-            };
+            let message = "xray run -test failed; removed file restored".to_owned();
             Err(ConfigModifyError::new(kind, message))
         }
     }

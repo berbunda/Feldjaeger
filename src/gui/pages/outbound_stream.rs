@@ -10,8 +10,13 @@
 
 use egui::{Color32, RichText, Ui};
 
-use crate::app::{ApplicationService, InboundSecurityMode, allowed_security_modes, coerce_security_mode_for_transport};
-use crate::gui::pages::inbounds::{show_kcp_settings_edit, show_xhttp_settings_edit, string_tag_multi_select};
+use crate::app::{
+    ApplicationService, InboundSecurityMode, allowed_security_modes,
+    coerce_security_mode_for_transport,
+};
+use crate::gui::pages::inbounds::{
+    show_kcp_settings_edit, show_xhttp_settings_edit, string_tag_multi_select,
+};
 use crate::gui::pages::stream_finalmask::{
     show_finalmask_edit, show_foreign_finalmask_notice, show_quic_params_edit,
 };
@@ -19,8 +24,8 @@ use crate::gui::pages::stream_sockopt::{show_sockopt_edit, sockopt_scope_note};
 use crate::gui::pages::{HelpText, optional_string_combo, resizable_multiline};
 use crate::xray::{
     ALPN_PRESETS, CURVE_PRESETS, DialerProxyProblem, FINGERPRINT_PRESETS, FinalMaskChain,
-    HYSTERIA_TRANSPORT_VERSION, OutboundStreamDraft, OutboundTransport, SockoptDraft, StreamDirection,
-    TLS_VERSION_PRESETS, outbound_transports_for_protocol,
+    HYSTERIA_TRANSPORT_VERSION, OutboundStreamDraft, OutboundTransport, SockoptDraft,
+    StreamDirection, TLS_VERSION_PRESETS, outbound_transports_for_protocol,
 };
 
 const HELP_TRANSPORT: HelpText = HelpText::new(
@@ -154,8 +159,8 @@ const HELP_TLS_CIPHERS: HelpText = HelpText::new(
     "cipherSuites — список через двоеточие; пусто — значение Go по умолчанию.",
 );
 const HELP_TLS_CURVES: HelpText = HelpText::new(
-    "curvePreferences — key exchange groups, in order.",
-    "curvePreferences — группы обмена ключами, по порядку.",
+    "curvePreferences — ordered key exchange groups. Xray 26.12.22 uses the names supported by its Go TLS build. Unknown entries are preserved.",
+    "curvePreferences — группы обмена ключами по порядку. С 26.12.22 названия зависят от сборки Go TLS. Незнакомые значения сохраняются.",
 );
 const HELP_TLS_DISABLE_SYSTEM_ROOT: HelpText = HelpText::new(
     "Trust no public root CAs — neither the built-in set nor the OS store — only the \
@@ -221,7 +226,11 @@ const AMBER: Color32 = Color32::from_rgb(210, 170, 40);
 const RED: Color32 = Color32::from_rgb(220, 80, 80);
 
 /// Stream + Security sections of the Outbound Shell for `protocol`.
-pub(super) fn show_outbound_stream_edit(ui: &mut Ui, service: &mut ApplicationService, protocol: &str) {
+pub(super) fn show_outbound_stream_edit(
+    ui: &mut Ui,
+    service: &mut ApplicationService,
+    protocol: &str,
+) {
     // The outbound's warnings except `proxySettings` (shown in General): the Protocol section of a
     // transport protocol shows none, and the plaintext one (`settings.address`) is fixed by
     // choosing a security here.
@@ -272,7 +281,7 @@ pub(super) fn show_outbound_stream_edit(ui: &mut Ui, service: &mut ApplicationSe
         };
         service.show_status_message(message);
     }
-    super::xdrive::show(ui,service,crate::app::XdriveEditorSide::Outbound);
+    super::xdrive::show(ui, service, crate::app::XdriveEditorSide::Outbound);
 }
 
 /// Socket options (`streamSettings.sockopt`) of the outbound — every protocol that dials
@@ -300,7 +309,11 @@ pub(super) fn show_outbound_sockopt_edit(ui: &mut Ui, service: &mut ApplicationS
                 );
                 return;
             }
-            ui.label(RichText::new(sockopt_scope_note(StreamDirection::Outbound)).size(12.0).color(GREY));
+            ui.label(
+                RichText::new(sockopt_scope_note(StreamDirection::Outbound))
+                    .size(12.0)
+                    .color(GREY),
+            );
             ui.add_space(4.0);
             show_sockopt_edit(ui, StreamDirection::Outbound, &mut stream.sockopt, &tags);
             if let Some(problem) = problem {
@@ -346,7 +359,12 @@ fn show_outbound_finalmask_edit(ui: &mut Ui, stream: &mut OutboundStreamDraft) -
     let mut migrate_udp_hop = false;
     match stream.quic_transport() {
         Some(transport) => {
-            if show_quic_params_edit(ui, StreamDirection::Outbound, transport, &mut stream.quic_params) {
+            if show_quic_params_edit(
+                ui,
+                StreamDirection::Outbound,
+                transport,
+                &mut stream.quic_params,
+            ) {
                 stream.write_quic_params = true;
             }
             if stream.quic_params.has_legacy_udp_hop() {
@@ -394,8 +412,16 @@ fn show_outbound_finalmask_edit(ui: &mut Ui, stream: &mut OutboundStreamDraft) -
     let edit = show_finalmask_edit(
         ui,
         StreamDirection::Outbound,
-        if tcp_editable { &mut stream.finalmask_tcp } else { &mut unreadable_tcp },
-        if udp_editable { &mut stream.finalmask_udp } else { &mut unreadable_udp },
+        if tcp_editable {
+            &mut stream.finalmask_tcp
+        } else {
+            &mut unreadable_tcp
+        },
+        if udp_editable {
+            &mut stream.finalmask_udp
+        } else {
+            &mut unreadable_udp
+        },
         None,
         udp_only,
     );
@@ -419,7 +445,10 @@ fn vision_hint(service: &ApplicationService) -> Option<&'static str> {
     let encryption = !matches!(settings.encryption.trim(), "" | "none");
     let stream = &session.stream;
     let direct = stream.transport == Some(OutboundTransport::Raw)
-        && matches!(stream.security.mode, InboundSecurityMode::Tls | InboundSecurityMode::Reality);
+        && matches!(
+            stream.security.mode,
+            InboundSecurityMode::Tls | InboundSecurityMode::Reality
+        );
     (vision && !encryption && !direct).then_some(
         "flow xtls-rprx-vision works only over RAW with TLS or REALITY (or with VLESS Encryption); \
          Xray-core refuses the connection otherwise.",
@@ -443,7 +472,11 @@ fn show_transport_selector(ui: &mut Ui, stream: &mut OutboundStreamDraft, protoc
         super::help_button(ui, "network", HELP_TRANSPORT);
         ui.label("network");
         for transport in &allowed {
-            if ui.selectable_label(current == *transport, transport.label()).clicked() && current != *transport {
+            if ui
+                .selectable_label(current == *transport, transport.label())
+                .clicked()
+                && current != *transport
+            {
                 picked = Some(*transport);
             }
         }
@@ -452,8 +485,11 @@ fn show_transport_selector(ui: &mut Ui, stream: &mut OutboundStreamDraft, protoc
         stream.select_transport(transport);
         // Keep the security valid for the new transport (e.g. REALITY → TLS on WebSocket).
         if stream.security.is_editable() {
-            stream.security.mode =
-                coerce_security_mode_for_transport(protocol, transport.as_wire(), stream.security.mode);
+            stream.security.mode = coerce_security_mode_for_transport(
+                protocol,
+                transport.as_wire(),
+                stream.security.mode,
+            );
         }
     }
 }
@@ -462,9 +498,13 @@ fn show_transport_selector(ui: &mut Ui, stream: &mut OutboundStreamDraft, protoc
 fn show_transport_fields(ui: &mut Ui, stream: &mut OutboundStreamDraft) -> bool {
     let mut dirty = false;
     match stream.transport.unwrap_or(OutboundTransport::Raw) {
-        OutboundTransport::Xdrive => {},
+        OutboundTransport::Xdrive => {}
         OutboundTransport::Raw => {
-            ui.label(RichText::new("RAW has no client fields.").size(12.0).color(GREY));
+            ui.label(
+                RichText::new("RAW has no client fields.")
+                    .size(12.0)
+                    .color(GREY),
+            );
             if !stream.raw.extras.is_empty() {
                 let keys: Vec<_> = stream.raw.extras.keys().map(String::as_str).collect();
                 ui.label(
@@ -482,65 +522,82 @@ fn show_transport_fields(ui: &mut Ui, stream: &mut OutboundStreamDraft) -> bool 
         }
         OutboundTransport::Grpc => {
             let grpc = &mut stream.grpc;
-            egui::Grid::new("outbound_grpc_grid").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
-                super::field_label(ui, "authority", HELP_GRPC_AUTHORITY);
-                dirty |= ui.text_edit_singleline(&mut grpc.authority).changed();
-                ui.end_row();
-                super::field_label(ui, "serviceName", HELP_GRPC_SERVICE_NAME);
-                dirty |= ui.text_edit_singleline(&mut grpc.service_name).changed();
-                ui.end_row();
-                super::field_label(ui, "multiMode", HELP_GRPC_MULTI_MODE);
-                dirty |= ui.checkbox(&mut grpc.multi_mode, "").changed();
-                ui.end_row();
-                super::field_label(ui, "user_agent", HELP_GRPC_USER_AGENT);
-                dirty |= ui.text_edit_singleline(&mut grpc.user_agent).changed();
-                ui.end_row();
-                super::field_label(ui, "idle_timeout (s)", HELP_GRPC_IDLE_TIMEOUT);
-                dirty |= optional_int_field(ui, &mut grpc.idle_timeout);
-                ui.end_row();
-                super::field_label(ui, "health_check_timeout (s)", HELP_GRPC_HEALTH_CHECK_TIMEOUT);
-                dirty |= optional_int_field(ui, &mut grpc.health_check_timeout);
-                ui.end_row();
-                super::field_label(ui, "permit_without_stream", HELP_GRPC_PERMIT_WITHOUT_STREAM);
-                dirty |= ui.checkbox(&mut grpc.permit_without_stream, "").changed();
-                ui.end_row();
-                super::field_label(ui, "initial_windows_size", HELP_GRPC_INITIAL_WINDOWS_SIZE);
-                dirty |= optional_int_field(ui, &mut grpc.initial_windows_size);
-                ui.end_row();
-            });
+            egui::Grid::new("outbound_grpc_grid")
+                .num_columns(2)
+                .spacing([16.0, 6.0])
+                .show(ui, |ui| {
+                    super::field_label(ui, "authority", HELP_GRPC_AUTHORITY);
+                    dirty |= ui.text_edit_singleline(&mut grpc.authority).changed();
+                    ui.end_row();
+                    super::field_label(ui, "serviceName", HELP_GRPC_SERVICE_NAME);
+                    dirty |= ui.text_edit_singleline(&mut grpc.service_name).changed();
+                    ui.end_row();
+                    super::field_label(ui, "multiMode", HELP_GRPC_MULTI_MODE);
+                    dirty |= ui.checkbox(&mut grpc.multi_mode, "").changed();
+                    ui.end_row();
+                    super::field_label(ui, "user_agent", HELP_GRPC_USER_AGENT);
+                    dirty |= ui.text_edit_singleline(&mut grpc.user_agent).changed();
+                    ui.end_row();
+                    super::field_label(ui, "idle_timeout (s)", HELP_GRPC_IDLE_TIMEOUT);
+                    dirty |= optional_int_field(ui, &mut grpc.idle_timeout);
+                    ui.end_row();
+                    super::field_label(
+                        ui,
+                        "health_check_timeout (s)",
+                        HELP_GRPC_HEALTH_CHECK_TIMEOUT,
+                    );
+                    dirty |= optional_int_field(ui, &mut grpc.health_check_timeout);
+                    ui.end_row();
+                    super::field_label(
+                        ui,
+                        "permit_without_stream",
+                        HELP_GRPC_PERMIT_WITHOUT_STREAM,
+                    );
+                    dirty |= ui.checkbox(&mut grpc.permit_without_stream, "").changed();
+                    ui.end_row();
+                    super::field_label(ui, "initial_windows_size", HELP_GRPC_INITIAL_WINDOWS_SIZE);
+                    dirty |= optional_int_field(ui, &mut grpc.initial_windows_size);
+                    ui.end_row();
+                });
         }
         OutboundTransport::WebSocket => {
             let ws = &mut stream.ws;
-            egui::Grid::new("outbound_ws_grid").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
-                super::field_label(ui, "host", HELP_WS_HOST);
-                dirty |= ui.text_edit_singleline(&mut ws.host).changed();
-                ui.end_row();
-                super::field_label(ui, "path", HELP_WS_PATH);
-                dirty |= ui.text_edit_singleline(&mut ws.path).changed();
-                ui.end_row();
-                super::field_label(ui, "ed", HELP_WS_ED);
-                dirty |= optional_uint_field(ui, &mut ws.ed);
-                ui.end_row();
-                super::field_label(ui, "heartbeatPeriod (s)", HELP_WS_HEARTBEAT);
-                dirty |= optional_uint_field(ui, &mut ws.heartbeat_period);
-                ui.end_row();
-            });
+            egui::Grid::new("outbound_ws_grid")
+                .num_columns(2)
+                .spacing([16.0, 6.0])
+                .show(ui, |ui| {
+                    super::field_label(ui, "host", HELP_WS_HOST);
+                    dirty |= ui.text_edit_singleline(&mut ws.host).changed();
+                    ui.end_row();
+                    super::field_label(ui, "path", HELP_WS_PATH);
+                    dirty |= ui.text_edit_singleline(&mut ws.path).changed();
+                    ui.end_row();
+                    super::field_label(ui, "ed", HELP_WS_ED);
+                    dirty |= optional_uint_field(ui, &mut ws.ed);
+                    ui.end_row();
+                    super::field_label(ui, "heartbeatPeriod (s)", HELP_WS_HEARTBEAT);
+                    dirty |= optional_uint_field(ui, &mut ws.heartbeat_period);
+                    ui.end_row();
+                });
             super::field_label(ui, "headers", HELP_HEADERS);
             dirty |= headers_edit(ui, &mut ws.headers, "outbound_ws_headers");
         }
         OutboundTransport::HttpUpgrade => {
             let hu = &mut stream.httpupgrade;
-            egui::Grid::new("outbound_hu_grid").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
-                super::field_label(ui, "host", HELP_HU_HOST);
-                dirty |= ui.text_edit_singleline(&mut hu.host).changed();
-                ui.end_row();
-                super::field_label(ui, "path", HELP_HU_PATH);
-                dirty |= ui.text_edit_singleline(&mut hu.path).changed();
-                ui.end_row();
-                super::field_label(ui, "ed", HELP_WS_ED);
-                dirty |= optional_uint_field(ui, &mut hu.ed);
-                ui.end_row();
-            });
+            egui::Grid::new("outbound_hu_grid")
+                .num_columns(2)
+                .spacing([16.0, 6.0])
+                .show(ui, |ui| {
+                    super::field_label(ui, "host", HELP_HU_HOST);
+                    dirty |= ui.text_edit_singleline(&mut hu.host).changed();
+                    ui.end_row();
+                    super::field_label(ui, "path", HELP_HU_PATH);
+                    dirty |= ui.text_edit_singleline(&mut hu.path).changed();
+                    ui.end_row();
+                    super::field_label(ui, "ed", HELP_WS_ED);
+                    dirty |= optional_uint_field(ui, &mut hu.ed);
+                    ui.end_row();
+                });
             super::field_label(ui, "headers", HELP_HEADERS);
             dirty |= headers_edit(ui, &mut hu.headers, "outbound_hu_headers");
         }
@@ -554,22 +611,32 @@ fn show_transport_fields(ui: &mut Ui, stream: &mut OutboundStreamDraft) -> bool 
         }
         OutboundTransport::Hysteria => {
             let hy = &mut stream.hysteria;
-            egui::Grid::new("outbound_hy_grid").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
-                ui.label("version");
-                if hy.version == Some(HYSTERIA_TRANSPORT_VERSION) {
-                    ui.label(HYSTERIA_TRANSPORT_VERSION.to_string());
-                } else if ui.button(format!("Set {HYSTERIA_TRANSPORT_VERSION} (Xray-core accepts only 2)")).clicked() {
-                    hy.version = Some(HYSTERIA_TRANSPORT_VERSION);
-                    dirty = true;
-                }
-                ui.end_row();
-                super::field_label(ui, "auth", HELP_HY_AUTH);
-                dirty |= ui.add(egui::TextEdit::singleline(&mut hy.auth).password(true)).changed();
-                ui.end_row();
-                super::field_label(ui, "udpIdleTimeout (s)", HELP_HY_UDP_IDLE);
-                dirty |= optional_uint_field(ui, &mut hy.udp_idle_timeout);
-                ui.end_row();
-            });
+            egui::Grid::new("outbound_hy_grid")
+                .num_columns(2)
+                .spacing([16.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label("version");
+                    if hy.version == Some(HYSTERIA_TRANSPORT_VERSION) {
+                        ui.label(HYSTERIA_TRANSPORT_VERSION.to_string());
+                    } else if ui
+                        .button(format!(
+                            "Set {HYSTERIA_TRANSPORT_VERSION} (Xray-core accepts only 2)"
+                        ))
+                        .clicked()
+                    {
+                        hy.version = Some(HYSTERIA_TRANSPORT_VERSION);
+                        dirty = true;
+                    }
+                    ui.end_row();
+                    super::field_label(ui, "auth", HELP_HY_AUTH);
+                    dirty |= ui
+                        .add(egui::TextEdit::singleline(&mut hy.auth).password(true))
+                        .changed();
+                    ui.end_row();
+                    super::field_label(ui, "udpIdleTimeout (s)", HELP_HY_UDP_IDLE);
+                    dirty |= optional_uint_field(ui, &mut hy.udp_idle_timeout);
+                    ui.end_row();
+                });
         }
     }
     dirty
@@ -578,8 +645,10 @@ fn show_transport_fields(ui: &mut Ui, stream: &mut OutboundStreamDraft) -> bool 
 fn show_security_edit(ui: &mut Ui, stream: &mut OutboundStreamDraft, protocol: &str) {
     if let Some(wire) = &stream.security.unknown_wire {
         ui.label(
-            RichText::new(format!("security `{wire}` is not editable here; preserved on save."))
-                .color(GREY),
+            RichText::new(format!(
+                "security `{wire}` is not editable here; preserved on save."
+            ))
+            .color(GREY),
         );
         return;
     }
@@ -636,64 +705,97 @@ fn show_tls_client_edit(ui: &mut Ui, stream: &mut OutboundStreamDraft) -> bool {
             dirty = true;
         }
     }
-    egui::Grid::new("outbound_tls_grid").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
-        super::field_label(ui, "serverName", HELP_TLS_SERVER_NAME);
-        dirty |= ui.text_edit_singleline(&mut tls.server_name).changed();
-        ui.end_row();
-        super::field_label(ui, "alpn", HELP_TLS_ALPN);
-        dirty |= string_tag_multi_select(ui, "outbound_tls_alpn", &mut tls.alpn, ALPN_PRESETS);
-        ui.end_row();
-        super::field_label(ui, "fingerprint", HELP_TLS_FINGERPRINT);
-        ui.horizontal(|ui| {
-            dirty |= optional_string_combo(ui, "outbound_tls_fp", &mut tls.fingerprint, FINGERPRINT_PRESETS);
+    egui::Grid::new("outbound_tls_grid")
+        .num_columns(2)
+        .spacing([16.0, 6.0])
+        .show(ui, |ui| {
+            super::field_label(ui, "serverName", HELP_TLS_SERVER_NAME);
+            dirty |= ui.text_edit_singleline(&mut tls.server_name).changed();
+            ui.end_row();
+            super::field_label(ui, "alpn", HELP_TLS_ALPN);
+            dirty |= string_tag_multi_select(ui, "outbound_tls_alpn", &mut tls.alpn, ALPN_PRESETS);
+            ui.end_row();
+            super::field_label(ui, "fingerprint", HELP_TLS_FINGERPRINT);
+            ui.horizontal(|ui| {
+                dirty |= optional_string_combo(
+                    ui,
+                    "outbound_tls_fp",
+                    &mut tls.fingerprint,
+                    FINGERPRINT_PRESETS,
+                );
+            });
+            ui.end_row();
+            super::field_label(ui, "pinnedPeerCertSha256", HELP_TLS_PINNED);
+            dirty |= ui
+                .text_edit_singleline(&mut tls.pinned_peer_cert_sha256)
+                .changed();
+            ui.end_row();
+            super::field_label(ui, "verifyPeerCertByName", HELP_TLS_VERIFY_BY_NAME);
+            dirty |= ui
+                .text_edit_singleline(&mut tls.verify_peer_cert_by_name)
+                .changed();
+            ui.end_row();
+            super::field_label(ui, "echConfigList", HELP_TLS_ECH);
+            dirty |=
+                resizable_multiline(ui, &mut tls.ech_config_list, 2, "outbound_tls_ech").changed();
+            ui.end_row();
         });
-        ui.end_row();
-        super::field_label(ui, "pinnedPeerCertSha256", HELP_TLS_PINNED);
-        dirty |= ui.text_edit_singleline(&mut tls.pinned_peer_cert_sha256).changed();
-        ui.end_row();
-        super::field_label(ui, "verifyPeerCertByName", HELP_TLS_VERIFY_BY_NAME);
-        dirty |= ui.text_edit_singleline(&mut tls.verify_peer_cert_by_name).changed();
-        ui.end_row();
-        super::field_label(ui, "echConfigList", HELP_TLS_ECH);
-        dirty |= resizable_multiline(ui, &mut tls.ech_config_list, 2, "outbound_tls_ech").changed();
-        ui.end_row();
-    });
     egui::CollapsingHeader::new("Advanced TLS")
         .id_salt("outbound_tls_advanced")
         .default_open(false)
         .show(ui, |ui| {
-            egui::Grid::new("outbound_tls_adv_grid").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
-                super::field_label(ui, "minVersion", HELP_TLS_VERSION);
-                ui.horizontal(|ui| {
-                    dirty |= optional_string_combo(ui, "outbound_tls_min", &mut tls.min_version, TLS_VERSION_PRESETS);
+            egui::Grid::new("outbound_tls_adv_grid")
+                .num_columns(2)
+                .spacing([16.0, 6.0])
+                .show(ui, |ui| {
+                    super::field_label(ui, "minVersion", HELP_TLS_VERSION);
+                    ui.horizontal(|ui| {
+                        dirty |= optional_string_combo(
+                            ui,
+                            "outbound_tls_min",
+                            &mut tls.min_version,
+                            TLS_VERSION_PRESETS,
+                        );
+                    });
+                    ui.end_row();
+                    super::field_label(ui, "maxVersion", HELP_TLS_VERSION);
+                    ui.horizontal(|ui| {
+                        dirty |= optional_string_combo(
+                            ui,
+                            "outbound_tls_max",
+                            &mut tls.max_version,
+                            TLS_VERSION_PRESETS,
+                        );
+                    });
+                    ui.end_row();
+                    super::field_label(ui, "cipherSuites", HELP_TLS_CIPHERS);
+                    dirty |= ui.text_edit_singleline(&mut tls.cipher_suites).changed();
+                    ui.end_row();
+                    super::field_label(ui, "curvePreferences", HELP_TLS_CURVES);
+                    dirty |= string_tag_multi_select(
+                        ui,
+                        "outbound_tls_curves",
+                        &mut tls.curve_preferences,
+                        CURVE_PRESETS,
+                    );
+                    ui.end_row();
+                    super::field_label(ui, "disableSystemRoot", HELP_TLS_DISABLE_SYSTEM_ROOT);
+                    dirty |= ui.checkbox(&mut tls.disable_system_root, "").changed();
+                    ui.end_row();
+                    super::field_label(ui, "useSystemCA", HELP_TLS_USE_SYSTEM_CA);
+                    ui.add_enabled_ui(!tls.disable_system_root || tls.use_system_ca, |ui| {
+                        dirty |= ui.checkbox(&mut tls.use_system_ca, "").changed();
+                    });
+                    ui.end_row();
+                    super::field_label(ui, "enableSessionResumption", HELP_TLS_SESSION_RESUMPTION);
+                    dirty |= ui
+                        .checkbox(&mut tls.enable_session_resumption, "")
+                        .changed();
+                    ui.end_row();
+                    super::field_label(ui, "masterKeyLog", HELP_TLS_MASTER_KEY_LOG);
+                    dirty |= ui.text_edit_singleline(&mut tls.master_key_log).changed();
+                    ui.end_row();
                 });
-                ui.end_row();
-                super::field_label(ui, "maxVersion", HELP_TLS_VERSION);
-                ui.horizontal(|ui| {
-                    dirty |= optional_string_combo(ui, "outbound_tls_max", &mut tls.max_version, TLS_VERSION_PRESETS);
-                });
-                ui.end_row();
-                super::field_label(ui, "cipherSuites", HELP_TLS_CIPHERS);
-                dirty |= ui.text_edit_singleline(&mut tls.cipher_suites).changed();
-                ui.end_row();
-                super::field_label(ui, "curvePreferences", HELP_TLS_CURVES);
-                dirty |= string_tag_multi_select(ui, "outbound_tls_curves", &mut tls.curve_preferences, CURVE_PRESETS);
-                ui.end_row();
-                super::field_label(ui, "disableSystemRoot", HELP_TLS_DISABLE_SYSTEM_ROOT);
-                dirty |= ui.checkbox(&mut tls.disable_system_root, "").changed();
-                ui.end_row();
-                super::field_label(ui, "useSystemCA", HELP_TLS_USE_SYSTEM_CA);
-                ui.add_enabled_ui(!tls.disable_system_root || tls.use_system_ca, |ui| {
-                    dirty |= ui.checkbox(&mut tls.use_system_ca, "").changed();
-                });
-                ui.end_row();
-                super::field_label(ui, "enableSessionResumption", HELP_TLS_SESSION_RESUMPTION);
-                dirty |= ui.checkbox(&mut tls.enable_session_resumption, "").changed();
-                ui.end_row();
-                super::field_label(ui, "masterKeyLog", HELP_TLS_MASTER_KEY_LOG);
-                dirty |= ui.text_edit_singleline(&mut tls.master_key_log).changed();
-                ui.end_row();
-            });
         });
     show_preserved_keys(ui, "tlsSettings", tls.extras.keys());
     dirty
@@ -707,31 +809,41 @@ fn show_reality_client_edit(ui: &mut Ui, stream: &mut OutboundStreamDraft) -> bo
         .copied()
         .filter(|name| !crate::xray::REALITY_REFUSED_FINGERPRINTS.contains(name))
         .collect();
-    egui::Grid::new("outbound_reality_grid").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
-        super::field_label(ui, "serverName", HELP_REALITY_SERVER_NAME);
-        dirty |= ui.text_edit_singleline(&mut reality.server_name).changed();
-        ui.end_row();
-        super::field_label(ui, "fingerprint", HELP_REALITY_FINGERPRINT);
-        ui.horizontal(|ui| {
-            dirty |= optional_string_combo(ui, "outbound_reality_fp", &mut reality.fingerprint, &presets);
+    egui::Grid::new("outbound_reality_grid")
+        .num_columns(2)
+        .spacing([16.0, 6.0])
+        .show(ui, |ui| {
+            super::field_label(ui, "serverName", HELP_REALITY_SERVER_NAME);
+            dirty |= ui.text_edit_singleline(&mut reality.server_name).changed();
+            ui.end_row();
+            super::field_label(ui, "fingerprint", HELP_REALITY_FINGERPRINT);
+            ui.horizontal(|ui| {
+                dirty |= optional_string_combo(
+                    ui,
+                    "outbound_reality_fp",
+                    &mut reality.fingerprint,
+                    &presets,
+                );
+            });
+            ui.end_row();
+            super::field_label(ui, "publicKey", HELP_REALITY_PUBLIC_KEY);
+            dirty |= ui.text_edit_singleline(&mut reality.public_key).changed();
+            ui.end_row();
+            super::field_label(ui, "shortId", HELP_REALITY_SHORT_ID);
+            dirty |= ui.text_edit_singleline(&mut reality.short_id).changed();
+            ui.end_row();
+            super::field_label(ui, "spiderX", HELP_REALITY_SPIDER_X);
+            dirty |= ui.text_edit_singleline(&mut reality.spider_x).changed();
+            ui.end_row();
+            super::field_label(ui, "mldsa65Verify", HELP_REALITY_MLDSA65_VERIFY);
+            dirty |=
+                resizable_multiline(ui, &mut reality.mldsa65_verify, 2, "outbound_reality_mldsa")
+                    .changed();
+            ui.end_row();
+            super::field_label(ui, "show", HELP_REALITY_SHOW);
+            dirty |= ui.checkbox(&mut reality.show, "").changed();
+            ui.end_row();
         });
-        ui.end_row();
-        super::field_label(ui, "publicKey", HELP_REALITY_PUBLIC_KEY);
-        dirty |= ui.text_edit_singleline(&mut reality.public_key).changed();
-        ui.end_row();
-        super::field_label(ui, "shortId", HELP_REALITY_SHORT_ID);
-        dirty |= ui.text_edit_singleline(&mut reality.short_id).changed();
-        ui.end_row();
-        super::field_label(ui, "spiderX", HELP_REALITY_SPIDER_X);
-        dirty |= ui.text_edit_singleline(&mut reality.spider_x).changed();
-        ui.end_row();
-        super::field_label(ui, "mldsa65Verify", HELP_REALITY_MLDSA65_VERIFY);
-        dirty |= resizable_multiline(ui, &mut reality.mldsa65_verify, 2, "outbound_reality_mldsa").changed();
-        ui.end_row();
-        super::field_label(ui, "show", HELP_REALITY_SHOW);
-        dirty |= ui.checkbox(&mut reality.show, "").changed();
-        ui.end_row();
-    });
     show_preserved_keys(ui, "realitySettings", reality.extras.keys());
     dirty
 }
@@ -755,10 +867,20 @@ fn headers_edit(ui: &mut Ui, headers: &mut Vec<(String, String)>, id: &str) -> b
     for (index, (key, value)) in headers.iter_mut().enumerate() {
         ui.horizontal(|ui| {
             dirty |= ui
-                .add(egui::TextEdit::singleline(key).id_salt((id, index, "k")).desired_width(140.0).hint_text("name"))
+                .add(
+                    egui::TextEdit::singleline(key)
+                        .id_salt((id, index, "k"))
+                        .desired_width(140.0)
+                        .hint_text("name"),
+                )
                 .changed();
             dirty |= ui
-                .add(egui::TextEdit::singleline(value).id_salt((id, index, "v")).desired_width(220.0).hint_text("value"))
+                .add(
+                    egui::TextEdit::singleline(value)
+                        .id_salt((id, index, "v"))
+                        .desired_width(220.0)
+                        .hint_text("value"),
+                )
                 .changed();
             if ui.button("−").clicked() {
                 remove = Some(index);
@@ -779,7 +901,10 @@ fn headers_edit(ui: &mut Ui, headers: &mut Vec<(String, String)>, id: &str) -> b
 /// Optional signed integer text field: empty = `None`; text that does not parse is ignored.
 fn optional_int_field(ui: &mut Ui, value: &mut Option<i64>) -> bool {
     let mut text = value.map(|v| v.to_string()).unwrap_or_default();
-    if !ui.add(egui::TextEdit::singleline(&mut text).hint_text("default")).changed() {
+    if !ui
+        .add(egui::TextEdit::singleline(&mut text).hint_text("default"))
+        .changed()
+    {
         return false;
     }
     let trimmed = text.trim();
@@ -799,7 +924,10 @@ fn optional_int_field(ui: &mut Ui, value: &mut Option<i64>) -> bool {
 /// Optional unsigned integer text field: empty = `None`; text that does not parse is ignored.
 fn optional_uint_field(ui: &mut Ui, value: &mut Option<u64>) -> bool {
     let mut text = value.map(|v| v.to_string()).unwrap_or_default();
-    if !ui.add(egui::TextEdit::singleline(&mut text).hint_text("default")).changed() {
+    if !ui
+        .add(egui::TextEdit::singleline(&mut text).hint_text("default"))
+        .changed()
+    {
         return false;
     }
     let trimmed = text.trim();

@@ -59,6 +59,8 @@ pub fn quic_params_field_applies(field: &str, direction: StreamDirection) -> boo
 /// because its JSON type is wrong); `0` / `false` written explicitly on disk stay explicit.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct QuicParamsDraft {
+    /// Editor context only. Xray 26.12.22 interprets SI prefixes in base 1000.
+    pub decimal_units: bool,
     /// `congestion`: reno | bbr | brutal | force-brutal (empty = brutal, falling back to bbr
     /// without rates).
     pub congestion: String,
@@ -177,6 +179,7 @@ pub fn parse_quic_params(object: &Map<String, Value>) -> QuicParamsDraft {
     let unsigned = |key: &str| object.get(key).and_then(Value::as_u64);
     let signed = |key: &str| object.get(key).and_then(Value::as_i64);
     QuicParamsDraft {
+        decimal_units: false,
         congestion: text("congestion"),
         debug: flag("debug"),
         bbr_profile: text("bbrProfile"),
@@ -198,7 +201,7 @@ pub fn parse_quic_params(object: &Map<String, Value>) -> QuicParamsDraft {
     }
 }
 
-/// Serializes the draft: non-empty strings trimmed, set options as JSON bool / number, then
+/// Serializes the draft: bandwidth strings verbatim, mode names trimmed, set options as JSON bool / number, then
 /// extras (a typed value wins over an extra under the same key).
 pub fn quic_params_to_value(draft: &QuicParamsDraft) -> Value {
     let mut object = Map::new();
@@ -208,14 +211,21 @@ pub fn quic_params_to_value(draft: &QuicParamsDraft) -> Value {
         ("brutalUp", &draft.brutal_up),
         ("brutalDown", &draft.brutal_down),
     ] {
-        let value = value.trim();
+        let value = if matches!(key, "brutalUp" | "brutalDown") {
+            value.as_str()
+        } else {
+            value.trim()
+        };
         if !value.is_empty() {
             object.insert(key.to_owned(), Value::String(value.to_owned()));
         }
     }
     for (key, value) in [
         ("debug", draft.debug),
-        ("brutalDisableLossCompensation", draft.brutal_disable_loss_compensation),
+        (
+            "brutalDisableLossCompensation",
+            draft.brutal_disable_loss_compensation,
+        ),
         ("disablePathMTUDiscovery", draft.disable_path_mtu_discovery),
         ("disableChromeParrot", draft.disable_chrome_parrot),
         ("disableGSO", draft.disable_gso),
@@ -228,8 +238,14 @@ pub fn quic_params_to_value(draft: &QuicParamsDraft) -> Value {
     for (key, value) in [
         ("initStreamReceiveWindow", draft.init_stream_receive_window),
         ("maxStreamReceiveWindow", draft.max_stream_receive_window),
-        ("initConnectionReceiveWindow", draft.init_connection_receive_window),
-        ("maxConnectionReceiveWindow", draft.max_connection_receive_window),
+        (
+            "initConnectionReceiveWindow",
+            draft.init_connection_receive_window,
+        ),
+        (
+            "maxConnectionReceiveWindow",
+            draft.max_connection_receive_window,
+        ),
     ] {
         if let Some(value) = value {
             object.insert(key.to_owned(), Value::from(value));
@@ -273,7 +289,11 @@ impl QuicParamsDraft {
 
     /// Drops the [`Self::mistyped_keys`] from `extras`; returns true when any was removed.
     pub fn remove_mistyped(&mut self) -> bool {
-        let keys: Vec<String> = self.mistyped_keys().into_iter().map(str::to_owned).collect();
+        let keys: Vec<String> = self
+            .mistyped_keys()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
         for key in &keys {
             self.extras.remove(key);
         }
@@ -346,7 +366,10 @@ pub fn alpn_selects_http3(alpn: &[String]) -> bool {
 /// The core's `StringList`: an array of strings, or one string split at `,` (not trimmed).
 fn string_list(value: Option<&Value>) -> Option<Vec<String>> {
     match value? {
-        Value::Array(items) => items.iter().map(|item| item.as_str().map(str::to_owned)).collect(),
+        Value::Array(items) => items
+            .iter()
+            .map(|item| item.as_str().map(str::to_owned))
+            .collect(),
         Value::String(text) => Some(text.split(',').map(str::to_owned).collect()),
         _ => None,
     }
@@ -361,7 +384,9 @@ pub fn quic_transport_of(stream_settings: &Value) -> Option<QuicTransport> {
             .and_then(Value::as_str)
             .map(|value| value.trim().to_ascii_lowercase())
     };
-    let method = text("method").or_else(|| text("network")).unwrap_or_default();
+    let method = text("method")
+        .or_else(|| text("network"))
+        .unwrap_or_default();
     match method.as_str() {
         "xdrive" if super::xdrive::xdrive_uses_h3(stream_settings) => Some(QuicTransport::XdriveH3),
         "hysteria" => Some(QuicTransport::Hysteria),
@@ -386,8 +411,7 @@ pub fn validate_quic_params_for_transport(
     let congestion = draft.congestion.trim().to_lowercase();
     if !congestion.is_empty() && !transport.congestion_modes().contains(&congestion.as_str()) {
         return Err(format!(
-            "quicParams.congestion \"{}\" is not supported on {} (valid: {}); Xray-core accepts the \
-             config but fails every connection",
+            "quicParams.congestion \"{}\" is not supported on {} (valid: {})",
             draft.congestion.trim(),
             transport.label(),
             transport.congestion_modes().join(", ")
@@ -431,7 +455,7 @@ pub const LEGACY_UDP_HOP_MODE: &str = "intervalLocal,intervalRemote";
 
 /// `finalmask.udp[]` types that take over dialing (`HandleDial()` in the core). The core accepts
 /// such a mask only at `udp[0]` (`FinalMask.DialUDP`: "incorrect index"), so at most one per chain.
-pub const DIAL_HANDLING_UDP_FINALMASK_TYPES: &[&str] = &["udphop", "xicmp"];
+pub const DIAL_HANDLING_UDP_FINALMASK_TYPES: &[&str] = &["udphop", "xicmp", "turn"];
 
 /// What [`migrate_legacy_udp_hop`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -469,10 +493,12 @@ pub fn udphop_layer_from_legacy_udp_hop(
         Value::Object(object) => object,
         other => return Err(format!("quicParams.udpHop must be an object (got {other})")),
     };
-    let remote_ports = PortListValue::parse(object.get("ports"))
-        .ok_or_else(|| "quicParams.udpHop.ports must be a port number or a port list string".to_owned())?;
-    let interval = RangeValue::parse(object.get("interval"))
-        .ok_or_else(|| "quicParams.udpHop.interval must be a number or a \"FROM-TO\" string".to_owned())?;
+    let remote_ports = PortListValue::parse(object.get("ports")).ok_or_else(|| {
+        "quicParams.udpHop.ports must be a port number or a port list string".to_owned()
+    })?;
+    let interval = RangeValue::parse(object.get("interval")).ok_or_else(|| {
+        "quicParams.udpHop.interval must be a number or a \"FROM-TO\" string".to_owned()
+    })?;
     if remote_ports.text.trim().is_empty() {
         return Ok(None);
     }
@@ -523,7 +549,7 @@ pub fn migrate_legacy_udp_hop(
         if DIAL_HANDLING_UDP_FINALMASK_TYPES.contains(&existing_type.as_str()) {
             return Err(format!(
                 "finalmask.udp[{index}] is already a `{existing_type}` layer; Xray-core allows only \
-                 one dial-handling mask (udphop, xicmp), at udp[0] — remove udpHop or that layer"
+                 one dial-handling mask (udphop, xicmp, turn), at udp[0] — remove udpHop or that layer"
             ));
         }
     }
@@ -534,32 +560,43 @@ pub fn migrate_legacy_udp_hop(
 
 /// `Bandwidth.Bps()` of the core (`infra/conf/transport_method.go`): a decimal number and an
 /// optional unit — `b`/`bps`, `k`/`kb`/`kbps`, `m`/…, `g`/…, `t`/… (case-insensitive, powers of
-/// 1024) — read as **bits** per second and returned as bytes per second. Empty is `0`.
+/// 1024 before 26.12.22, see [`QuicParamsDraft::bandwidth`] for decimal units) — read as **bits** per second and returned as bytes per second. Empty is `0`.
 ///
 /// The number ends at the first character that is neither a digit nor `.`, so `1e6`, `-5` or
 /// `mbps` alone are errors, exactly as in the core.
 pub fn quic_bandwidth_bytes_per_sec(text: &str) -> Result<u64, String> {
-    let text = text.trim().to_lowercase();
-    if text.is_empty() {
-        return Ok(0);
+    QuicParamsDraft::bandwidth(text, false)
+}
+
+impl QuicParamsDraft {
+    pub fn bandwidth(text: &str, decimal_units: bool) -> Result<u64, String> {
+        let base: u64 = if decimal_units { 1000 } else { 1024 };
+        let text = text.trim().to_lowercase();
+        if text.is_empty() {
+            return Ok(0);
+        }
+        let split = text
+            .find(|c: char| !c.is_ascii_digit() && c != '.')
+            .unwrap_or(text.len());
+        let (number, unit) = text.split_at(split);
+        let number: f64 = number
+            .parse()
+            .map_err(|_| format!("\"{text}\" does not start with a number"))?;
+        let multiplier: u64 = match unit.trim() {
+            "" | "b" | "bps" => 1,
+            "k" | "kb" | "kbps" => base.pow(1),
+            "m" | "mb" | "mbps" => base.pow(2),
+            "g" | "gb" | "gbps" => base.pow(3),
+            "t" | "tb" | "tbps" => base.pow(4),
+            other => {
+                return Err(format!(
+                    "unsupported unit \"{other}\" (use bps, kbps, mbps, gbps or tbps)"
+                ));
+            }
+        };
+        // `uint64(val*float64(mul)) / 8` — the float-to-integer cast saturates in Rust.
+        Ok((number * multiplier as f64) as u64 / 8)
     }
-    let split = text
-        .find(|c: char| !c.is_ascii_digit() && c != '.')
-        .unwrap_or(text.len());
-    let (number, unit) = text.split_at(split);
-    let number: f64 = number
-        .parse()
-        .map_err(|_| format!("\"{text}\" does not start with a number"))?;
-    let multiplier: u64 = match unit.trim() {
-        "" | "b" | "bps" => 1,
-        "k" | "kb" | "kbps" => 1 << 10,
-        "m" | "mb" | "mbps" => 1 << 20,
-        "g" | "gb" | "gbps" => 1 << 30,
-        "t" | "tb" | "tbps" => 1 << 40,
-        other => return Err(format!("unsupported unit \"{other}\" (use bps, kbps, mbps, gbps or tbps)")),
-    };
-    // `uint64(val*float64(mul)) / 8` — the float-to-integer cast saturates in Rust.
-    Ok((number * multiplier as f64) as u64 / 8)
 }
 
 /// Mirrors the `quicParams` checks of `StreamConfig.Build()`, in the same order, on the values
@@ -582,15 +619,15 @@ pub fn validate_quic_params(draft: &QuicParamsDraft) -> Result<(), String> {
         ));
     }
 
-    let up = quic_bandwidth_bytes_per_sec(&draft.brutal_up)
+    let up = QuicParamsDraft::bandwidth(&draft.brutal_up, draft.decimal_units)
         .map_err(|error| format!("quicParams.brutalUp: {error}"))?;
-    let down = quic_bandwidth_bytes_per_sec(&draft.brutal_down)
+    let down = QuicParamsDraft::bandwidth(&draft.brutal_down, draft.decimal_units)
         .map_err(|error| format!("quicParams.brutalDown: {error}"))?;
     for (key, bytes) in [("brutalUp", up), ("brutalDown", down)] {
         if bytes > 0 && bytes < QUIC_MIN_BRUTAL_BYTES_PER_SEC {
             return Err(format!(
                 "quicParams.{key} must be at least {QUIC_MIN_BRUTAL_BYTES_PER_SEC} bytes per second \
-                 (512 kbps); got {bytes}"
+                 (524288 bps); got {bytes}"
             ));
         }
     }
@@ -614,8 +651,14 @@ pub fn validate_quic_params(draft: &QuicParamsDraft) -> Result<(), String> {
     for (key, window) in [
         ("initStreamReceiveWindow", draft.init_stream_receive_window),
         ("maxStreamReceiveWindow", draft.max_stream_receive_window),
-        ("initConnectionReceiveWindow", draft.init_connection_receive_window),
-        ("maxConnectionReceiveWindow", draft.max_connection_receive_window),
+        (
+            "initConnectionReceiveWindow",
+            draft.init_connection_receive_window,
+        ),
+        (
+            "maxConnectionReceiveWindow",
+            draft.max_connection_receive_window,
+        ),
     ] {
         if let Some(window) = window
             && window > 0
@@ -627,8 +670,16 @@ pub fn validate_quic_params(draft: &QuicParamsDraft) -> Result<(), String> {
         }
     }
     for (key, value, (min, max)) in [
-        ("maxIdleTimeout", draft.max_idle_timeout, QUIC_MAX_IDLE_TIMEOUT_RANGE),
-        ("keepAlivePeriod", draft.keep_alive_period, QUIC_KEEP_ALIVE_PERIOD_RANGE),
+        (
+            "maxIdleTimeout",
+            draft.max_idle_timeout,
+            QUIC_MAX_IDLE_TIMEOUT_RANGE,
+        ),
+        (
+            "keepAlivePeriod",
+            draft.keep_alive_period,
+            QUIC_KEEP_ALIVE_PERIOD_RANGE,
+        ),
     ] {
         if let Some(value) = value
             && value != 0
@@ -698,7 +749,12 @@ mod tests {
         keys.sort_unstable();
         assert_eq!(
             keys,
-            vec!["brutalDown", "initStreamReceiveWindow", "maxIdleTimeout", "maxStreamReceiveWindow"]
+            vec![
+                "brutalDown",
+                "initStreamReceiveWindow",
+                "maxIdleTimeout",
+                "maxStreamReceiveWindow"
+            ]
         );
         assert_eq!(
             validate_quic_params(&draft).unwrap_err(),
@@ -711,7 +767,10 @@ mod tests {
         let mut draft = parse(json!({"brutalUp": 1, "debug": null, "x": 1}));
         draft.brutal_up = "200 mbps".to_owned();
         assert!(draft.mistyped_keys().is_empty());
-        assert_eq!(quic_params_to_value(&draft), json!({"brutalUp": "200 mbps", "debug": null, "x": 1}));
+        assert_eq!(
+            quic_params_to_value(&draft),
+            json!({"brutalUp": "200 mbps", "debug": null, "x": 1})
+        );
 
         draft.brutal_up.clear();
         assert!(draft.remove_mistyped());
@@ -726,7 +785,10 @@ mod tests {
             bbr_profile: " standard ".to_owned(),
             ..QuicParamsDraft::default()
         };
-        assert_eq!(quic_params_to_value(&draft), json!({"bbrProfile": "standard"}));
+        assert_eq!(
+            quic_params_to_value(&draft),
+            json!({"bbrProfile": "standard"})
+        );
     }
 
     #[test]
@@ -765,25 +827,71 @@ mod tests {
             json!({"maxIdleTimeout": 120, "keepAlivePeriod": 2, "maxIncomingStreams": 8}),
         ];
         for value in ok {
-            assert_eq!(validate_quic_params(&parse(value.clone())), Ok(()), "{value}");
+            assert_eq!(
+                validate_quic_params(&parse(value.clone())),
+                Ok(()),
+                "{value}"
+            );
         }
         let bad = [
             (json!({"congestion": "cubic"}), "unknown value \"cubic\""),
             (json!({"bbrProfile": "turbo"}), "unknown profile \"turbo\""),
-            (json!({"congestion": "force-brutal"}), "force-brutal requires brutalUp"),
-            (json!({"congestion": "force-brutal", "brutalUp": "0"}), "force-brutal requires brutalUp"),
-            (json!({"brutalUp": "511 kbps"}), "brutalUp must be at least 65536"),
-            (json!({"brutalDown": "100 bps"}), "brutalDown must be at least 65536"),
-            (json!({"brutalUp": "fast"}), "brutalUp: \"fast\" does not start with a number"),
-            (json!({"brutalDown": "10 mib"}), "brutalDown: unsupported unit \"mib\""),
-            (json!({"maxStreamReceiveWindow": 16_383}), "maxStreamReceiveWindow must be at least 16384"),
-            (json!({"initConnectionReceiveWindow": 1}), "initConnectionReceiveWindow must be at least"),
-            (json!({"maxIdleTimeout": 3}), "maxIdleTimeout must be between 4 and 120"),
-            (json!({"maxIdleTimeout": -1}), "maxIdleTimeout must be between 4 and 120"),
-            (json!({"keepAlivePeriod": 61}), "keepAlivePeriod must be between 2 and 60"),
-            (json!({"maxIncomingStreams": 7}), "maxIncomingStreams must be at least 8"),
-            (json!({"maxIncomingStreams": -8}), "maxIncomingStreams must be at least 8"),
-            (json!({"disableGSO": "yes"}), "disableGSO must be true or false"),
+            (
+                json!({"congestion": "force-brutal"}),
+                "force-brutal requires brutalUp",
+            ),
+            (
+                json!({"congestion": "force-brutal", "brutalUp": "0"}),
+                "force-brutal requires brutalUp",
+            ),
+            (
+                json!({"brutalUp": "511 kbps"}),
+                "brutalUp must be at least 65536",
+            ),
+            (
+                json!({"brutalDown": "100 bps"}),
+                "brutalDown must be at least 65536",
+            ),
+            (
+                json!({"brutalUp": "fast"}),
+                "brutalUp: \"fast\" does not start with a number",
+            ),
+            (
+                json!({"brutalDown": "10 mib"}),
+                "brutalDown: unsupported unit \"mib\"",
+            ),
+            (
+                json!({"maxStreamReceiveWindow": 16_383}),
+                "maxStreamReceiveWindow must be at least 16384",
+            ),
+            (
+                json!({"initConnectionReceiveWindow": 1}),
+                "initConnectionReceiveWindow must be at least",
+            ),
+            (
+                json!({"maxIdleTimeout": 3}),
+                "maxIdleTimeout must be between 4 and 120",
+            ),
+            (
+                json!({"maxIdleTimeout": -1}),
+                "maxIdleTimeout must be between 4 and 120",
+            ),
+            (
+                json!({"keepAlivePeriod": 61}),
+                "keepAlivePeriod must be between 2 and 60",
+            ),
+            (
+                json!({"maxIncomingStreams": 7}),
+                "maxIncomingStreams must be at least 8",
+            ),
+            (
+                json!({"maxIncomingStreams": -8}),
+                "maxIncomingStreams must be at least 8",
+            ),
+            (
+                json!({"disableGSO": "yes"}),
+                "disableGSO must be true or false",
+            ),
         ];
         for (value, needle) in bad {
             let error = validate_quic_params(&parse(value.clone())).expect_err(&value.to_string());
@@ -793,16 +901,26 @@ mod tests {
 
     #[test]
     fn quic_transport_follows_method_security_and_exact_h3_alpn() {
-        let xhttp = |security: &str, alpn: Value| {
-            json!({"network": "xhttp", "security": security, "tlsSettings": {"alpn": alpn}})
-        };
+        let xhttp = |security: &str, alpn: Value| json!({"network": "xhttp", "security": security, "tlsSettings": {"alpn": alpn}});
         let cases = [
-            (json!({"network": "hysteria"}), Some(QuicTransport::Hysteria)),
-            (json!({"method": " Hysteria "}), Some(QuicTransport::Hysteria)),
+            (
+                json!({"network": "hysteria"}),
+                Some(QuicTransport::Hysteria),
+            ),
+            (
+                json!({"method": " Hysteria "}),
+                Some(QuicTransport::Hysteria),
+            ),
             (xhttp("tls", json!(["h3"])), Some(QuicTransport::XhttpH3)),
             (xhttp("TLS", json!("h3")), Some(QuicTransport::XhttpH3)),
-            (json!({"network": "splithttp", "security": "tls", "tlsSettings": {"alpn": ["h3"]}}), Some(QuicTransport::XhttpH3)),
-            (json!({"method": "xhttp", "security": "tls", "tlsSettings": {"alpn": "h3"}}), Some(QuicTransport::XhttpH3)),
+            (
+                json!({"network": "splithttp", "security": "tls", "tlsSettings": {"alpn": ["h3"]}}),
+                Some(QuicTransport::XhttpH3),
+            ),
+            (
+                json!({"method": "xhttp", "security": "tls", "tlsSettings": {"alpn": "h3"}}),
+                Some(QuicTransport::XhttpH3),
+            ),
             // Exactly one entry, compared as the core does: no trim, case-sensitive.
             (xhttp("tls", json!(["h3", "h2"])), None),
             (xhttp("tls", json!("h3,h2")), None),
@@ -812,7 +930,10 @@ mod tests {
             (json!({"network": "xhttp", "security": "tls"}), None),
             (xhttp("reality", json!(["h3"])), None),
             (xhttp("none", json!(["h3"])), None),
-            (json!({"network": "tcp", "security": "tls", "tlsSettings": {"alpn": ["h3"]}}), None),
+            (
+                json!({"network": "tcp", "security": "tls", "tlsSettings": {"alpn": ["h3"]}}),
+                None,
+            ),
             (json!({}), None),
         ];
         for (stream, expected) in cases {
@@ -830,15 +951,28 @@ mod tests {
             ..QuicParamsDraft::default()
         };
         for ok in ["", "reno", "BBR", "force-brutal"] {
-            assert_eq!(validate_quic_params_for_transport(&draft(ok), QuicTransport::XhttpH3), Ok(()), "{ok}");
+            assert_eq!(
+                validate_quic_params_for_transport(&draft(ok), QuicTransport::XhttpH3),
+                Ok(()),
+                "{ok}"
+            );
         }
         for congestion in ["brutal", "Brutal"] {
-            let error = validate_quic_params_for_transport(&draft(congestion), QuicTransport::XhttpH3).unwrap_err();
-            assert!(error.contains("is not supported on XHTTP/3 (valid: reno, bbr, force-brutal)"), "{error}");
-            assert_eq!(validate_quic_params_for_transport(&draft(congestion), QuicTransport::Hysteria), Ok(()));
+            let error =
+                validate_quic_params_for_transport(&draft(congestion), QuicTransport::XhttpH3)
+                    .unwrap_err();
+            assert!(
+                error.contains("is not supported on XHTTP/3 (valid: reno, bbr, force-brutal)"),
+                "{error}"
+            );
+            assert_eq!(
+                validate_quic_params_for_transport(&draft(congestion), QuicTransport::Hysteria),
+                Ok(())
+            );
         }
         // Transport-independent rules still apply first.
-        let error = validate_quic_params_for_transport(&draft("cubic"), QuicTransport::XhttpH3).unwrap_err();
+        let error = validate_quic_params_for_transport(&draft("cubic"), QuicTransport::XhttpH3)
+            .unwrap_err();
         assert!(error.contains("unknown value \"cubic\""), "{error}");
 
         assert_eq!(QuicTransport::Hysteria.default_congestion(), "brutal");
@@ -855,14 +989,27 @@ mod tests {
                    "finalmask": {"quicParams": quic_params}})
         };
         let brutal = json!({"congestion": "brutal"});
-        let error = validate_stream_quic_params(&stream("xhttp", json!(["h3"]), brutal.clone())).unwrap_err();
-        assert!(error.starts_with("streamSettings.finalmask.quicParams.congestion \"brutal\""), "{error}");
+        let error = validate_stream_quic_params(&stream("xhttp", json!(["h3"]), brutal.clone()))
+            .unwrap_err();
+        assert!(
+            error.starts_with("streamSettings.finalmask.quicParams.congestion \"brutal\""),
+            "{error}"
+        );
         // XHTTP over TCP never reads quicParams; Hysteria handles brutal.
-        assert_eq!(validate_stream_quic_params(&stream("xhttp", json!(["h2"]), brutal.clone())), Ok(()));
-        assert_eq!(validate_stream_quic_params(&stream("hysteria", json!(["h3"]), brutal)), Ok(()));
+        assert_eq!(
+            validate_stream_quic_params(&stream("xhttp", json!(["h2"]), brutal.clone())),
+            Ok(())
+        );
+        assert_eq!(
+            validate_stream_quic_params(&stream("hysteria", json!(["h3"]), brutal)),
+            Ok(())
+        );
         // No quicParams / a foreign finalmask: nothing to check here.
-        assert_eq!(validate_stream_quic_params(&json!({"network": "xhttp", "security": "tls",
-            "tlsSettings": {"alpn": ["h3"]}, "finalmask": "x"})), Ok(()));
+        assert_eq!(
+            validate_stream_quic_params(&json!({"network": "xhttp", "security": "tls",
+            "tlsSettings": {"alpn": ["h3"]}, "finalmask": "x"})),
+            Ok(())
+        );
     }
 
     fn layer(layer_type: &str) -> FinalMaskLayerDraft {
@@ -874,10 +1021,11 @@ mod tests {
 
     #[test]
     fn legacy_udp_hop_becomes_an_interval_local_remote_layer_in_its_json_shape() {
-        let (converted, dropped) =
-            udphop_layer_from_legacy_udp_hop(&json!({"ports": "20000-50000", "interval": "10-20", "x": 1}))
-                .expect("valid")
-                .expect("active");
+        let (converted, dropped) = udphop_layer_from_legacy_udp_hop(
+            &json!({"ports": "20000-50000", "interval": "10-20", "x": 1}),
+        )
+        .expect("valid")
+        .expect("active");
         assert_eq!(converted.layer_type, "udphop");
         assert_eq!(
             converted.settings,
@@ -889,22 +1037,39 @@ mod tests {
         let (converted, _) = udphop_layer_from_legacy_udp_hop(&json!({"ports": 443}))
             .expect("valid")
             .expect("active");
-        assert_eq!(converted.settings, json!({"mode": "intervalLocal,intervalRemote", "remotePorts": 443}));
-        let (converted, _) = udphop_layer_from_legacy_udp_hop(&json!({"ports": "1000,2000", "interval": 30}))
-            .expect("valid")
-            .expect("active");
+        assert_eq!(
+            converted.settings,
+            json!({"mode": "intervalLocal,intervalRemote", "remotePorts": 443})
+        );
+        let (converted, _) =
+            udphop_layer_from_legacy_udp_hop(&json!({"ports": "1000,2000", "interval": 30}))
+                .expect("valid")
+                .expect("active");
         assert_eq!(converted.settings["interval"], json!(30));
     }
 
     #[test]
     fn legacy_udp_hop_without_ports_did_not_hop_and_bad_shapes_are_refused() {
-        for inactive in [json!(null), json!({}), json!({"interval": 30}), json!({"ports": ""}), json!({"ports": null})] {
-            assert_eq!(udphop_layer_from_legacy_udp_hop(&inactive), Ok(None), "{inactive}");
+        for inactive in [
+            json!(null),
+            json!({}),
+            json!({"interval": 30}),
+            json!({"ports": ""}),
+            json!({"ports": null}),
+        ] {
+            assert_eq!(
+                udphop_layer_from_legacy_udp_hop(&inactive),
+                Ok(None),
+                "{inactive}"
+            );
         }
         for (bad, needle) in [
             (json!("20000-50000"), "udpHop must be an object"),
             (json!({"ports": [1, 2]}), "udpHop.ports must be"),
-            (json!({"ports": "1-2", "interval": 1.5}), "udpHop.interval must be"),
+            (
+                json!({"ports": "1-2", "interval": 1.5}),
+                "udpHop.interval must be",
+            ),
         ] {
             let error = udphop_layer_from_legacy_udp_hop(&bad).expect_err(&bad.to_string());
             assert!(error.contains(needle), "{bad}: {error}");
@@ -913,7 +1078,8 @@ mod tests {
 
     #[test]
     fn migration_follows_direction_and_respects_the_dial_handling_slot() {
-        let draft = parse(json!({"congestion": "bbr", "udpHop": {"ports": "20000-50000", "interval": 30}}));
+        let draft =
+            parse(json!({"congestion": "bbr", "udpHop": {"ports": "20000-50000", "interval": 30}}));
         assert!(draft.has_legacy_udp_hop());
 
         // Inbound: a listener never read udpHop — removed, the chain untouched.
@@ -930,7 +1096,9 @@ mod tests {
         let (mut outbound, mut udp) = (draft.clone(), vec![layer("salamander")]);
         assert_eq!(
             migrate_legacy_udp_hop(&mut outbound, &mut udp, StreamDirection::Outbound),
-            Ok(LegacyUdpHopMigration::Migrated { dropped_keys: Vec::new() })
+            Ok(LegacyUdpHopMigration::Migrated {
+                dropped_keys: Vec::new()
+            })
         );
         assert!(!outbound.has_legacy_udp_hop());
         assert_eq!(udp.len(), 2);
@@ -941,7 +1109,8 @@ mod tests {
         // Outbound with another dial-handling mask anywhere: refused, nothing changed.
         for existing in ["udphop", " XICMP "] {
             let (mut outbound, mut udp) = (draft.clone(), vec![layer("noise"), layer(existing)]);
-            let error = migrate_legacy_udp_hop(&mut outbound, &mut udp, StreamDirection::Outbound).unwrap_err();
+            let error = migrate_legacy_udp_hop(&mut outbound, &mut udp, StreamDirection::Outbound)
+                .unwrap_err();
             assert!(error.contains("finalmask.udp[1] is already a"), "{error}");
             assert!(outbound.has_legacy_udp_hop());
             assert_eq!(udp.len(), 2);
@@ -958,26 +1127,48 @@ mod tests {
 
         // A broken shape is refused on an outbound, removed on an inbound (it is dead there).
         let broken = parse(json!({"udpHop": "20000-50000"}));
-        assert!(migrate_legacy_udp_hop(&mut broken.clone(), &mut Vec::new(), StreamDirection::Outbound).is_err());
+        assert!(
+            migrate_legacy_udp_hop(
+                &mut broken.clone(),
+                &mut Vec::new(),
+                StreamDirection::Outbound
+            )
+            .is_err()
+        );
         assert_eq!(
-            migrate_legacy_udp_hop(&mut broken.clone(), &mut Vec::new(), StreamDirection::Inbound),
+            migrate_legacy_udp_hop(
+                &mut broken.clone(),
+                &mut Vec::new(),
+                StreamDirection::Inbound
+            ),
             Ok(LegacyUdpHopMigration::RemovedServerSide)
         );
-        assert!(migrate_legacy_udp_hop(&mut QuicParamsDraft::default(), &mut Vec::new(), StreamDirection::Inbound).is_err());
+        assert!(
+            migrate_legacy_udp_hop(
+                &mut QuicParamsDraft::default(),
+                &mut Vec::new(),
+                StreamDirection::Inbound
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn field_applicability_follows_direction() {
         use StreamDirection::{Inbound, Outbound};
         assert!(quic_params_field_applies("disableStatelessReset", Inbound));
-        assert!(!quic_params_field_applies("disableStatelessReset", Outbound));
+        assert!(!quic_params_field_applies(
+            "disableStatelessReset",
+            Outbound
+        ));
         for field in OUTBOUND_ONLY_QUIC_PARAMS_FIELDS {
             assert!(!quic_params_field_applies(field, Inbound));
             assert!(quic_params_field_applies(field, Outbound));
         }
         for (field, _) in KNOWN_FIELDS {
             assert!(
-                quic_params_field_applies(field, Inbound) || quic_params_field_applies(field, Outbound),
+                quic_params_field_applies(field, Inbound)
+                    || quic_params_field_applies(field, Outbound),
                 "{field} applies nowhere"
             );
         }

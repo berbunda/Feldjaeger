@@ -18,8 +18,8 @@
 //! (Roadmap §3:123), which this mirrors.
 
 use crate::xray::{
-    FinalMaskLayerDraft, InboundClientProtocol, ParsedShareUri, ShareProtocol, ShareSecurity, ShareTransport,
-    server_finalmask_from_client,
+    FinalMaskLayerDraft, InboundClientProtocol, ParsedShareUri, ShareProtocol, ShareSecurity,
+    ShareTransport, server_finalmask_from_client,
 };
 
 /// A parsed share URI, summarized for display, plus every warning about what this import can't
@@ -151,7 +151,8 @@ fn import_finalmask(parsed: &ParsedShareUri, warnings: &mut Vec<String>) -> (Lay
     }
     if import.tcp.is_some() {
         warnings.push(
-            "fm.tcp is not imported — a Hysteria inbound listens only through finalmask.udp.".to_owned(),
+            "fm.tcp is not imported — a Hysteria inbound listens only through finalmask.udp."
+                .to_owned(),
         );
     }
     if parsed.obfs_salamander_password.is_some() {
@@ -160,14 +161,23 @@ fn import_finalmask(parsed: &ParsedShareUri, warnings: &mut Vec<String>) -> (Lay
     (None, import.udp)
 }
 
-fn summarize_finalmask(tcp: Option<&[FinalMaskLayerDraft]>, udp: Option<&[FinalMaskLayerDraft]>) -> Option<String> {
+fn summarize_finalmask(
+    tcp: Option<&[FinalMaskLayerDraft]>,
+    udp: Option<&[FinalMaskLayerDraft]>,
+) -> Option<String> {
     let chain = |key: &str, layers: Option<&[FinalMaskLayerDraft]>| {
         layers.map(|layers| {
-            let types: Vec<&str> = layers.iter().map(|layer| layer.layer_type.as_str()).collect();
+            let types: Vec<&str> = layers
+                .iter()
+                .map(|layer| layer.layer_type.as_str())
+                .collect();
             format!("{key}: {}", types.join(", "))
         })
     };
-    let parts: Vec<String> = [chain("tcp", tcp), chain("udp", udp)].into_iter().flatten().collect();
+    let parts: Vec<String> = [chain("tcp", tcp), chain("udp", udp)]
+        .into_iter()
+        .flatten()
+        .collect();
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
@@ -281,20 +291,32 @@ mod tests {
         assert_eq!(preview.email_hint, "label");
         assert!(preview.security_summary.contains("reality"));
         assert!(preview.security_summary.contains("sni=example.com"));
-        assert!(preview.warnings.iter().any(|w| w.contains("private key") && w.contains("PUB")));
+        assert!(
+            preview
+                .warnings
+                .iter()
+                .any(|w| w.contains("private key") && w.contains("PUB"))
+        );
     }
 
     #[test]
     fn tls_import_always_warns_about_missing_certificate() {
-        let parsed = parse_share_uri("trojan://pw@host:443?security=tls&sni=example.com").expect("parse");
+        let parsed =
+            parse_share_uri("trojan://pw@host:443?security=tls&sni=example.com").expect("parse");
         let preview = build_import_preview(parsed);
-        assert!(preview.warnings.iter().any(|w| w.contains("certificateFile")));
+        assert!(
+            preview
+                .warnings
+                .iter()
+                .any(|w| w.contains("certificateFile"))
+        );
     }
 
     #[test]
     fn tls_import_warns_about_insecure_and_does_not_apply_it() {
         let parsed =
-            parse_share_uri("trojan://pw@host:443?security=tls&sni=example.com&allowInsecure=1").expect("parse");
+            parse_share_uri("trojan://pw@host:443?security=tls&sni=example.com&allowInsecure=1")
+                .expect("parse");
         let preview = build_import_preview(parsed);
         assert!(preview.warnings.iter().any(|w| w.contains("not applied")));
         assert!(!preview.security_summary.contains("allowInsecure"));
@@ -333,10 +355,9 @@ mod tests {
 
     #[test]
     fn hysteria_port_hop_and_pin_warn() {
-        let parsed = parse_share_uri(
-            "hy2://auth@host:443,5000-6000?sni=example.com&pinSHA256=deadbeef",
-        )
-        .expect("parse");
+        let parsed =
+            parse_share_uri("hy2://auth@host:443,5000-6000?sni=example.com&pinSHA256=deadbeef")
+                .expect("parse");
         let preview = build_import_preview(parsed);
         assert_eq!(preview.protocol, InboundClientProtocol::Hysteria);
         assert_eq!(preview.transport_summary, "hysteria (QUIC)");
@@ -358,13 +379,38 @@ mod tests {
             layer_type: kind.to_owned(),
             settings,
         };
-        assert_eq!(preview.finalmask_tcp, Some(vec![layer("sudoku", serde_json::json!({"password": "p"}))]));
-        assert_eq!(preview.finalmask_udp, Some(vec![layer("mkcp-legacy", serde_json::json!({"value": "s"}))]));
-        assert_eq!(preview.finalmask_summary.as_deref(), Some("tcp: sudoku · udp: mkcp-legacy"));
-        assert!(preview.warnings.iter().any(|w| w.contains("`fragment`")), "{:?}", preview.warnings);
+        assert_eq!(
+            preview.finalmask_tcp,
+            Some(vec![layer("sudoku", serde_json::json!({"password": "p"}))])
+        );
+        assert_eq!(
+            preview.finalmask_udp,
+            Some(vec![layer(
+                "mkcp-legacy",
+                serde_json::json!({"value": "s"})
+            )])
+        );
+        assert_eq!(
+            preview.finalmask_summary.as_deref(),
+            Some("tcp: sudoku · udp: mkcp-legacy")
+        );
+        assert!(
+            preview.warnings.iter().any(|w| w.contains("`fragment`")),
+            "{:?}",
+            preview.warnings
+        );
 
-        let plain = build_import_preview(parse_share_uri("trojan://pw@host:443?security=tls").expect("parse"));
-        assert_eq!((plain.finalmask_tcp, plain.finalmask_udp, plain.finalmask_summary), (None, None, None));
+        let plain = build_import_preview(
+            parse_share_uri("trojan://pw@host:443?security=tls").expect("parse"),
+        );
+        assert_eq!(
+            (
+                plain.finalmask_tcp,
+                plain.finalmask_udp,
+                plain.finalmask_summary
+            ),
+            (None, None, None)
+        );
     }
 
     #[test]
@@ -378,23 +424,46 @@ mod tests {
         assert_eq!(preview.finalmask_tcp, None);
         let udp = preview.finalmask_udp.expect("udp");
         assert_eq!(udp[0].settings, serde_json::json!({"password": "fm"}));
-        assert!(preview.warnings.iter().any(|w| w.contains("fm.tcp is not imported")));
-        assert!(preview.warnings.iter().any(|w| w.contains("`obfs` is ignored")));
+        assert!(
+            preview
+                .warnings
+                .iter()
+                .any(|w| w.contains("fm.tcp is not imported"))
+        );
+        assert!(
+            preview
+                .warnings
+                .iter()
+                .any(|w| w.contains("`obfs` is ignored"))
+        );
 
-        let gecko = build_import_preview(parse_share_uri("hy2://a@host:443?obfs=gecko&obfs-password=x").expect("parse"));
+        let gecko = build_import_preview(
+            parse_share_uri("hy2://a@host:443?obfs=gecko&obfs-password=x").expect("parse"),
+        );
         assert_eq!(gecko.finalmask_udp, None);
-        assert!(gecko.warnings.iter().any(|w| w.contains("obfs=gecko")), "{:?}", gecko.warnings);
+        assert!(
+            gecko.warnings.iter().any(|w| w.contains("obfs=gecko")),
+            "{:?}",
+            gecko.warnings
+        );
     }
 
     #[test]
     fn hysteria_obfs_password_produces_no_warning_itself() {
-        let parsed = parse_share_uri("hy2://auth@host:443?obfs=salamander&obfs-password=cat").expect("parse");
+        let parsed = parse_share_uri("hy2://auth@host:443?obfs=salamander&obfs-password=cat")
+            .expect("parse");
         let preview = build_import_preview(parsed);
         assert!(!preview.warnings.iter().any(|w| w.contains("obfs")));
-        assert_eq!(preview.parsed.obfs_salamander_password.as_deref(), Some("cat"));
+        assert_eq!(
+            preview.parsed.obfs_salamander_password.as_deref(),
+            Some("cat")
+        );
         let udp = preview.finalmask_udp.expect("salamander layer");
         assert_eq!(udp[0].layer_type, "salamander");
         assert_eq!(udp[0].settings, serde_json::json!({"password": "cat"}));
-        assert_eq!(preview.finalmask_summary.as_deref(), Some("udp: salamander"));
+        assert_eq!(
+            preview.finalmask_summary.as_deref(),
+            Some("udp: salamander")
+        );
     }
 }

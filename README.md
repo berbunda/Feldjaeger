@@ -2,6 +2,14 @@
 
 Feldjaeger is a local desktop control panel for managing remote Xray servers over SSH without exposing an admin web interface.
 
+## Xray-core compatibility
+
+Feldjäger 0.5.91-0 targets **Xray-core 26.12.31** on Linux with systemd. About and Copy Version Info show that development baseline. Discovery reports the actual server version. Check the selected release report in Xray Management before updating. For 26.12.31, confirm the per-file migration preview for Sudoku and XDRIVE before updating. Coordinate the settings with the peer. Unknown fields are preserved.
+
+Saving requires a discovered Xray binary and configuration. Feldjäger tests the candidate before replacing the live file and verifies the installed configuration again. Keep the executable backup and matching configuration together for rollback. Binary backup uses GNU cp and cmp on the server. Directory validation uses find.
+
+Updating to 26.12.31 requires root access, a regular executable and a complete JSON snapshot. Failed startup triggers automatic rollback. After a lost SSH connection, reconnect with the same administrative account to resume recovery. Until then the service may be unavailable. See the [migration guide and test results](docs/Xray-core-26.12.31.md) and [local acceptance scenarios](docs/acceptance/26.12.31/README.md). XDRIVE peers should run matching versions.
+
 ## Application logging
 
 Feldjäger uses the Rust `tracing` ecosystem (`tracing`, `tracing-subscriber`, `tracing-appender`) for structured application diagnostics.

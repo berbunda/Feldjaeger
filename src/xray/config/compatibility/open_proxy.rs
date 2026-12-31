@@ -27,7 +27,11 @@ use super::plaintext_outbound::is_private_ip;
 
 /// JSON path of the missing authentication when `inbound` is an open proxy, else `None`.
 pub(super) fn open_proxy_location(inbound: &Value) -> Option<String> {
-    let protocol = inbound.get("protocol").and_then(Value::as_str)?.trim().to_ascii_lowercase();
+    let protocol = inbound
+        .get("protocol")
+        .and_then(Value::as_str)?
+        .trim()
+        .to_ascii_lowercase();
     let settings = inbound.get("settings");
     let location = match protocol.as_str() {
         "socks" | "mixed" => {
@@ -45,7 +49,11 @@ pub(super) fn open_proxy_location(inbound: &Value) -> Option<String> {
 
 /// `settings.accounts` / `settings.users` when the HTTP inbound authenticates nobody.
 fn http_unauthenticated_location(settings: Option<&Value>) -> Option<&'static str> {
-    let field = |key: &str| settings.and_then(|settings| settings.get(key)).filter(|value| !value.is_null());
+    let field = |key: &str| {
+        settings
+            .and_then(|settings| settings.get(key))
+            .filter(|value| !value.is_null())
+    };
     let (location, accounts) = match (field("accounts"), field("users")) {
         (Some(accounts), _) => ("settings.accounts", Some(accounts)),
         (None, Some(users)) => ("settings.users", Some(users)),
@@ -72,7 +80,10 @@ fn listen_is_exposed(listen: Option<&Value>) -> bool {
     if text.starts_with('/') || text.starts_with('@') {
         return false;
     }
-    let unbracketed = text.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')).unwrap_or(text);
+    let unbracketed = text
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(text);
     let ip = unbracketed
         .parse::<IpAddr>()
         .ok()
@@ -101,8 +112,12 @@ mod tests {
             open_proxy_location(&json!({"protocol": "socks", "port": 1080})),
             Some("settings.auth".to_owned())
         );
-        let noauth = json!({"protocol": "mixed", "listen": "0.0.0.0", "settings": {"auth": "noauth"}});
-        assert_eq!(open_proxy_location(&noauth), Some("settings.auth".to_owned()));
+        let noauth =
+            json!({"protocol": "mixed", "listen": "0.0.0.0", "settings": {"auth": "noauth"}});
+        assert_eq!(
+            open_proxy_location(&noauth),
+            Some("settings.auth".to_owned())
+        );
     }
 
     #[test]
@@ -116,12 +131,20 @@ mod tests {
 
     #[test]
     fn http_accounts_replace_users_even_when_empty() {
-        let users_only = json!({"protocol": "http", "settings": {"users": [{"user": "a", "pass": "b"}]}});
+        let users_only =
+            json!({"protocol": "http", "settings": {"users": [{"user": "a", "pass": "b"}]}});
         assert_eq!(open_proxy_location(&users_only), None);
         let empty_accounts = json!({"protocol": "http", "settings": {"accounts": [], "users": [{"user": "a", "pass": "b"}]}});
-        assert_eq!(open_proxy_location(&empty_accounts), Some("settings.accounts".to_owned()));
-        let null_accounts = json!({"protocol": "http", "settings": {"accounts": null, "users": []}});
-        assert_eq!(open_proxy_location(&null_accounts), Some("settings.users".to_owned()));
+        assert_eq!(
+            open_proxy_location(&empty_accounts),
+            Some("settings.accounts".to_owned())
+        );
+        let null_accounts =
+            json!({"protocol": "http", "settings": {"accounts": null, "users": []}});
+        assert_eq!(
+            open_proxy_location(&null_accounts),
+            Some("settings.users".to_owned())
+        );
         assert_eq!(
             open_proxy_location(&json!({"protocol": "http"})),
             Some("settings.accounts".to_owned())
@@ -131,8 +154,16 @@ mod tests {
     #[test]
     fn local_and_private_listen_addresses_are_not_open() {
         for listen in [
-            "127.0.0.1", "::1", "[::1]", "10.0.0.5", "192.168.1.1", "fd00::1", "100.64.1.1", "100.127.255.254",
-            "/run/xray.sock", "@xray",
+            "127.0.0.1",
+            "::1",
+            "[::1]",
+            "10.0.0.5",
+            "192.168.1.1",
+            "fd00::1",
+            "100.64.1.1",
+            "100.127.255.254",
+            "/run/xray.sock",
+            "@xray",
         ] {
             let inbound = json!({"protocol": "socks", "listen": listen});
             assert_eq!(open_proxy_location(&inbound), None, "{listen}");
@@ -142,7 +173,16 @@ mod tests {
     #[test]
     fn wildcard_and_public_listen_addresses_are_open() {
         // 198.18.0.0/15 is no LAN range since v26.10.29; 100.128.0.1 is just past CGNAT.
-        for listen in ["", "0.0.0.0", "::", "[::]", "1.2.3.4", "2a01:4f8::1", "198.18.0.1", "100.128.0.1"] {
+        for listen in [
+            "",
+            "0.0.0.0",
+            "::",
+            "[::]",
+            "1.2.3.4",
+            "2a01:4f8::1",
+            "198.18.0.1",
+            "100.128.0.1",
+        ] {
             let inbound = json!({"protocol": "http", "listen": listen});
             assert!(open_proxy_location(&inbound).is_some(), "{listen}");
         }
@@ -151,7 +191,11 @@ mod tests {
     #[test]
     fn other_protocols_are_never_open_proxies() {
         for protocol in ["vless", "trojan", "shadowsocks", "vmess", "tunnel"] {
-            assert_eq!(open_proxy_location(&json!({"protocol": protocol})), None, "{protocol}");
+            assert_eq!(
+                open_proxy_location(&json!({"protocol": protocol})),
+                None,
+                "{protocol}"
+            );
         }
     }
 }

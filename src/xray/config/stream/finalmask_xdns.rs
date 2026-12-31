@@ -164,7 +164,10 @@ fn parse_domain(object: &Map<String, Value>) -> Option<XdnsDomain> {
     }
     let types = match object.get("types") {
         None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(items)) => items.iter().map(Value::as_i64).collect::<Option<Vec<_>>>()?,
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(Value::as_i64)
+            .collect::<Option<Vec<_>>>()?,
         Some(_) => return None,
     };
     Some(XdnsDomain {
@@ -199,8 +202,14 @@ pub fn parse_xdns_settings(settings: &Value) -> Option<XdnsSettings> {
         return None;
     }
     Some(XdnsSettings {
-        domains: objects(object.get("domains"))?.into_iter().map(parse_domain).collect::<Option<_>>()?,
-        resolvers: objects(object.get("resolvers"))?.into_iter().map(parse_resolver).collect::<Option<_>>()?,
+        domains: objects(object.get("domains"))?
+            .into_iter()
+            .map(parse_domain)
+            .collect::<Option<_>>()?,
+        resolvers: objects(object.get("resolvers"))?
+            .into_iter()
+            .map(parse_resolver)
+            .collect::<Option<_>>()?,
         extra_poll: integer_field(object.get("extraPoll"))?,
         extras: extras_of(object, KNOWN_XDNS_KEYS),
     })
@@ -220,13 +229,19 @@ fn strings_to_value(items: &[String]) -> Value {
 fn domain_to_value(domain: &XdnsDomain) -> Value {
     let mut object = Map::new();
     object.insert("names".to_owned(), strings_to_value(&domain.names));
-    for (key, value) in [("lenLimit", domain.len_limit), ("labelLimit", domain.label_limit)] {
+    for (key, value) in [
+        ("lenLimit", domain.len_limit),
+        ("labelLimit", domain.label_limit),
+    ] {
         if let Some(value) = value {
             object.insert(key.to_owned(), Value::from(value));
         }
     }
     if !domain.types.is_empty() {
-        object.insert("types".to_owned(), Value::Array(domain.types.iter().copied().map(Value::from).collect()));
+        object.insert(
+            "types".to_owned(),
+            Value::Array(domain.types.iter().copied().map(Value::from).collect()),
+        );
     }
     if let Some(edns0) = domain.edns0 {
         object.insert("edns0".to_owned(), Value::from(edns0));
@@ -241,7 +256,10 @@ fn resolver_to_value(resolver: &XdnsResolver) -> Value {
     if let Some(worker) = resolver.worker {
         object.insert("worker".to_owned(), Value::from(worker));
     }
-    for (key, value) in [("tlsConfig", &resolver.tls_config), ("quicConfig", &resolver.quic_config)] {
+    for (key, value) in [
+        ("tlsConfig", &resolver.tls_config),
+        ("quicConfig", &resolver.quic_config),
+    ] {
         if let Some(value) = value {
             object.insert(key.to_owned(), value.clone());
         }
@@ -254,10 +272,16 @@ fn resolver_to_value(resolver: &XdnsResolver) -> Value {
 pub fn xdns_settings_to_value(draft: &XdnsSettings) -> Value {
     let mut object = Map::new();
     if !draft.domains.is_empty() {
-        object.insert("domains".to_owned(), Value::Array(draft.domains.iter().map(domain_to_value).collect()));
+        object.insert(
+            "domains".to_owned(),
+            Value::Array(draft.domains.iter().map(domain_to_value).collect()),
+        );
     }
     if !draft.resolvers.is_empty() {
-        object.insert("resolvers".to_owned(), Value::Array(draft.resolvers.iter().map(resolver_to_value).collect()));
+        object.insert(
+            "resolvers".to_owned(),
+            Value::Array(draft.resolvers.iter().map(resolver_to_value).collect()),
+        );
     }
     if let Some(extra_poll) = draft.extra_poll {
         object.insert("extraPoll".to_owned(), Value::from(extra_poll));
@@ -280,30 +304,58 @@ fn check_i32(name: &str, value: i64) -> Result<(), String> {
 /// A/CNAME/TXT/AAAA (Go casts the `int32` to `uint16`; empty = [`xdns_default_types`]); `edns0`
 /// 0 or 512–4096. IDNA conversion is left to the core.
 pub fn validate_xdns_domain(domain: &XdnsDomain) -> Result<(), String> {
-    for value in [domain.len_limit, domain.label_limit, domain.edns0].into_iter().flatten().chain(domain.types.iter().copied()) {
+    for value in [domain.len_limit, domain.label_limit, domain.edns0]
+        .into_iter()
+        .flatten()
+        .chain(domain.types.iter().copied())
+    {
         check_i32("value", value)?;
     }
-    let len_limit = domain.len_limit.filter(|limit| *limit != 0).unwrap_or(XDNS_DEFAULT_LEN_LIMIT);
-    let label_limit = domain.label_limit.filter(|limit| *limit != 0).unwrap_or(XDNS_DEFAULT_LABEL_LIMIT);
+    let len_limit = domain
+        .len_limit
+        .filter(|limit| *limit != 0)
+        .unwrap_or(XDNS_DEFAULT_LEN_LIMIT);
+    let label_limit = domain
+        .label_limit
+        .filter(|limit| *limit != 0)
+        .unwrap_or(XDNS_DEFAULT_LABEL_LIMIT);
     if !(0..=255).contains(&len_limit) {
         return Err(format!("lenLimit must lie within 0–255 (got {len_limit})"));
     }
     if !(0..=63).contains(&label_limit) {
-        return Err(format!("labelLimit must lie within 0–63 (got {label_limit})"));
+        return Err(format!(
+            "labelLimit must lie within 0–63 (got {label_limit})"
+        ));
     }
-    if let Some(bad) = domain.types.iter().find(|kind| xdns_record_type_name(**kind).is_none()) {
-        return Err(format!("types: unsupported DNS record type {bad} (expected 1 A, 5 CNAME, 16 TXT, 28 AAAA)"));
+    if let Some(bad) = domain
+        .types
+        .iter()
+        .find(|kind| xdns_record_type_name(**kind).is_none())
+    {
+        return Err(format!(
+            "types: unsupported DNS record type {bad} (expected 1 A, 5 CNAME, 16 TXT, 28 AAAA)"
+        ));
     }
     let edns0 = i64::from(domain.edns0.unwrap_or(0) as i32 as u16);
     if edns0 != 0 && !(512..=4096).contains(&edns0) {
-        return Err(format!("edns0 must be 0 (off) or within 512–4096 (got {edns0})"));
+        return Err(format!(
+            "edns0 must be 0 (off) or within 512–4096 (got {edns0})"
+        ));
     }
-    let names: Vec<&str> = domain.names.iter().map(|name| name.trim()).filter(|name| !name.is_empty()).collect();
+    let names: Vec<&str> = domain
+        .names
+        .iter()
+        .map(|name| name.trim())
+        .filter(|name| !name.is_empty())
+        .collect();
     if names.is_empty() {
-        return Err("names: at least one tunnel domain is required (e.g. t.example.com)".to_owned());
+        return Err(
+            "names: at least one tunnel domain is required (e.g. t.example.com)".to_owned(),
+        );
     }
     for (index, name) in names.into_iter().enumerate() {
-        validate_xdns_name(name, len_limit, label_limit).map_err(|error| format!("names[{index}]: {error}"))?;
+        validate_xdns_name(name, len_limit, label_limit)
+            .map_err(|error| format!("names[{index}]: {error}"))?;
     }
     Ok(())
 }
@@ -324,7 +376,10 @@ fn validate_xdns_name(name: &str, len_limit: i64, label_limit: i64) -> Result<()
         return Err(format!("\"{name}\" is longer than 254 bytes"));
     }
     if len_limit < name_len + 1 {
-        return Err(format!("lenLimit {len_limit} is too small for \"{name}\" (needs at least {})", name_len + 1));
+        return Err(format!(
+            "lenLimit {len_limit} is too small for \"{name}\" (needs at least {})",
+            name_len + 1
+        ));
     }
     let capacity = xdns_payload_capacity(name_len, len_limit, label_limit);
     if capacity < 17 {
@@ -352,13 +407,19 @@ fn xdns_payload_capacity(name_len: i64, len_limit: i64, label_limit: i64) -> i64
 /// The name of an accepted record type (after the core's `uint16` cast).
 pub fn xdns_record_type_name(kind: i64) -> Option<&'static str> {
     let cast = i64::from(kind as i32 as u16);
-    XDNS_RECORD_TYPES.iter().find(|(code, _)| *code == cast).map(|(_, name)| *name)
+    XDNS_RECORD_TYPES
+        .iter()
+        .find(|(code, _)| *code == cast)
+        .map(|(_, name)| *name)
 }
 
 /// Validates an `xdns` layer: every domain ([`validate_xdns_domain`]), every resolver
 /// ([`validate_xdns_resolver`]), `extraPoll` 0–3 (`Build()`), and what the constructors require — at
 /// least one domain name on both sides, at least one resolver address on the client side.
-pub fn validate_xdns_settings(draft: &XdnsSettings, direction: StreamDirection) -> Result<(), String> {
+pub fn validate_xdns_settings(
+    draft: &XdnsSettings,
+    direction: StreamDirection,
+) -> Result<(), String> {
     if draft.domains.is_empty() {
         return Err("domains: at least one tunnel domain is required".to_owned());
     }
@@ -383,7 +444,11 @@ pub fn validate_xdns_settings(draft: &XdnsSettings, direction: StreamDirection) 
 
 /// The non-empty, trimmed `addrs` of a resolver.
 fn xdns_resolver_addrs(resolver: &XdnsResolver) -> impl Iterator<Item = &str> {
-    resolver.addrs.iter().map(|addr| addr.trim()).filter(|addr| !addr.is_empty())
+    resolver
+        .addrs
+        .iter()
+        .map(|addr| addr.trim())
+        .filter(|addr| !addr.is_empty())
 }
 
 /// `true` when `addr` is a DoH URL (`https://…`, any case).
@@ -397,13 +462,17 @@ pub fn xdns_addr_is_doh(addr: &str) -> bool {
 /// (`worker`, `tlsConfig`, `quicConfig`) — what an older core ignores or refuses ("invalid
 /// protocol").
 pub fn xdns_uses_doh(settings: &Value) -> bool {
-    array_items(settings, "resolvers").filter_map(Value::as_object).any(|resolver| {
-        has_any_key(resolver, &["worker", "tlsConfig", "quicConfig"])
-            || resolver
-                .get("addrs")
-                .and_then(Value::as_array)
-                .is_some_and(|addrs| addrs.iter().filter_map(Value::as_str).any(xdns_addr_is_doh))
-    })
+    array_items(settings, "resolvers")
+        .filter_map(Value::as_object)
+        .any(|resolver| {
+            has_any_key(resolver, &["worker", "tlsConfig", "quicConfig"])
+                || resolver
+                    .get("addrs")
+                    .and_then(Value::as_array)
+                    .is_some_and(|addrs| {
+                        addrs.iter().filter_map(Value::as_str).any(xdns_addr_is_doh)
+                    })
+        })
 }
 
 /// `true` when `tlsConfig.alpn` is exactly `h3` (a `StringList`: array, or a string split at `,`)
@@ -411,7 +480,11 @@ pub fn xdns_uses_doh(settings: &Value) -> bool {
 pub fn xdns_tls_config_is_h3(tls_config: &Value) -> bool {
     let alpn: Vec<String> = match tls_config.get("alpn") {
         Some(Value::String(text)) => text.split(',').map(|item| item.trim().to_owned()).collect(),
-        Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
         _ => Vec::new(),
     };
     alpn == ["h3"]
@@ -447,17 +520,22 @@ pub fn validate_xdns_resolver(resolver: &XdnsResolver) -> Result<(), String> {
         }
     }
     if let Some(quic_config) = &resolver.quic_config {
-        let object = quic_config.as_object().ok_or("quicConfig must be a JSON object")?;
+        let object = quic_config
+            .as_object()
+            .ok_or("quicConfig must be a JSON object")?;
         let draft = super::quic_params::parse_quic_params(object);
-        super::quic_params::validate_quic_params(&draft).map_err(|error| error.replace("quicParams.", "quicConfig."))?;
+        super::quic_params::validate_quic_params(&draft)
+            .map_err(|error| error.replace("quicParams.", "quicConfig."))?;
     }
     if !doh {
         return Ok(());
     }
     let Some(tls_config) = &resolver.tls_config else {
-        return Err("tlsConfig: a DoH (https://) resolver needs a tlsConfig with at least serverName — \
+        return Err(
+            "tlsConfig: a DoH (https://) resolver needs a tlsConfig with at least serverName — \
                     without it Xray fails every dial with \"empty tls config\""
-            .to_owned());
+                .to_owned(),
+        );
     };
     let names_server = ["serverName", "verifyPeerCertByName", "pinnedPeerCertSha256"]
         .iter()
@@ -474,7 +552,7 @@ pub fn validate_xdns_resolver(resolver: &XdnsResolver) -> Result<(), String> {
         .and_then(Value::as_str)
         .is_some_and(|congestion| congestion.trim().eq_ignore_ascii_case("brutal"));
     if brutal && xdns_tls_config_is_h3(tls_config) {
-        return Err("quicConfig.congestion \"brutal\" over h3 makes Xray panic on the first DoH dial — use \
+        return Err("quicConfig.congestion \"brutal\" over h3 makes older Xray versions panic and is rejected at load time since 26.12.22 — use \
                     bbr, reno or force-brutal"
             .to_owned());
     }
@@ -493,14 +571,26 @@ pub fn validate_xdns_resolver_addr(addr: &str) -> Result<(), String> {
             return Err(format!("\"{addr}\": expected https://host[:port]/path"));
         }
         let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-        let authority = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
-        return validate_xdns_host_port(addr, authority, 443, "expected https://host[:port]/path, IPv6 in brackets");
+        let authority = authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, host)| host);
+        return validate_xdns_host_port(
+            addr,
+            authority,
+            443,
+            "expected https://host[:port]/path, IPv6 in brackets",
+        );
     }
     let format = "expected [udp|tcp|https://]host[:port], IPv6 in brackets";
     let rest = match addr.split_once("://") {
         Some((scheme, rest)) => {
-            if !XDNS_RESOLVER_KINDS.iter().any(|known| scheme.eq_ignore_ascii_case(known)) {
-                return Err(format!("\"{addr}\": scheme \"{scheme}\" must be udp, tcp or https"));
+            if !XDNS_RESOLVER_KINDS
+                .iter()
+                .any(|known| scheme.eq_ignore_ascii_case(known))
+            {
+                return Err(format!(
+                    "\"{addr}\": scheme \"{scheme}\" must be udp, tcp or https"
+                ));
             }
             rest
         }
@@ -513,11 +603,20 @@ pub fn validate_xdns_resolver_addr(addr: &str) -> Result<(), String> {
 }
 
 /// `host[:port]` of a resolver address: a host, IPv6 in brackets, a port 1–65535 or none.
-fn validate_xdns_host_port(addr: &str, rest: &str, default_port: u16, format: &str) -> Result<(), String> {
+fn validate_xdns_host_port(
+    addr: &str,
+    rest: &str,
+    default_port: u16,
+    format: &str,
+) -> Result<(), String> {
     let (host, port) = if let Some(bracketed) = rest.strip_prefix('[') {
-        let (host, after) = bracketed.split_once(']').ok_or_else(|| format!("\"{addr}\": unclosed '['"))?;
+        let (host, after) = bracketed
+            .split_once(']')
+            .ok_or_else(|| format!("\"{addr}\": unclosed '['"))?;
         if host.parse::<std::net::Ipv6Addr>().is_err() {
-            return Err(format!("\"{addr}\": \"{host}\" in brackets is not an IPv6 address"));
+            return Err(format!(
+                "\"{addr}\": \"{host}\" in brackets is not an IPv6 address"
+            ));
         }
         match after {
             "" => (host, None),
@@ -529,7 +628,9 @@ fn validate_xdns_host_port(addr: &str, rest: &str, default_port: u16, format: &s
     } else {
         match rest.rsplit_once(':') {
             Some((host, _)) if host.contains(':') => {
-                return Err(format!("\"{addr}\": an IPv6 address needs brackets, e.g. [2606:4700::1111]:53"));
+                return Err(format!(
+                    "\"{addr}\": an IPv6 address needs brackets, e.g. [2606:4700::1111]:53"
+                ));
             }
             Some((host, port)) => (host, Some(port)),
             None => (rest, None),
@@ -542,7 +643,9 @@ fn validate_xdns_host_port(addr: &str, rest: &str, default_port: u16, format: &s
         None => Ok(()),
         Some(port) => match port.parse::<u16>() {
             Ok(port) if port != 0 => Ok(()),
-            _ => Err(format!("\"{addr}\": port \"{port}\" must be 1–65535 (empty = {default_port})")),
+            _ => Err(format!(
+                "\"{addr}\": port \"{port}\" must be 1–65535 (empty = {default_port})"
+            )),
         },
     }
 }
@@ -550,7 +653,11 @@ fn validate_xdns_host_port(addr: &str, rest: &str, default_port: u16, format: &s
 // ─── older schemas ──────────────────────────────────────────────────────────
 
 fn array_items<'a>(settings: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
-    settings.get(key).and_then(Value::as_array).into_iter().flatten()
+    settings
+        .get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
 }
 
 /// `true` when `settings` uses the pre-v26.9.30 string schema: a `domain` key, or string entries
@@ -565,7 +672,9 @@ pub fn xdns_has_string_schema(settings: &Value) -> bool {
 /// `settings` — keys Xray-core v26.10.10 no longer reads.
 pub fn xdns_has_v26_9_30_objects(settings: &Value) -> bool {
     let with = |key: &str, keys: &[&str]| {
-        array_items(settings, key).filter_map(Value::as_object).any(|object| has_any_key(object, keys))
+        array_items(settings, key)
+            .filter_map(Value::as_object)
+            .any(|object| has_any_key(object, keys))
     };
     with("domains", V26_9_30_DOMAIN_KEYS) || with("resolvers", V26_9_30_RESOLVER_KEYS)
 }
@@ -573,7 +682,9 @@ pub fn xdns_has_v26_9_30_objects(settings: &Value) -> bool {
 /// `true` when `settings` uses the v26.10.10 keys (`domains[].names`, `resolvers[].addrs`).
 pub fn xdns_uses_names_addrs(settings: &Value) -> bool {
     let with = |key: &str, field: &str| {
-        array_items(settings, key).filter_map(Value::as_object).any(|object| object.contains_key(field))
+        array_items(settings, key)
+            .filter_map(Value::as_object)
+            .any(|object| object.contains_key(field))
     };
     with("domains", "names") || with("resolvers", "addrs")
 }
@@ -597,7 +708,11 @@ fn legacy_domain_spec(spec: &str) -> Result<(String, i64), String> {
         "" | "txt" => 16,
         "a" => 1,
         "aaaa" => 28,
-        _ => return Err(format!("\"{spec}\": unsupported method \"{method}\" (txt, a, aaaa)")),
+        _ => {
+            return Err(format!(
+                "\"{spec}\": unsupported method \"{method}\" (txt, a, aaaa)"
+            ));
+        }
     };
     Ok((name.to_owned(), kind))
 }
@@ -612,7 +727,10 @@ fn migrate_string_schema(object: &mut Map<String, Value>) -> Result<(), String> 
     let mut domains: Vec<Value> = Vec::new();
     let add_domain = |domains: &mut Vec<Value>, name: String, kind: i64| {
         let existing = domains.iter_mut().find(|domain| {
-            domain.get("name").and_then(Value::as_str).is_some_and(|known| known.eq_ignore_ascii_case(&name))
+            domain
+                .get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|known| known.eq_ignore_ascii_case(&name))
         });
         match existing {
             Some(domain) => {
@@ -633,24 +751,38 @@ fn migrate_string_schema(object: &mut Map<String, Value>) -> Result<(), String> 
         let (name, kind) = legacy_domain_spec(&spec)?;
         add_domain(&mut domains, name, kind);
     }
-    for entry in object.get("domains").and_then(Value::as_array).cloned().unwrap_or_default() {
+    for entry in object
+        .get("domains")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+    {
         match entry {
             Value::String(spec) => {
-                let (name, kind) = legacy_domain_spec(&spec).map_err(|error| format!("domains: {error}"))?;
+                let (name, kind) =
+                    legacy_domain_spec(&spec).map_err(|error| format!("domains: {error}"))?;
                 add_domain(&mut domains, name, kind);
             }
             other => domains.push(other),
         }
     }
     let mut resolvers = Vec::new();
-    for entry in object.get("resolvers").and_then(Value::as_array).cloned().unwrap_or_default() {
+    for entry in object
+        .get("resolvers")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+    {
         match entry {
             Value::String(spec) => {
                 let (head, addr) = spec
                     .split_once("+udp://")
                     .filter(|(_, addr)| !addr.is_empty())
-                    .ok_or_else(|| format!("resolvers: \"{spec}\" is not NAME[:METHOD]+udp://ADDR"))?;
-                let (name, kind) = legacy_domain_spec(head).map_err(|error| format!("resolvers: {error}"))?;
+                    .ok_or_else(|| {
+                        format!("resolvers: \"{spec}\" is not NAME[:METHOD]+udp://ADDR")
+                    })?;
+                let (name, kind) =
+                    legacy_domain_spec(head).map_err(|error| format!("resolvers: {error}"))?;
                 add_domain(&mut domains, name, kind);
                 resolvers.push(json!({"type": "udp", "settings": {"addr": addr}}));
             }
@@ -673,8 +805,12 @@ fn migrate_string_schema(object: &mut Map<String, Value>) -> Result<(), String> 
 fn migrate_v26_9_30_objects(object: &mut Map<String, Value>) -> Result<(), String> {
     if let Some(domains) = object.get_mut("domains").and_then(Value::as_array_mut) {
         for (index, domain) in domains.iter_mut().enumerate() {
-            let Some(domain) = domain.as_object_mut() else { continue };
-            let Some(name) = domain.remove("name") else { continue };
+            let Some(domain) = domain.as_object_mut() else {
+                continue;
+            };
+            let Some(name) = domain.remove("name") else {
+                continue;
+            };
             let name = match name {
                 Value::String(name) => name.trim().to_owned(),
                 Value::Null => String::new(),
@@ -685,7 +821,11 @@ fn migrate_v26_9_30_objects(object: &mut Map<String, Value>) -> Result<(), Strin
                 Some(Value::Array(names)) => names,
                 Some(_) => return Err(format!("domains[{index}].names is not a list")),
             };
-            if !name.is_empty() && !names.iter().any(|known| known.as_str() == Some(name.as_str())) {
+            if !name.is_empty()
+                && !names
+                    .iter()
+                    .any(|known| known.as_str() == Some(name.as_str()))
+            {
                 names.insert(0, Value::String(name));
             }
             domain.insert("names".to_owned(), Value::Array(names));
@@ -693,24 +833,38 @@ fn migrate_v26_9_30_objects(object: &mut Map<String, Value>) -> Result<(), Strin
     }
     if let Some(resolvers) = object.get_mut("resolvers").and_then(Value::as_array_mut) {
         for (index, resolver) in resolvers.iter_mut().enumerate() {
-            let Some(resolver) = resolver.as_object_mut() else { continue };
+            let Some(resolver) = resolver.as_object_mut() else {
+                continue;
+            };
             if !has_any_key(resolver, V26_9_30_RESOLVER_KEYS) {
                 continue;
             }
             let kind = match resolver.remove("type") {
-                Some(Value::String(kind)) if XDNS_RESOLVER_KINDS.iter().any(|known| kind.trim().eq_ignore_ascii_case(known)) => {
+                Some(Value::String(kind))
+                    if XDNS_RESOLVER_KINDS
+                        .iter()
+                        .any(|known| kind.trim().eq_ignore_ascii_case(known)) =>
+                {
                     kind.trim().to_ascii_lowercase()
                 }
-                Some(Value::String(kind)) => return Err(format!("resolvers[{index}].type \"{kind}\" is not udp or tcp")),
+                Some(Value::String(kind)) => {
+                    return Err(format!(
+                        "resolvers[{index}].type \"{kind}\" is not udp or tcp"
+                    ));
+                }
                 _ => return Err(format!("resolvers[{index}].type is missing")),
             };
             let addr = match resolver.remove("settings") {
                 Some(Value::Object(settings)) => {
                     if let Some(key) = settings.keys().find(|key| key.as_str() != "addr") {
-                        return Err(format!("resolvers[{index}].settings.{key} has no place in the new schema"));
+                        return Err(format!(
+                            "resolvers[{index}].settings.{key} has no place in the new schema"
+                        ));
                     }
                     match settings.get("addr") {
-                        Some(Value::String(addr)) if !addr.trim().is_empty() => addr.trim().to_owned(),
+                        Some(Value::String(addr)) if !addr.trim().is_empty() => {
+                            addr.trim().to_owned()
+                        }
                         _ => return Err(format!("resolvers[{index}].settings.addr is missing")),
                     }
                 }
@@ -735,7 +889,10 @@ fn migrate_v26_9_30_objects(object: &mut Map<String, Value>) -> Result<(), Strin
 /// without `+udp://` or `type`, extra keys in a resolver's `settings`), leaving the settings
 /// untouched.
 pub fn migrate_legacy_xdns_settings(settings: &Value) -> Result<Value, String> {
-    let mut object = settings.as_object().cloned().ok_or("settings must be a JSON object")?;
+    let mut object = settings
+        .as_object()
+        .cloned()
+        .ok_or("settings must be a JSON object")?;
     migrate_string_schema(&mut object)?;
     migrate_v26_9_30_objects(&mut object)?;
     Ok(Value::Object(object))
@@ -746,11 +903,18 @@ mod tests {
     use super::*;
 
     fn domain(name: &str) -> XdnsDomain {
-        XdnsDomain { names: vec![name.to_owned()], types: vec![16], ..XdnsDomain::default() }
+        XdnsDomain {
+            names: vec![name.to_owned()],
+            types: vec![16],
+            ..XdnsDomain::default()
+        }
     }
 
     fn resolver(addr: &str) -> XdnsResolver {
-        XdnsResolver { addrs: vec![addr.to_owned()], ..XdnsResolver::default() }
+        XdnsResolver {
+            addrs: vec![addr.to_owned()],
+            ..XdnsResolver::default()
+        }
     }
 
     #[test]
@@ -768,11 +932,17 @@ mod tests {
             "futureKey": "keep"
         });
         let draft = parse_xdns_settings(&settings).expect("parsed");
-        assert_eq!(draft.domains[0].names, vec!["t.example.com", "u.example.com"]);
+        assert_eq!(
+            draft.domains[0].names,
+            vec!["t.example.com", "u.example.com"]
+        );
         assert!(draft.domains[1].types.is_empty());
         assert_eq!(draft.resolvers[1].addrs, vec!["TCP://[2606:4700::1111]"]);
         assert_eq!(xdns_settings_to_value(&draft), settings);
-        assert_eq!(validate_xdns_settings(&draft, StreamDirection::Outbound), Ok(()));
+        assert_eq!(
+            validate_xdns_settings(&draft, StreamDirection::Outbound),
+            Ok(())
+        );
     }
 
     #[test]
@@ -789,9 +959,15 @@ mod tests {
             assert!(parse_xdns_settings(&legacy).is_none(), "{legacy}");
         }
         assert!(xdns_has_string_schema(&json!({"domain": "t.example.com"})));
-        assert!(xdns_has_v26_9_30_objects(&json!({"resolvers": [{"settings": {"addr": "1.1.1.1"}}]})));
-        assert!(!xdns_has_legacy_fields(&json!({"domains": [{"names": ["a"]}], "resolvers": []})));
-        assert!(xdns_uses_names_addrs(&json!({"resolvers": [{"addrs": []}]})));
+        assert!(xdns_has_v26_9_30_objects(
+            &json!({"resolvers": [{"settings": {"addr": "1.1.1.1"}}]})
+        ));
+        assert!(!xdns_has_legacy_fields(
+            &json!({"domains": [{"names": ["a"]}], "resolvers": []})
+        ));
+        assert!(xdns_uses_names_addrs(
+            &json!({"resolvers": [{"addrs": []}]})
+        ));
         assert!(!xdns_uses_names_addrs(&json!({"domains": [{"name": "a"}]})));
     }
 
@@ -813,9 +989,18 @@ mod tests {
         assert_eq!(with(|d| d.types = vec![65552]), Ok(()));
         for (edit, needle) in [
             (with(|d| d.names = Vec::new()), "names: at least one"),
-            (with(|d| d.names = vec!["  ".to_owned()]), "names: at least one"),
-            (with(|d| d.names.push("a..b".to_owned())), "names[1]: invalid domain"),
-            (with(|d| d.types = vec![15]), "unsupported DNS record type 15"),
+            (
+                with(|d| d.names = vec!["  ".to_owned()]),
+                "names: at least one",
+            ),
+            (
+                with(|d| d.names.push("a..b".to_owned())),
+                "names[1]: invalid domain",
+            ),
+            (
+                with(|d| d.types = vec![15]),
+                "unsupported DNS record type 15",
+            ),
             (with(|d| d.edns0 = Some(100)), "edns0"),
             (with(|d| d.edns0 = Some(5000)), "edns0"),
             (with(|d| d.len_limit = Some(256)), "lenLimit must lie"),
@@ -840,7 +1025,15 @@ mod tests {
 
     #[test]
     fn resolver_addresses_follow_build() {
-        for good in ["1.1.1.1", "1.1.1.1:53", "udp://1.1.1.1", "TCP://dns.example.com:853", "[::1]", "udp://[2606:4700::1111]:53", "8.8.8.8:"] {
+        for good in [
+            "1.1.1.1",
+            "1.1.1.1:53",
+            "udp://1.1.1.1",
+            "TCP://dns.example.com:853",
+            "[::1]",
+            "udp://[2606:4700::1111]:53",
+            "8.8.8.8:",
+        ] {
             assert_eq!(validate_xdns_resolver_addr(good), Ok(()), "{good}");
         }
         for (bad, needle) in [
@@ -893,11 +1086,26 @@ mod tests {
             ..XdnsResolver::default()
         };
         let named = Some(json!({"serverName": "dns.google"}));
-        assert_eq!(validate_xdns_resolver(&doh(named.clone(), None, None)), Ok(()));
-        assert_eq!(validate_xdns_resolver(&doh(Some(json!({"verifyPeerCertByName": "dns.google"})), None, Some(0))), Ok(()));
+        assert_eq!(
+            validate_xdns_resolver(&doh(named.clone(), None, None)),
+            Ok(())
+        );
+        assert_eq!(
+            validate_xdns_resolver(&doh(
+                Some(json!({"verifyPeerCertByName": "dns.google"})),
+                None,
+                Some(0)
+            )),
+            Ok(())
+        );
         let error = validate_xdns_resolver(&doh(None, None, None)).unwrap_err();
-        assert!(error.starts_with("tlsConfig:") && error.contains("empty tls config"), "{error}");
-        let error = validate_xdns_resolver(&doh(Some(json!({"fingerprint": "chrome"})), None, None)).unwrap_err();
+        assert!(
+            error.starts_with("tlsConfig:") && error.contains("empty tls config"),
+            "{error}"
+        );
+        let error =
+            validate_xdns_resolver(&doh(Some(json!({"fingerprint": "chrome"})), None, None))
+                .unwrap_err();
         assert!(error.starts_with("tlsConfig.serverName"), "{error}");
         let error = validate_xdns_resolver(&doh(named.clone(), None, Some(-1))).unwrap_err();
         assert!(error.contains("invalid worker"), "{error}");
@@ -906,18 +1114,33 @@ mod tests {
 
         // `brutal` panics only over h3; over h2 `quicConfig` is not read.
         let brutal = Some(json!({"congestion": "Brutal"}));
-        assert_eq!(validate_xdns_resolver(&doh(named, brutal.clone(), None)), Ok(()));
+        assert_eq!(
+            validate_xdns_resolver(&doh(named, brutal.clone(), None)),
+            Ok(())
+        );
         let h3 = Some(json!({"serverName": "dns.google", "alpn": "h3"}));
         let error = validate_xdns_resolver(&doh(h3.clone(), brutal, None)).unwrap_err();
         assert!(error.contains("panic"), "{error}");
-        assert_eq!(validate_xdns_resolver(&doh(h3.clone(), Some(json!({"congestion": "bbr"})), None)), Ok(()));
-        let error = validate_xdns_resolver(&doh(h3, Some(json!({"congestion": "cubic"})), None)).unwrap_err();
+        assert_eq!(
+            validate_xdns_resolver(&doh(h3.clone(), Some(json!({"congestion": "bbr"})), None)),
+            Ok(())
+        );
+        let error = validate_xdns_resolver(&doh(h3, Some(json!({"congestion": "cubic"})), None))
+            .unwrap_err();
         assert!(error.starts_with("quicConfig.congestion"), "{error}");
 
         // Plain resolvers ignore the DoH keys.
-        let plain = XdnsResolver { worker: Some(-1), tls_config: Some(json!({})), ..resolver("udp://1.1.1.1") };
+        let plain = XdnsResolver {
+            worker: Some(-1),
+            tls_config: Some(json!({})),
+            ..resolver("udp://1.1.1.1")
+        };
         assert_eq!(validate_xdns_resolver(&plain), Ok(()));
-        let settings = XdnsSettings { domains: vec![domain("t.example.com")], resolvers: vec![doh(None, None, None)], ..XdnsSettings::default() };
+        let settings = XdnsSettings {
+            domains: vec![domain("t.example.com")],
+            resolvers: vec![doh(None, None, None)],
+            ..XdnsSettings::default()
+        };
         let error = validate_xdns_settings(&settings, StreamDirection::Outbound).unwrap_err();
         assert!(error.starts_with("resolvers[0].tlsConfig:"), "{error}");
     }
@@ -930,37 +1153,79 @@ mod tests {
         }]});
         let draft = parse_xdns_settings(&settings).expect("typed");
         assert_eq!(draft.resolvers[0].worker, Some(8));
-        assert!(xdns_tls_config_is_h3(draft.resolvers[0].tls_config.as_ref().unwrap()));
+        assert!(xdns_tls_config_is_h3(
+            draft.resolvers[0].tls_config.as_ref().unwrap()
+        ));
         assert_eq!(xdns_settings_to_value(&draft), settings);
         assert!(xdns_uses_doh(&settings));
-        assert!(!xdns_uses_doh(&json!({"resolvers": [{"addrs": ["udp://1.1.1.1"]}]})));
-        assert!(xdns_uses_doh(&json!({"resolvers": [{"addrs": ["udp://1.1.1.1"], "worker": 2}]})));
+        assert!(!xdns_uses_doh(
+            &json!({"resolvers": [{"addrs": ["udp://1.1.1.1"]}]})
+        ));
+        assert!(xdns_uses_doh(
+            &json!({"resolvers": [{"addrs": ["udp://1.1.1.1"], "worker": 2}]})
+        ));
         // A non-object tlsConfig stays on the raw-JSON editor.
-        assert!(parse_xdns_settings(&json!({"resolvers": [{"addrs": [], "tlsConfig": "x"}]})).is_none());
+        assert!(
+            parse_xdns_settings(&json!({"resolvers": [{"addrs": [], "tlsConfig": "x"}]})).is_none()
+        );
         assert!(!xdns_tls_config_is_h3(&json!({"alpn": "h3,h2"})));
     }
 
     #[test]
     fn settings_validation_by_direction() {
-        let base = XdnsSettings { domains: vec![domain("t.example.com")], ..XdnsSettings::default() };
+        let base = XdnsSettings {
+            domains: vec![domain("t.example.com")],
+            ..XdnsSettings::default()
+        };
         // The server needs no resolvers; the client does.
-        assert_eq!(validate_xdns_settings(&base, StreamDirection::Inbound), Ok(()));
-        assert!(validate_xdns_settings(&base, StreamDirection::Outbound).unwrap_err().contains("resolvers"));
+        assert_eq!(
+            validate_xdns_settings(&base, StreamDirection::Inbound),
+            Ok(())
+        );
+        assert!(
+            validate_xdns_settings(&base, StreamDirection::Outbound)
+                .unwrap_err()
+                .contains("resolvers")
+        );
         // A resolver object without addresses does not count.
-        let empty = XdnsSettings { resolvers: vec![XdnsResolver::default()], ..base.clone() };
-        assert!(validate_xdns_settings(&empty, StreamDirection::Outbound).unwrap_err().contains("resolvers"));
-        assert!(validate_xdns_settings(&XdnsSettings::default(), StreamDirection::Inbound).unwrap_err().contains("domains"));
-        let bad = XdnsSettings { resolvers: vec![resolver("1.1.1.1"), resolver("doh://x")], ..base.clone() };
+        let empty = XdnsSettings {
+            resolvers: vec![XdnsResolver::default()],
+            ..base.clone()
+        };
+        assert!(
+            validate_xdns_settings(&empty, StreamDirection::Outbound)
+                .unwrap_err()
+                .contains("resolvers")
+        );
+        assert!(
+            validate_xdns_settings(&XdnsSettings::default(), StreamDirection::Inbound)
+                .unwrap_err()
+                .contains("domains")
+        );
+        let bad = XdnsSettings {
+            resolvers: vec![resolver("1.1.1.1"), resolver("doh://x")],
+            ..base.clone()
+        };
         let error = validate_xdns_settings(&bad, StreamDirection::Outbound).unwrap_err();
         assert!(error.starts_with("resolvers[1].addrs[0]:"), "{error}");
-        let draft = XdnsSettings { extra_poll: Some(4), ..base };
-        assert!(validate_xdns_settings(&draft, StreamDirection::Inbound).unwrap_err().contains("extraPoll"));
+        let draft = XdnsSettings {
+            extra_poll: Some(4),
+            ..base
+        };
+        assert!(
+            validate_xdns_settings(&draft, StreamDirection::Inbound)
+                .unwrap_err()
+                .contains("extraPoll")
+        );
     }
 
     #[test]
     fn default_types_depend_on_the_side() {
         assert_eq!(xdns_default_types(StreamDirection::Outbound), &[16]);
-        assert_eq!(xdns_default_types(StreamDirection::Inbound), &[1, 5, 16, 28]);
+        assert_eq!(
+            xdns_default_types(StreamDirection::Inbound),
+            &[1, 5, 16, 28]
+        );
     }
 
     #[test]
@@ -996,7 +1261,10 @@ mod tests {
 
         for (bad, needle) in [
             (json!({"domain": {"x": 1}}), "not a string"),
-            (json!({"domains": ["t.example.com:mx"]}), "unsupported method"),
+            (
+                json!({"domains": ["t.example.com:mx"]}),
+                "unsupported method",
+            ),
             (json!({"resolvers": ["t.example.com 1.1.1.1"]}), "+udp://"),
             (json!({"domains": [":txt"]}), "empty domain"),
         ] {
@@ -1034,14 +1302,29 @@ mod tests {
             })
         );
         let draft = parse_xdns_settings(&migrated).expect("parsed");
-        assert_eq!(validate_xdns_settings(&draft, StreamDirection::Outbound), Ok(()));
+        assert_eq!(
+            validate_xdns_settings(&draft, StreamDirection::Outbound),
+            Ok(())
+        );
         assert_eq!(migrate_legacy_xdns_settings(&migrated), Ok(migrated));
 
         for (bad, needle) in [
-            (json!({"resolvers": [{"type": "doh", "settings": {"addr": "1.1.1.1"}}]}), "not udp or tcp"),
-            (json!({"resolvers": [{"settings": {"addr": "1.1.1.1"}}]}), "type is missing"),
-            (json!({"resolvers": [{"type": "udp"}]}), "settings is missing"),
-            (json!({"resolvers": [{"type": "udp", "settings": {"addr": "1.1.1.1", "z": 1}}]}), "settings.z"),
+            (
+                json!({"resolvers": [{"type": "doh", "settings": {"addr": "1.1.1.1"}}]}),
+                "not udp or tcp",
+            ),
+            (
+                json!({"resolvers": [{"settings": {"addr": "1.1.1.1"}}]}),
+                "type is missing",
+            ),
+            (
+                json!({"resolvers": [{"type": "udp"}]}),
+                "settings is missing",
+            ),
+            (
+                json!({"resolvers": [{"type": "udp", "settings": {"addr": "1.1.1.1", "z": 1}}]}),
+                "settings.z",
+            ),
             (json!({"domains": [{"name": 5}]}), "name is not a string"),
         ] {
             let error = migrate_legacy_xdns_settings(&bad).expect_err(&bad.to_string());

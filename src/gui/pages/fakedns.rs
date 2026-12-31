@@ -313,8 +313,9 @@ fn show_edit_form(ui: &mut Ui, service: &mut ApplicationService) {
 
     let mut remove_pool: Option<usize> = None;
     for index in 0..draft.pools.len() {
-        egui::Frame::group(ui.style())
-            .show(ui, |ui| show_pool_edit_form(ui, draft, index, &mut remove_pool));
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            show_pool_edit_form(ui, draft, index, &mut remove_pool)
+        });
         ui.add_space(6.0);
     }
     if let Some(index) = remove_pool {
@@ -375,7 +376,10 @@ fn show_pool_edit_form(
         ui.horizontal(|ui| {
             super::help_button(ui, "poolSize", HELP_POOL_SIZE);
             ui.checkbox(&mut enabled, "poolSize");
-            ui.add_enabled(enabled, egui::DragValue::new(&mut number).range(1..=u64::MAX));
+            ui.add_enabled(
+                enabled,
+                egui::DragValue::new(&mut number).range(1..=u64::MAX),
+            );
         });
     });
     pool.pool_size = if enabled { Some(number) } else { None };
@@ -408,7 +412,9 @@ mod tests {
             assert!(validate_fakedns_settings(&settings).is_ok(), "{label}");
         }
         // First preset of each family = the Xray-core default (`features/dns/fakedns.go`, v26.9.30).
-        let first_v6 = FAKEDNS_POOL_PRESETS.iter().find(|(_, cidr, _)| cidr.contains(':'));
+        let first_v6 = FAKEDNS_POOL_PRESETS
+            .iter()
+            .find(|(_, cidr, _)| cidr.contains(':'));
         assert_eq!(FAKEDNS_POOL_PRESETS[0].1, "198.18.0.0/15");
         assert_eq!(first_v6.map(|preset| preset.1), Some("2001:2::/48"));
     }

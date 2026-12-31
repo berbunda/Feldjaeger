@@ -140,8 +140,10 @@ fn show_actions(
     editing: bool,
     state: ObservatoryPageState,
 ) {
-    let busy = matches!(state, ObservatoryPageState::Saving | ObservatoryPageState::SaveFailed)
-        && service.is_observatory_settings_mutation_busy();
+    let busy = matches!(
+        state,
+        ObservatoryPageState::Saving | ObservatoryPageState::SaveFailed
+    ) && service.is_observatory_settings_mutation_busy();
 
     ui.horizontal(|ui| {
         if editing {
@@ -325,11 +327,22 @@ fn show_edit_form(ui: &mut Ui, service: &mut ApplicationService) {
     ui.separator();
     ui.horizontal(|ui| {
         super::help_button(ui, "subjectSelector", HELP_SUBJECT_SELECTORS);
-        ui.strong(format!("Subject selectors ({})", draft.subject_selectors.len()));
+        ui.strong(format!(
+            "Subject selectors ({})",
+            draft.subject_selectors.len()
+        ));
     });
     ui.add_space(4.0);
-    super::persistent_list_text_edit(ui, "observatory_subject_selectors", &mut draft.subject_selectors, |ui, text| {
-        ui.add(TextEdit::multiline(text).desired_rows(4).hint_text("one outbound tag prefix per line"))
-    });
+    super::persistent_list_text_edit(
+        ui,
+        "observatory_subject_selectors",
+        &mut draft.subject_selectors,
+        |ui, text| {
+            ui.add(
+                TextEdit::multiline(text)
+                    .desired_rows(4)
+                    .hint_text("one outbound tag prefix per line"),
+            )
+        },
+    );
 }
-

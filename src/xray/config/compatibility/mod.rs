@@ -5,11 +5,14 @@
 //! §2.6 stage 5.1 — now a warning; G11 predicate+tests only — the Shadowsocks editor
 //! it was meant for is retired, Roadmap §4.1).
 //!
-//! Outbound gates ([`first_failing_outbound_gate`]): **G15→G14**. G14 depends on the installed
-//! core version (unknown = current). G15 checks XDRIVE settings and constraints shared by
-//! the pre-beta v26.10.31 and public beta v26.11.9. The beta version requirement is a warning.
+//! Outbound gates ([`first_failing_outbound_gate`]): **G15→G16→G14**. Discovery selects
+//! the XDRIVE and protocol Multiplex rules. Unknown versions retain legacy Mux behavior.
 
 mod core_version;
+mod preflight;
+pub(crate) use core_version::DECEMBER_RELEASE;
+pub(crate) use matrix::removed_endpoint_key;
+pub(crate) use preflight::preflight;
 mod lua_script;
 mod matrix;
 mod open_proxy;
@@ -17,18 +20,19 @@ mod plaintext_outbound;
 mod warnings;
 
 pub use core_version::{BASELINE_XRAY_CORE, CORE_FEATURES, CoreFeature, XrayCoreVersion};
-pub use lua_script::{dns_script_notes, dns_script_save_error, routing_script_notes, routing_script_save_error};
-pub use warnings::{
-    CompatibilityWarning, CompatibilityWarningId, WarningSeverity, inbound_warnings,
-    is_netip_addr, outbound_warnings, with_warning_suffix,
+pub use lua_script::{
+    dns_script_notes, dns_script_save_error, routing_script_notes, routing_script_save_error,
 };
 pub use matrix::{
     allowed_security_modes, allowed_stream_methods, coerce_display_stream_method,
-    coerce_security_mode_for_transport, g10_hysteria_requires_tls,
-    g11_shadowsocks_tcp_only, g9_hysteria_protocol_transport_ok, inbound_finalmask_chain_use,
+    coerce_security_mode_for_transport, g9_hysteria_protocol_transport_ok,
+    g10_hysteria_requires_tls, g11_shadowsocks_tcp_only, inbound_finalmask_chain_use,
     matrix_transport, outbound_finalmask_chain_use, selectable_stream_methods,
-    transport_security_allowed,
-    vision_active_from_inbound,
+    transport_security_allowed, vision_active_from_inbound,
+};
+pub use warnings::{
+    CompatibilityWarning, CompatibilityWarningId, WarningSeverity, inbound_warnings, is_netip_addr,
+    outbound_warnings, with_warning_suffix,
 };
 
 use serde_json::Value;
@@ -72,6 +76,8 @@ pub enum CompatibilityGateId {
     G14,
     /// XDRIVE beta settings and VLESS/encryption/Mux/port/h3 constraints (v26.11.9).
     G15,
+    /// Multiplex wire types and limits since 26.12.22.
+    G16,
 }
 
 impl CompatibilityGateId {
@@ -97,7 +103,10 @@ impl CompatibilityGateId {
                 "Freedom does not support sockopt.addressPortStrategy (Xray-core v26.9.8+ refuses to \
                  load it); remove it or set none"
             }
-            Self::G15 => "XDRIVE requires valid storage settings and compatible VLESS Encryption, Mux, port and h3 settings",
+            Self::G16 => "Invalid settings.multiplex limits or UDP/443 policy",
+            Self::G15 => {
+                "XDRIVE requires valid storage settings and compatible VLESS Encryption, Mux, port and h3 settings"
+            }
         }
     }
 }
@@ -118,7 +127,12 @@ pub fn check_inbound_compatibility(inbound: &Value) -> ConfigModifyResult<()> {
 ///
 /// Order: **G15→G9→G10→G11→G6→G5→G1→G2→G8→G12→G3→G13** (G4 retired, stage 5.1).
 pub fn first_failing_gate(inbound: &Value) -> Option<CompatibilityGateId> {
-    if super::stream::xdrive::validate_xdrive_entity(inbound, super::stream::StreamDirection::Inbound).is_err() {
+    if super::stream::xdrive::validate_xdrive_entity(
+        inbound,
+        super::stream::StreamDirection::Inbound,
+    )
+    .is_err()
+    {
         return Some(CompatibilityGateId::G15);
     }
     let protocol = inbound
@@ -165,7 +179,10 @@ pub fn first_failing_gate(inbound: &Value) -> Option<CompatibilityGateId> {
     }
 
     // G12: TLS ⇒ every certificates[] entry complete (file or PEM; verify key optional)
-    if security == "tls" && !super::stream::xdrive::xdrive_is_active(inbound) && !tls_certificates_ok(inbound) {
+    if security == "tls"
+        && !super::stream::xdrive::xdrive_is_active(inbound)
+        && !tls_certificates_ok(inbound)
+    {
         return Some(CompatibilityGateId::G12);
     }
 
@@ -185,8 +202,20 @@ pub fn first_failing_gate(inbound: &Value) -> Option<CompatibilityGateId> {
 
 /// Runs all applicable outbound gates against one outbound JSON object. `core` is the installed
 /// Xray-core version from Discovery; `None` = unknown, treated as the current core.
-pub fn check_outbound_compatibility(outbound: &Value, core: Option<XrayCoreVersion>) -> ConfigModifyResult<()> {
-    check_xdrive(outbound, super::stream::StreamDirection::Outbound)?;
+pub fn check_outbound_compatibility(
+    outbound: &Value,
+    core: Option<XrayCoreVersion>,
+) -> ConfigModifyResult<()> {
+    if core.is_some_and(|v| v >= DECEMBER_RELEASE) {
+        super::stream::release::check_stream(&outbound["streamSettings"])
+            .map_err(|e| ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed, e))?;
+    }
+    super::stream::xdrive::validate_xdrive_for_core(
+        outbound,
+        super::stream::StreamDirection::Outbound,
+        core,
+    )
+    .map_err(|msg| ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed, msg))?;
     if let Some(id) = first_failing_outbound_gate(outbound, core) {
         return Err(ConfigModifyError::new(
             ConfigModifyErrorKind::ValidationFailed,
@@ -197,9 +226,28 @@ pub fn check_outbound_compatibility(outbound: &Value, core: Option<XrayCoreVersi
 }
 
 /// Returns the first failing outbound gate id, if any (see the module docs).
-pub fn first_failing_outbound_gate(outbound: &Value, core: Option<XrayCoreVersion>) -> Option<CompatibilityGateId> {
-    if super::stream::xdrive::validate_xdrive_entity(outbound, super::stream::StreamDirection::Outbound).is_err() {
+pub fn first_failing_outbound_gate(
+    outbound: &Value,
+    core: Option<XrayCoreVersion>,
+) -> Option<CompatibilityGateId> {
+    if super::stream::xdrive::validate_xdrive_for_core(
+        outbound,
+        super::stream::StreamDirection::Outbound,
+        core,
+    )
+    .is_err()
+    {
         return Some(CompatibilityGateId::G15);
+    }
+    if core.is_some_and(|v| v >= DECEMBER_RELEASE)
+        && outbound["protocol"]
+            .as_str()
+            .is_some_and(|p| p.eq_ignore_ascii_case("vless") || p.eq_ignore_ascii_case("vmess"))
+        && super::MultiplexDraft::parse(outbound.pointer("/settings/multiplex"))
+            .values()
+            .is_err()
+    {
+        return Some(CompatibilityGateId::G16);
     }
     if CoreFeature::FreedomAddressPortStrategyForbidden.available_in(core)
         && freedom_address_port_strategy_set(outbound)
@@ -209,7 +257,10 @@ pub fn first_failing_outbound_gate(outbound: &Value, core: Option<XrayCoreVersio
     None
 }
 
-fn check_xdrive(entity: &Value, direction: super::stream::StreamDirection) -> ConfigModifyResult<()> {
+fn check_xdrive(
+    entity: &Value,
+    direction: super::stream::StreamDirection,
+) -> ConfigModifyResult<()> {
     super::stream::xdrive::validate_xdrive_entity(entity, direction)
         .map_err(|message| ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed, message))
 }
@@ -219,7 +270,10 @@ fn freedom_address_port_strategy_set(outbound: &Value) -> bool {
     let is_freedom = outbound
         .get("protocol")
         .and_then(Value::as_str)
-        .is_some_and(|protocol| protocol.trim().eq_ignore_ascii_case("freedom"));
+        .is_some_and(|protocol| {
+            protocol.trim().eq_ignore_ascii_case("freedom")
+                || protocol.trim().eq_ignore_ascii_case("direct")
+        });
     is_freedom
         && outbound
             .get("streamSettings")
@@ -277,15 +331,11 @@ fn tls_certificate_entry_ok(entry: &Value) -> bool {
 }
 
 fn non_empty_string_array(value: Option<&Value>) -> bool {
-    value
-        .and_then(Value::as_array)
-        .is_some_and(|items| {
-            items.iter().any(|item| {
-                item.as_str()
-                    .map(str::trim)
-                    .is_some_and(|s| !s.is_empty())
-            })
-        })
+    value.and_then(Value::as_array).is_some_and(|items| {
+        items
+            .iter()
+            .any(|item| item.as_str().map(str::trim).is_some_and(|s| !s.is_empty()))
+    })
 }
 
 /// Missing/null streamSettings or missing/empty security → `none`.
@@ -315,11 +365,7 @@ pub fn normalized_method(inbound: &Value) -> String {
         .filter(|s| !s.is_empty())
         .unwrap_or("tcp")
         .to_ascii_lowercase();
-    if raw == "raw" {
-        "tcp".to_owned()
-    } else {
-        raw
-    }
+    if raw == "raw" { "tcp".to_owned() } else { raw }
 }
 
 /// Whether any client uses Vision flow (`xtls-rprx-vision` / contains `vision`).
@@ -408,22 +454,16 @@ fn reality_required_fields_ok(inbound: &Value) -> bool {
         .get("serverNames")
         .and_then(Value::as_array)
         .map(|a| {
-            a.iter().any(|v| {
-                v.as_str()
-                    .map(str::trim)
-                    .is_some_and(|s| !s.is_empty())
-            })
+            a.iter()
+                .any(|v| v.as_str().map(str::trim).is_some_and(|s| !s.is_empty()))
         })
         .unwrap_or(false);
     let short_ids = reality
         .get("shortIds")
         .and_then(Value::as_array)
         .map(|a| {
-            a.iter().any(|v| {
-                v.as_str()
-                    .map(str::trim)
-                    .is_some_and(|s| !s.is_empty())
-            })
+            a.iter()
+                .any(|v| v.as_str().map(str::trim).is_some_and(|s| !s.is_empty()))
         })
         .unwrap_or(false);
     server_names && short_ids
@@ -585,9 +625,7 @@ mod tests {
     /// Values as `SocketConfig.Build()` reads them, checked with `xray run -test` (v26.9.30).
     #[test]
     fn g14_rejects_freedom_address_port_strategy_except_none() {
-        let freedom = |strategy: Value| {
-            json!({"protocol": "Freedom", "streamSettings": {"sockopt": {"addressPortStrategy": strategy}}})
-        };
+        let freedom = |strategy: Value| json!({"protocol": "Freedom", "streamSettings": {"sockopt": {"addressPortStrategy": strategy}}});
         for strategy in ["SrvPortOnly", "txtportandaddress", " none", "bogus"] {
             assert_eq!(
                 first_failing_outbound_gate(&freedom(json!(strategy)), None),
@@ -596,9 +634,16 @@ mod tests {
             );
         }
         for strategy in [json!("none"), json!("NONE"), json!(""), Value::Null] {
-            assert_eq!(first_failing_outbound_gate(&freedom(strategy.clone()), None), None, "{strategy}");
+            assert_eq!(
+                first_failing_outbound_gate(&freedom(strategy.clone()), None),
+                None,
+                "{strategy}"
+            );
         }
-        assert_eq!(first_failing_outbound_gate(&json!({"protocol": "freedom"}), None), None);
+        assert_eq!(
+            first_failing_outbound_gate(&json!({"protocol": "freedom"}), None),
+            None
+        );
         // Other outbounds may use it.
         let vless = json!({"protocol": "vless", "streamSettings": {"sockopt": {"addressPortStrategy": "SrvPortOnly"}}});
         assert_eq!(first_failing_outbound_gate(&vless, None), None);
@@ -607,8 +652,11 @@ mod tests {
     #[test]
     fn g14_applies_from_v26_9_8() {
         let outbound = json!({"protocol": "freedom", "streamSettings": {"sockopt": {"addressPortStrategy": "SrvPortOnly"}}});
-        assert!(check_outbound_compatibility(&outbound, Some(XrayCoreVersion::new(26, 7, 28))).is_ok());
-        let error = check_outbound_compatibility(&outbound, Some(XrayCoreVersion::new(26, 9, 8))).unwrap_err();
+        assert!(
+            check_outbound_compatibility(&outbound, Some(XrayCoreVersion::new(26, 7, 28))).is_ok()
+        );
+        let error = check_outbound_compatibility(&outbound, Some(XrayCoreVersion::new(26, 9, 8)))
+            .unwrap_err();
         assert_eq!(error.kind(), ConfigModifyErrorKind::ValidationFailed);
         assert_eq!(error.detail(), CompatibilityGateId::G14.message());
     }
@@ -772,11 +820,7 @@ mod tests {
 
     #[test]
     fn g12_message_exists() {
-        assert!(
-            CompatibilityGateId::G12
-                .message()
-                .contains("certificate")
-        );
+        assert!(CompatibilityGateId::G12.message().contains("certificate"));
     }
 
     #[test]

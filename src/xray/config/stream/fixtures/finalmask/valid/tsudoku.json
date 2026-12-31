@@ -1,0 +1,22 @@
+{
+  "tcp": [
+    {
+      "type": "tsudoku",
+      "settings": {
+        "password": "00000000-0000-0000-0000-000000000000",
+        "paddingRate": 0.25,
+        "lowEntropy": false
+      }
+    }
+  ],
+  "udp": [
+    {
+      "type": "tsudoku",
+      "settings": {
+        "password": "00000000-0000-0000-0000-000000000000",
+        "paddingRate": 0.25,
+        "lowEntropy": false
+      }
+    }
+  ]
+}

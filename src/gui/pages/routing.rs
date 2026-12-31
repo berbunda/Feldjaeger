@@ -15,7 +15,9 @@ use crate::app::{
     ApplicationService, MISSING_FIELD, RoutingPageState, RoutingSortColumn, display_routing_list,
     routing_general_display, routing_rule_row_display,
 };
-use crate::gui::pages::{HelpText, field_label, help_button, help_multiline_list_row, persistent_list_text_edit};
+use crate::gui::pages::{
+    HelpText, field_label, help_button, help_multiline_list_row, persistent_list_text_edit,
+};
 use crate::xray::{
     BalancerEntry, BalancerStrategyType, CostEntry, DomainStrategy, NetworkKind, RoutingRuleEntry,
     RoutingRuleSummary, RoutingSummary, StrategyEntry, WebhookEntry,
@@ -313,8 +315,10 @@ fn show_actions(
     editing: bool,
     state: RoutingPageState,
 ) {
-    let busy = matches!(state, RoutingPageState::Saving | RoutingPageState::SaveFailed)
-        && service.is_routing_settings_mutation_busy();
+    let busy = matches!(
+        state,
+        RoutingPageState::Saving | RoutingPageState::SaveFailed
+    ) && service.is_routing_settings_mutation_busy();
 
     ui.horizontal(|ui| {
         if editing {
@@ -548,6 +552,7 @@ fn show_selected_rule_details(ui: &mut Ui, rows: &[RoutingRuleSummary]) {
             detail_row(ui, "IP", &display_routing_list(&rule.ip));
             detail_row(ui, "Port", &display_optional(&rule.port));
             detail_row(ui, "Source Port", &display_optional(&rule.source_port));
+            detail_row(ui, "User Level", &display_optional(&rule.user_level));
             detail_row(ui, "Local Port", &display_optional(&rule.local_port));
             detail_row(ui, "Network", &display_optional(&rule.network));
             detail_row(ui, "Source IP", &display_routing_list(&rule.source_ip));
@@ -612,7 +617,15 @@ fn show_edit_form(ui: &mut Ui, service: &mut ApplicationService) {
         field_label(ui, "domainStrategy", HELP_DOMAIN_STRATEGY);
         domain_strategy_combo(ui, "routing_domain_strategy", &mut draft.domain_strategy);
     });
-    super::optional_text_row(ui, "script", HELP_SCRIPT, &mut draft.script, "/usr/local/etc/xray/route.lua", 320.0, "routing_script");
+    super::optional_text_row(
+        ui,
+        "script",
+        HELP_SCRIPT,
+        &mut draft.script,
+        "/usr/local/etc/xray/route.lua",
+        320.0,
+        "routing_script",
+    );
     ui.label(
         RichText::new("domainMatcher is preserved but not editable here — see View mode.")
             .size(12.0)
@@ -634,7 +647,15 @@ fn show_edit_form(ui: &mut Ui, service: &mut ApplicationService) {
     let mut move_up: Option<usize> = None;
     let mut move_down: Option<usize> = None;
     for index in 0..rule_count {
-        show_rule_edit_form(ui, draft, index, rule_count, &mut remove_rule, &mut move_up, &mut move_down);
+        show_rule_edit_form(
+            ui,
+            draft,
+            index,
+            rule_count,
+            &mut remove_rule,
+            &mut move_up,
+            &mut move_down,
+        );
         ui.add_space(6.0);
     }
     if let Some(index) = remove_rule {
@@ -673,7 +694,10 @@ fn show_edit_form(ui: &mut Ui, service: &mut ApplicationService) {
 }
 
 fn rule_title(rule: &RoutingRuleEntry) -> String {
-    let target = rule.outbound_tag.clone().or_else(|| rule.balancer_tag.clone());
+    let target = rule
+        .outbound_tag
+        .clone()
+        .or_else(|| rule.balancer_tag.clone());
     match target {
         Some(target) => format!("→ {target}"),
         None => "(no target set)".to_owned(),
@@ -714,23 +738,105 @@ fn show_rule_edit_form(
     egui::CollapsingHeader::new(rule_title(rule))
         .id_salt(("routing_rule_edit", index))
         .show(ui, |ui| {
-            super::optional_text_row(ui, "ruleTag", HELP_RULE_TAG, &mut rule.rule_tag, "my-rule", 220.0, ("routing_rule_tag", index));
+            super::optional_text_row(
+                ui,
+                "ruleTag",
+                HELP_RULE_TAG,
+                &mut rule.rule_tag,
+                "my-rule",
+                220.0,
+                ("routing_rule_tag", index),
+            );
 
             ui.add_space(6.0);
             ui.label(RichText::new("Matching Conditions").strong());
-            help_multiline_list_row(ui, "domain (one per line)", HELP_RULE_DOMAIN, &mut rule.domain, ("routing_rule_domain", index));
-            help_multiline_list_row(ui, "ip (one per line)", HELP_RULE_IP, &mut rule.ip, ("routing_rule_ip", index));
-            super::optional_text_row(ui, "port", HELP_RULE_PORT, &mut rule.port, "443 or 1000-2000", 220.0, ("routing_rule_port", index));
-            super::optional_text_row(ui, "sourcePort", HELP_RULE_SOURCE_PORT, &mut rule.source_port, "1000-2000", 220.0, ("routing_rule_source_port", index));
-            super::optional_text_row(ui, "localPort", HELP_RULE_LOCAL_PORT, &mut rule.local_port, "1000-2000", 220.0, ("routing_rule_local_port", index));
+            help_multiline_list_row(
+                ui,
+                "domain (one per line)",
+                HELP_RULE_DOMAIN,
+                &mut rule.domain,
+                ("routing_rule_domain", index),
+            );
+            help_multiline_list_row(
+                ui,
+                "ip (one per line)",
+                HELP_RULE_IP,
+                &mut rule.ip,
+                ("routing_rule_ip", index),
+            );
+            super::optional_text_row(
+                ui,
+                "port",
+                HELP_RULE_PORT,
+                &mut rule.port,
+                "443 or 1000-2000",
+                220.0,
+                ("routing_rule_port", index),
+            );
+            super::optional_text_row(
+                ui,
+                "sourcePort",
+                HELP_RULE_SOURCE_PORT,
+                &mut rule.source_port,
+                "1000-2000",
+                220.0,
+                ("routing_rule_source_port", index),
+            );
+            super::optional_text_row(
+                ui,
+                "userLevel",
+                HelpText::new(
+                    "Xray 26.12.31+. Match user levels. Including 0 matches every level.",
+                    "Xray 26.12.31+. Ноль в списке означает любой уровень.",
+                ),
+                &mut rule.user_level,
+                "1,3-5",
+                220.0,
+                ("routing_rule_user_level", index),
+            );
+            super::optional_text_row(
+                ui,
+                "localPort",
+                HELP_RULE_LOCAL_PORT,
+                &mut rule.local_port,
+                "1000-2000",
+                220.0,
+                ("routing_rule_local_port", index),
+            );
             ui.horizontal(|ui| {
                 field_label(ui, "network", HELP_RULE_NETWORK);
                 optional_network_combo(ui, ("routing_rule_network", index), &mut rule.network);
             });
-            help_multiline_list_row(ui, "sourceIP (one per line)", HELP_RULE_SOURCE_IP, &mut rule.source_ip, ("routing_rule_source_ip", index));
-            help_multiline_list_row(ui, "localIP (one per line)", HELP_RULE_LOCAL_IP, &mut rule.local_ip, ("routing_rule_local_ip", index));
-            help_multiline_list_row(ui, "user (one per line)", HELP_RULE_USER, &mut rule.user, ("routing_rule_user", index));
-            super::optional_text_row(ui, "vlessRoute", HELP_RULE_VLESS_ROUTE, &mut rule.vless_route, "0-1", 220.0, ("routing_rule_vless_route", index));
+            help_multiline_list_row(
+                ui,
+                "sourceIP (one per line)",
+                HELP_RULE_SOURCE_IP,
+                &mut rule.source_ip,
+                ("routing_rule_source_ip", index),
+            );
+            help_multiline_list_row(
+                ui,
+                "localIP (one per line)",
+                HELP_RULE_LOCAL_IP,
+                &mut rule.local_ip,
+                ("routing_rule_local_ip", index),
+            );
+            help_multiline_list_row(
+                ui,
+                "user (one per line)",
+                HELP_RULE_USER,
+                &mut rule.user,
+                ("routing_rule_user", index),
+            );
+            super::optional_text_row(
+                ui,
+                "vlessRoute",
+                HELP_RULE_VLESS_ROUTE,
+                &mut rule.vless_route,
+                "0-1",
+                220.0,
+                ("routing_rule_vless_route", index),
+            );
             help_multiline_list_row(
                 ui,
                 "inboundTag (one per line)",
@@ -766,8 +872,24 @@ fn show_rule_edit_form(
 
             ui.add_space(8.0);
             ui.label(RichText::new("Target").strong());
-            super::optional_text_row(ui, "outboundTag", HELP_RULE_OUTBOUND_TAG, &mut rule.outbound_tag, "proxy", 220.0, ("routing_rule_outbound_tag", index));
-            super::optional_text_row(ui, "balancerTag", HELP_RULE_BALANCER_TAG, &mut rule.balancer_tag, "lb", 220.0, ("routing_rule_balancer_tag", index));
+            super::optional_text_row(
+                ui,
+                "outboundTag",
+                HELP_RULE_OUTBOUND_TAG,
+                &mut rule.outbound_tag,
+                "proxy",
+                220.0,
+                ("routing_rule_outbound_tag", index),
+            );
+            super::optional_text_row(
+                ui,
+                "balancerTag",
+                HELP_RULE_BALANCER_TAG,
+                &mut rule.balancer_tag,
+                "lb",
+                220.0,
+                ("routing_rule_balancer_tag", index),
+            );
 
             ui.add_space(8.0);
             show_webhook_edit(ui, rule, index);
@@ -798,7 +920,13 @@ fn show_webhook_edit(ui: &mut Ui, rule: &mut RoutingRuleEntry, index: usize) {
                             .hint_text("https://example.com/hook"),
                     );
                 });
-                optional_u64_row(ui, "deduplication (seconds)", HELP_WEBHOOK_DEDUPLICATION, &mut webhook.deduplication, "routing_webhook_dedup");
+                optional_u64_row(
+                    ui,
+                    "deduplication (seconds)",
+                    HELP_WEBHOOK_DEDUPLICATION,
+                    &mut webhook.deduplication,
+                    "routing_webhook_dedup",
+                );
                 field_label(ui, "headers", HELP_WEBHOOK_HEADERS);
                 pairs_editor(ui, &mut webhook.headers);
             });
@@ -842,7 +970,15 @@ fn show_balancer_edit_form(
                 &mut balancer.selector,
                 ("routing_balancer_selector", index),
             );
-            super::optional_text_row(ui, "fallbackTag", HELP_BALANCER_FALLBACK_TAG, &mut balancer.fallback_tag, "direct", 220.0, ("routing_balancer_fallback_tag", index));
+            super::optional_text_row(
+                ui,
+                "fallbackTag",
+                HELP_BALANCER_FALLBACK_TAG,
+                &mut balancer.fallback_tag,
+                "direct",
+                220.0,
+                ("routing_balancer_fallback_tag", index),
+            );
 
             ui.add_space(6.0);
             show_strategy_edit(ui, balancer, index);
@@ -852,9 +988,19 @@ fn show_balancer_edit_form(
 fn show_strategy_edit(ui: &mut Ui, balancer: &mut BalancerEntry, index: usize) {
     ui.push_id(("routing_balancer_strategy", index), |ui| {
         let mut enabled = balancer.strategy.is_some();
-        if super::help_checkbox(ui, "strategy (default: random)", HELP_BALANCER_STRATEGY, &mut enabled) {
+        if super::help_checkbox(
+            ui,
+            "strategy (default: random)",
+            HELP_BALANCER_STRATEGY,
+            &mut enabled,
+        ) {
             balancer.strategy = if enabled {
-                Some(balancer.strategy.take().unwrap_or_else(StrategyEntry::blank))
+                Some(
+                    balancer
+                        .strategy
+                        .take()
+                        .unwrap_or_else(StrategyEntry::blank),
+                )
             } else {
                 None
             };
@@ -867,11 +1013,20 @@ fn show_strategy_edit(ui: &mut Ui, balancer: &mut BalancerEntry, index: usize) {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     field_label(ui, "type", HELP_BALANCER_STRATEGY);
-                    strategy_type_combo(ui, "routing_balancer_strategy_type", &mut strategy.strategy_type);
+                    strategy_type_combo(
+                        ui,
+                        "routing_balancer_strategy_type",
+                        &mut strategy.strategy_type,
+                    );
                 });
 
                 let mut settings_enabled = strategy.settings.is_some();
-                if super::help_checkbox(ui, "settings (used by leastLoad)", HELP_LEAST_LOAD_SETTINGS, &mut settings_enabled) {
+                if super::help_checkbox(
+                    ui,
+                    "settings (used by leastLoad)",
+                    HELP_LEAST_LOAD_SETTINGS,
+                    &mut settings_enabled,
+                ) {
                     strategy.settings = if settings_enabled {
                         Some(strategy.settings.take().unwrap_or_default())
                     } else {
@@ -884,9 +1039,29 @@ fn show_strategy_edit(ui: &mut Ui, balancer: &mut BalancerEntry, index: usize) {
                 egui::CollapsingHeader::new("leastLoad settings")
                     .default_open(true)
                     .show(ui, |ui| {
-                        optional_i64_row(ui, "expected", HELP_LEAST_LOAD_SETTINGS, &mut settings.expected, "routing_strategy_expected");
-                        super::optional_text_row(ui, "maxRTT", HELP_LEAST_LOAD_SETTINGS, &mut settings.max_rtt, "1s", 220.0, ("routing_balancer_max_rtt", index));
-                        optional_f64_row(ui, "tolerance", HELP_LEAST_LOAD_SETTINGS, &mut settings.tolerance, "routing_strategy_tolerance");
+                        optional_i64_row(
+                            ui,
+                            "expected",
+                            HELP_LEAST_LOAD_SETTINGS,
+                            &mut settings.expected,
+                            "routing_strategy_expected",
+                        );
+                        super::optional_text_row(
+                            ui,
+                            "maxRTT",
+                            HELP_LEAST_LOAD_SETTINGS,
+                            &mut settings.max_rtt,
+                            "1s",
+                            220.0,
+                            ("routing_balancer_max_rtt", index),
+                        );
+                        optional_f64_row(
+                            ui,
+                            "tolerance",
+                            HELP_LEAST_LOAD_SETTINGS,
+                            &mut settings.tolerance,
+                            "routing_strategy_tolerance",
+                        );
                         help_multiline_list_row(
                             ui,
                             "baselines (one duration per line)",
@@ -942,7 +1117,11 @@ fn protocol_checkboxes(ui: &mut Ui, index: usize, values: &mut Vec<String>) {
             }
         });
 
-        let is_known = |v: &String| KNOWN_PROTOCOLS.iter().any(|known| v.eq_ignore_ascii_case(known));
+        let is_known = |v: &String| {
+            KNOWN_PROTOCOLS
+                .iter()
+                .any(|known| v.eq_ignore_ascii_case(known))
+        };
         // The buffer is keyed on the custom entries only, so toggling a checkbox keeps it.
         let mut extras: Vec<String> = values.iter().filter(|v| !is_known(v)).cloned().collect();
         ui.label(RichText::new("custom protocol values (one per line)").size(12.0));
@@ -963,8 +1142,16 @@ fn pairs_editor(ui: &mut Ui, pairs: &mut Vec<(String, String)>) {
         .spacing([8.0, 4.0])
         .show(ui, |ui| {
             for (i, (key, value)) in pairs.iter_mut().enumerate() {
-                ui.add(TextEdit::singleline(key).desired_width(140.0).hint_text("key"));
-                ui.add(TextEdit::singleline(value).desired_width(180.0).hint_text("value"));
+                ui.add(
+                    TextEdit::singleline(key)
+                        .desired_width(140.0)
+                        .hint_text("key"),
+                );
+                ui.add(
+                    TextEdit::singleline(value)
+                        .desired_width(180.0)
+                        .hint_text("value"),
+                );
                 if ui.small_button("Remove").clicked() {
                     remove_index = Some(i);
                 }
@@ -1036,7 +1223,11 @@ fn optional_f64_row(
     *value = if enabled { Some(number) } else { None };
 }
 
-fn domain_strategy_combo(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, value: &mut DomainStrategy) {
+fn domain_strategy_combo(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    value: &mut DomainStrategy,
+) {
     egui::ComboBox::from_id_salt(id)
         .selected_text(value.display_label())
         .show_ui(ui, |ui| {
@@ -1051,7 +1242,11 @@ fn domain_strategy_combo(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug
         });
 }
 
-fn optional_network_combo(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, value: &mut Option<NetworkKind>) {
+fn optional_network_combo(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    value: &mut Option<NetworkKind>,
+) {
     let selected_text = value
         .as_ref()
         .map(NetworkKind::display_label)
@@ -1067,7 +1262,11 @@ fn optional_network_combo(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debu
         });
 }
 
-fn strategy_type_combo(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, value: &mut BalancerStrategyType) {
+fn strategy_type_combo(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    value: &mut BalancerStrategyType,
+) {
     egui::ComboBox::from_id_salt(id)
         .selected_text(value.display_label())
         .show_ui(ui, |ui| {
@@ -1082,4 +1281,3 @@ fn strategy_type_combo(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, 
             }
         });
 }
-

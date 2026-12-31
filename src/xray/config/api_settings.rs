@@ -42,8 +42,7 @@ const TAG_REQUIRED: &str = "tag is required: Xray-core refuses to load an api ob
                             (\"API tag can't be empty.\"), even when listen is set.";
 
 /// Error text for `ObservatoryService` without an observatory section (Architecture §119).
-const OBSERVATORY_SERVICE_NEEDS_OBSERVATORY: &str =
-    "ObservatoryService needs an observatory or burstObservatory section: without one Xray does \
+const OBSERVATORY_SERVICE_NEEDS_OBSERVATORY: &str = "ObservatoryService needs an observatory or burstObservatory section: without one Xray does \
      not start (\"not all dependencies are resolved\"). Configure Observatory or BurstObservatory \
      first, or remove the service.";
 
@@ -504,7 +503,11 @@ mod tests {
             ..ApiSettings::defaults()
         };
         let error = validate_api_settings(&listen_only).unwrap_err();
-        assert!(error.message().contains("tag is required"), "{}", error.message());
+        assert!(
+            error.message().contains("tag is required"),
+            "{}",
+            error.message()
+        );
         assert!(validate_api_settings(&ApiSettings::defaults()).is_err());
     }
 
@@ -537,7 +540,11 @@ mod tests {
         };
         assert!(validate_api_settings(&settings).is_ok());
         let error = validate_api_settings_against_config(&settings, false).unwrap_err();
-        assert!(error.message().contains("ObservatoryService needs"), "{}", error.message());
+        assert!(
+            error.message().contains("ObservatoryService needs"),
+            "{}",
+            error.message()
+        );
         assert!(validate_api_settings_against_config(&settings, true).is_ok());
 
         let without = ApiSettings {
@@ -559,6 +566,10 @@ mod tests {
         assert!(settings.core_problems(true).len() == 1);
 
         // No api object at all: nothing for the core to reject.
-        assert!(api_settings_from_section(None).core_problems(false).is_empty());
+        assert!(
+            api_settings_from_section(None)
+                .core_problems(false)
+                .is_empty()
+        );
     }
 }

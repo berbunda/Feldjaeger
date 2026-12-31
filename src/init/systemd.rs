@@ -6,7 +6,8 @@ use feldjaeger_ssh::{ExecResult, RemoteCommand, SshSession};
 use tracing::{info, warn};
 
 use super::error::{
-    ServiceControlError, ServiceControlResult, ServiceOperationErrorKind, classify_systemctl_failure,
+    ServiceControlError, ServiceControlResult, ServiceOperationErrorKind,
+    classify_systemctl_failure,
 };
 use super::service_name::ServiceName;
 use super::{InitSystemManager, ServiceState};
@@ -168,11 +169,7 @@ fn run_lifecycle_action<S: SshSession + Sync>(
         let result = run_systemctl(
             session,
             &options.systemctl_path,
-            vec![
-                action.clone(),
-                "--".to_owned(),
-                service.as_str().to_owned(),
-            ],
+            vec![action.clone(), "--".to_owned(), service.as_str().to_owned()],
         )
         .await?;
 
@@ -397,14 +394,15 @@ mod tests {
             future::ready(Ok(result))
         }
 
-    fn exec_with_stdin(
-        &self,
-        command: &feldjaeger_ssh::RemoteCommand,
-        stdin: &[u8],
-    ) -> impl Future<Output = feldjaeger_ssh::SshResult<feldjaeger_ssh::ExecResult>> + Send {
-        let _ = stdin;
-        self.exec(command)
-    }
+        fn exec_with_stdin(
+            &self,
+            command: &feldjaeger_ssh::RemoteCommand,
+            stdin: &[u8],
+        ) -> impl Future<Output = feldjaeger_ssh::SshResult<feldjaeger_ssh::ExecResult>> + Send
+        {
+            let _ = stdin;
+            self.exec(command)
+        }
 
         fn disconnect(self) -> impl Future<Output = feldjaeger_ssh::SshResult<()>> + Send {
             future::ready(Ok(()))

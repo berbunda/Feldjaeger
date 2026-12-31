@@ -114,9 +114,17 @@ impl OutboundKind {
     /// Classifies a protocol string (case-insensitive). Missing → [`Unknown`](Self::Unknown).
     pub fn from_protocol(protocol: Option<&str>) -> Self {
         match protocol.map(str::trim).filter(|text| !text.is_empty()) {
-            Some(name) if name.eq_ignore_ascii_case("blackhole") => Self::Blackhole,
+            Some(name)
+                if name.eq_ignore_ascii_case("blackhole") || name.eq_ignore_ascii_case("block") =>
+            {
+                Self::Blackhole
+            }
             Some(name) if name.eq_ignore_ascii_case("dns") => Self::Dns,
-            Some(name) if name.eq_ignore_ascii_case("freedom") => Self::Freedom,
+            Some(name)
+                if name.eq_ignore_ascii_case("freedom") || name.eq_ignore_ascii_case("direct") =>
+            {
+                Self::Freedom
+            }
             Some(name) if name.eq_ignore_ascii_case("http") => Self::Http,
             Some(name) if name.eq_ignore_ascii_case("hysteria") => Self::Hysteria,
             Some(name) if name.eq_ignore_ascii_case("loopback") => Self::Loopback,
@@ -716,6 +724,7 @@ pub struct RoutingRuleSummary {
     pub port: Option<String>,
     /// Source port.
     pub source_port: Option<String>,
+    pub user_level: Option<String>,
     /// Local inbound port.
     pub local_port: Option<String>,
     /// Network (`tcp`, `udp`, or `tcp,udp`).
@@ -961,6 +970,7 @@ impl RoutingRuleSummary {
             ip: string_array_field(value, "ip"),
             port: scalar_or_string_field(value, "port"),
             source_port: scalar_or_string_field(value, "sourcePort"),
+            user_level: scalar_or_string_field(value, "userLevel"),
             local_port: scalar_or_string_field(value, "localPort"),
             network: string_field(value, "network"),
             source_ip,
@@ -1181,7 +1191,9 @@ fn outbound_description(protocol: Option<&str>, value: &Value) -> String {
                 .and_then(|r| r.get("tag"))
                 .and_then(Value::as_str)
                 .filter(|t| !t.is_empty());
-            let address = settings.and_then(|s| s.get("address")).and_then(Value::as_str);
+            let address = settings
+                .and_then(|s| s.get("address"))
+                .and_then(Value::as_str);
             let port = settings.and_then(|s| s.get("port")).and_then(Value::as_u64);
             match (reverse_tag, address, port) {
                 (Some(tag), _, _) => format!("Reverse bridge → {tag}"),
@@ -1222,7 +1234,9 @@ fn outbound_description(protocol: Option<&str>, value: &Value) -> String {
         }
         OutboundKind::Hysteria => {
             let settings = value.get("settings");
-            let address = settings.and_then(|s| s.get("address")).and_then(Value::as_str);
+            let address = settings
+                .and_then(|s| s.get("address"))
+                .and_then(Value::as_str);
             let port = settings.and_then(|s| s.get("port")).and_then(Value::as_u64);
             match (address, port) {
                 (Some(address), Some(port)) => format!("{address}:{port}"),

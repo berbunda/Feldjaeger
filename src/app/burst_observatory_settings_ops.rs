@@ -58,9 +58,7 @@ where
                 detail = %crate::logging::redact::sanitize_detail(error.message().as_str()),
                 "Xray burstObservatory settings validation failed"
             );
-            return BurstObservatorySettingsMutationOutcome {
-                result: Err(error),
-            };
+            return BurstObservatorySettingsMutationOutcome { result: Err(error) };
         }
     };
 
@@ -101,9 +99,7 @@ where
                 result: Ok(BurstObservatorySettingsMutationSuccess { editable }),
             }
         }
-        Err(error) => BurstObservatorySettingsMutationOutcome {
-            result: Err(error),
-        },
+        Err(error) => BurstObservatorySettingsMutationOutcome { result: Err(error) },
     }
 }
 

@@ -22,7 +22,9 @@ use super::values::{PacketValue, RangeValue, decoded_packet_len};
 type Object = Map<String, Value>;
 
 fn as_object<'a>(value: &'a Value, what: &str) -> Result<&'a Object, String> {
-    value.as_object().ok_or_else(|| format!("{what} must be a JSON object"))
+    value
+        .as_object()
+        .ok_or_else(|| format!("{what} must be a JSON object"))
 }
 
 /// A Go `string` field: absent / `null` = `""`.
@@ -69,7 +71,9 @@ fn range_of(object: &Object, key: &str) -> Result<Option<(i64, i64)>, String> {
 fn validate_raw_packet(packet: Option<&Value>, kind: &str, field: &str) -> Result<(), String> {
     let lower = kind.to_lowercase();
     if !PACKET_KINDS.contains(&lower.as_str()) {
-        return Err(format!("unknown type \"{kind}\" (expected array, str, hex or base64)"));
+        return Err(format!(
+            "unknown type \"{kind}\" (expected array, str, hex or base64)"
+        ));
     }
     match packet {
         // Decoding an empty `RawMessage` fails for every type but `array`.
@@ -97,7 +101,9 @@ fn validate_var_name(key: &str, name: &str) -> Result<(), String> {
     if valid {
         Ok(())
     } else {
-        Err(format!("{key}: invalid variable name \"{name}\" (letters, digits, _; not starting with a digit)"))
+        Err(format!(
+            "{key}: invalid variable name \"{name}\" (letters, digits, _; not starting with a digit)"
+        ))
     }
 }
 
@@ -116,10 +122,15 @@ fn validate_custom_item(item: &Value, tcp: bool) -> Result<(), String> {
     validate_var_name("capture", capture)?;
     validate_var_name("reuse", reuse)?;
 
-    let kinds = [packet.is_some(), rand > 0, !reuse.is_empty(), transform.is_some()]
-        .into_iter()
-        .filter(|set| *set)
-        .count();
+    let kinds = [
+        packet.is_some(),
+        rand > 0,
+        !reuse.is_empty(),
+        transform.is_some(),
+    ]
+    .into_iter()
+    .filter(|set| *set)
+    .count();
     if kinds > 1 || (kinds == 0 && !capture.is_empty()) {
         return Err("exactly one of packet, rand, reuse, transform must be set".to_owned());
     }
@@ -166,10 +177,16 @@ fn validate_transform_arg(arg: &Value) -> Result<(), String> {
     let reuse = string_of(object, "reuse")?;
     let metadata = string_of(object, "metadata")?;
     let transform = object.get("transform").filter(|value| !value.is_null());
-    let kinds = [bytes.is_some(), u64_set, !reuse.is_empty(), !metadata.is_empty(), transform.is_some()]
-        .into_iter()
-        .filter(|set| *set)
-        .count();
+    let kinds = [
+        bytes.is_some(),
+        u64_set,
+        !reuse.is_empty(),
+        !metadata.is_empty(),
+        transform.is_some(),
+    ]
+    .into_iter()
+    .filter(|set| *set)
+    .count();
     if kinds != 1 {
         return Err("exactly one of bytes, u64, reuse, metadata, transform must be set".to_owned());
     }
@@ -178,7 +195,9 @@ fn validate_transform_arg(arg: &Value) -> Result<(), String> {
     }
     validate_var_name("reuse", reuse)?;
     match transform {
-        Some(transform) => validate_transform(transform).map_err(|error| format!("transform: {error}")),
+        Some(transform) => {
+            validate_transform(transform).map_err(|error| format!("transform: {error}"))
+        }
         None => Ok(()),
     }
 }
@@ -254,7 +273,9 @@ fn measure_expr(expr: &Value, sizes: &HashMap<String, usize>) -> Result<usize, S
             .ok_or_else(|| format!("{op} length must be u64"))
     };
     match op {
-        "concat" => args.iter().try_fold(0usize, |total, arg| Ok(total + measure_expr_arg(arg, sizes)?)),
+        "concat" => args.iter().try_fold(0usize, |total, arg| {
+            Ok(total + measure_expr_arg(arg, sizes)?)
+        }),
         "slice" => fixed_length(3, 2),
         "pad" => fixed_length(3, 1),
         "truncate" => fixed_length(2, 1),
@@ -289,7 +310,11 @@ fn measure_expr_arg(arg: &Value, sizes: &HashMap<String, usize>) -> Result<usize
 }
 
 /// Sizes `items` in order (`measureUDPItemsWithFallback`), starting from `sizes`.
-fn measure_items(group: &str, items: &[Value], mut sizes: HashMap<String, usize>) -> Result<(), String> {
+fn measure_items(
+    group: &str,
+    items: &[Value],
+    mut sizes: HashMap<String, usize>,
+) -> Result<(), String> {
     for (index, item) in items.iter().enumerate() {
         measure_item(item, &mut sizes).map_err(|error| format!("{group}[{index}]: {error}"))?;
     }
@@ -312,7 +337,10 @@ fn collect_saved_sizes(items: &[Value]) -> HashMap<String, usize> {
 /// `prefix` (both sides) measures `client`, and `server` with the sizes `client` captures;
 /// `standalone` measures only what this side receives: `client` on the server (inbound), `server`
 /// on the client (outbound) — what it sends is evaluated per packet, where `metadata` works.
-pub fn validate_header_custom_udp_sizes(settings: &Value, direction: StreamDirection) -> Result<(), String> {
+pub fn validate_header_custom_udp_sizes(
+    settings: &Value,
+    direction: StreamDirection,
+) -> Result<(), String> {
     let object = as_object(settings, "settings")?;
     let standalone = string_of(object, "mode")? == "standalone";
     let client = array_of(object, "client")?;
@@ -322,7 +350,9 @@ pub fn validate_header_custom_udp_sizes(settings: &Value, direction: StreamDirec
         StreamDirection::Outbound => "dialer",
     };
     let runtime = |error: String| {
-        format!("{error} (Xray-core sizes the header when the {side} is created; `xray run -test` does not check it)")
+        format!(
+            "{error} (Xray-core sizes the header when the {side} is created; `xray run -test` does not check it)"
+        )
     };
     if !standalone || direction == StreamDirection::Inbound {
         measure_items("client", client, HashMap::new()).map_err(runtime)?;
@@ -341,11 +371,14 @@ pub fn validate_header_custom_udp(settings: &Value) -> Result<(), String> {
     let object = as_object(settings, "settings")?;
     let mode = string_of(object, "mode")?;
     if !mode.is_empty() && !HEADER_CUSTOM_UDP_MODES.contains(&mode) {
-        return Err(format!("unknown mode \"{mode}\" (expected prefix or standalone, lower-case)"));
+        return Err(format!(
+            "unknown mode \"{mode}\" (expected prefix or standalone, lower-case)"
+        ));
     }
     for group in ["client", "server"] {
         for (index, item) in array_of(object, group)?.iter().enumerate() {
-            validate_custom_item(item, false).map_err(|error| format!("{group}[{index}]: {error}"))?;
+            validate_custom_item(item, false)
+                .map_err(|error| format!("{group}[{index}]: {error}"))?;
         }
     }
     Ok(())
@@ -387,7 +420,10 @@ mod tests {
             (json!({"packet": [1], "rand": 4}), "exactly one"),
             (json!({"packet": null, "reuse": "x"}), "exactly one"),
             (json!({"capture": "x"}), "exactly one"),
-            (json!({"capture": "1x", "rand": 1}), "capture: invalid variable name"),
+            (
+                json!({"capture": "1x", "rand": 1}),
+                "capture: invalid variable name",
+            ),
             (json!({"reuse": "a-b"}), "reuse: invalid variable name"),
             (json!({"rand": 4, "randRange": "0-256"}), "randRange"),
             (json!({"rand": 4, "randRange": -1}), "randRange"),
@@ -397,36 +433,70 @@ mod tests {
             (json!({"type": "bin", "rand": 2}), "unknown type"),
             (json!({"packet": [300]}), "list of bytes"),
             (json!({"delay": "a-b", "rand": 1}), "delay"),
-            (json!({"transform": {"args": [{"u64": 1}]}}), "op is required"),
-            (json!({"transform": {"op": "add", "args": []}}), "args are required"),
-            (json!({"transform": {"op": "add", "args": [{"u64": 1, "reuse": "x"}]}}), "exactly one of bytes"),
-            (json!({"transform": {"op": "add", "args": [{"u64": -1}]}}), "u64"),
-            (json!({"transform": {"op": "add", "args": [{"transform": {"op": "", "args": []}}]}}), "transform: op"),
+            (
+                json!({"transform": {"args": [{"u64": 1}]}}),
+                "op is required",
+            ),
+            (
+                json!({"transform": {"op": "add", "args": []}}),
+                "args are required",
+            ),
+            (
+                json!({"transform": {"op": "add", "args": [{"u64": 1, "reuse": "x"}]}}),
+                "exactly one of bytes",
+            ),
+            (
+                json!({"transform": {"op": "add", "args": [{"u64": -1}]}}),
+                "u64",
+            ),
+            (
+                json!({"transform": {"op": "add", "args": [{"transform": {"op": "", "args": []}}]}}),
+                "transform: op",
+            ),
         ] {
             let error = tcp(json!({"clients": [[item.clone()]]})).expect_err(&item.to_string());
             assert!(error.starts_with("clients[0][0]: "), "{error}");
             assert!(error.contains(needle), "{item}: {error}");
         }
         // An empty item (delay only) and a `null` transform are fine.
-        assert_eq!(tcp(json!({"servers": [[{}, {"transform": null, "rand": 1}]]})), Ok(()));
-        assert!(tcp(json!({"errors": [{"rand": 1}]})).unwrap_err().contains("errors[0] must be an array"));
+        assert_eq!(
+            tcp(json!({"servers": [[{}, {"transform": null, "rand": 1}]]})),
+            Ok(())
+        );
+        assert!(
+            tcp(json!({"errors": [{"rand": 1}]}))
+                .unwrap_err()
+                .contains("errors[0] must be an array")
+        );
     }
 
     #[test]
     fn header_custom_udp_mode_is_case_sensitive() {
-        assert_eq!(udp(json!({"client": [{"rand": 4}], "server": [{"packet": "AQ=="}]})), Ok(()));
+        assert_eq!(
+            udp(json!({"client": [{"rand": 4}], "server": [{"packet": "AQ=="}]})),
+            Ok(())
+        );
         assert_eq!(udp(json!({"mode": "standalone"})), Ok(()));
-        assert!(udp(json!({"mode": "Prefix"})).unwrap_err().contains("unknown mode"));
+        assert!(
+            udp(json!({"mode": "Prefix"}))
+                .unwrap_err()
+                .contains("unknown mode")
+        );
         // UDP items have no `delay`; the key is ignored like any unknown one.
         assert_eq!(udp(json!({"client": [{"rand": 1, "delay": "x"}]})), Ok(()));
-        assert!(udp(json!({"server": [{"rand": 1, "reuse": "v"}]})).unwrap_err().starts_with("server[0]: exactly one"));
+        assert!(
+            udp(json!({"server": [{"rand": 1, "reuse": "v"}]}))
+                .unwrap_err()
+                .starts_with("server[0]: exactly one")
+        );
     }
 
     /// Roadmap §2.6 stage 2.3: `measureUDPItems` when the listener / dialer is created.
     #[test]
     fn header_custom_udp_sizes_mirror_measure_udp_items() {
         use StreamDirection::{Inbound, Outbound};
-        let sizes = |settings: &Value, direction| validate_header_custom_udp_sizes(settings, direction);
+        let sizes =
+            |settings: &Value, direction| validate_header_custom_udp_sizes(settings, direction);
         // `client` captures, `server` reuses (`collectSavedUDPSizes`); fixed-width ops.
         let echo = json!({
             "client": [{"rand": 8, "capture": "n"}, {"type": "str", "packet": "hi"},
@@ -439,18 +509,41 @@ mod tests {
             assert_eq!(sizes(&echo, direction), Ok(()));
         }
         for (settings, needle) in [
-            (json!({"client": [{"reuse": "n"}, {"rand": 1, "capture": "n"}]}), "client[0]: unknown variable \"n\""),
-            (json!({"server": [{"reuse": "x"}]}), "server[0]: unknown variable \"x\""),
-            (json!({"client": [{"transform": {"op": "xor16", "args": [{"u64": 1}]}}]}), "op \"xor16\" has no fixed byte size"),
-            (json!({"client": [{"transform": {"op": "concat", "args": [{"u64": 1}]}}]}), "u64 argument has no byte width"),
-            (json!({"client": [{"transform": {"op": "concat", "args": [{"metadata": "remote_ip"}]}}]}), "metadata"),
-            (json!({"client": [{"transform": {"op": "slice", "args": [{"reuse": "a"}, {"u64": 0}]}}]}), "slice expects 3 args"),
-            (json!({"client": [{"transform": {"op": "pad", "args": [{"bytes": [1]}, {"bytes": [2]}, {"bytes": [0]}]}}]}),
-             "pad length must be u64"),
+            (
+                json!({"client": [{"reuse": "n"}, {"rand": 1, "capture": "n"}]}),
+                "client[0]: unknown variable \"n\"",
+            ),
+            (
+                json!({"server": [{"reuse": "x"}]}),
+                "server[0]: unknown variable \"x\"",
+            ),
+            (
+                json!({"client": [{"transform": {"op": "xor16", "args": [{"u64": 1}]}}]}),
+                "op \"xor16\" has no fixed byte size",
+            ),
+            (
+                json!({"client": [{"transform": {"op": "concat", "args": [{"u64": 1}]}}]}),
+                "u64 argument has no byte width",
+            ),
+            (
+                json!({"client": [{"transform": {"op": "concat", "args": [{"metadata": "remote_ip"}]}}]}),
+                "metadata",
+            ),
+            (
+                json!({"client": [{"transform": {"op": "slice", "args": [{"reuse": "a"}, {"u64": 0}]}}]}),
+                "slice expects 3 args",
+            ),
+            (
+                json!({"client": [{"transform": {"op": "pad", "args": [{"bytes": [1]}, {"bytes": [2]}, {"bytes": [0]}]}}]}),
+                "pad length must be u64",
+            ),
         ] {
             for direction in [Inbound, Outbound] {
                 let error = sizes(&settings, direction).expect_err(&settings.to_string());
-                assert!(error.contains(needle) && error.contains("xray run -test"), "{settings}: {error}");
+                assert!(
+                    error.contains(needle) && error.contains("xray run -test"),
+                    "{settings}: {error}"
+                );
             }
         }
         // `standalone`: each side sizes only what it receives — the inbound sizes `client`, the
@@ -458,9 +551,17 @@ mod tests {
         let metadata_reply = json!({"mode": "standalone", "client": [{"rand": 4}],
                                     "server": [{"transform": {"op": "concat", "args": [{"metadata": "remote_ip"}]}}]});
         assert_eq!(sizes(&metadata_reply, Inbound), Ok(()));
-        assert!(sizes(&metadata_reply, Outbound).unwrap_err().starts_with("server[0]: transform: metadata"));
+        assert!(
+            sizes(&metadata_reply, Outbound)
+                .unwrap_err()
+                .starts_with("server[0]: transform: metadata")
+        );
         let unknown_request = json!({"mode": "standalone", "client": [{"reuse": "z"}]});
-        assert!(sizes(&unknown_request, Inbound).unwrap_err().contains("listener"));
+        assert!(
+            sizes(&unknown_request, Inbound)
+                .unwrap_err()
+                .contains("listener")
+        );
         assert_eq!(sizes(&unknown_request, Outbound), Ok(()));
     }
 }

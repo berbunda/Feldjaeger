@@ -91,12 +91,23 @@ fn storage_editor_output_parity_with_official_core() {
     let path = directory.join("config.json");
     let mut failures = Vec::new();
     let mut count = 0;
+    let version = std::process::Command::new(&binary)
+        .arg("version")
+        .output()
+        .unwrap();
+    let modern = crate::xray::XrayCoreVersion::parse(&String::from_utf8_lossy(&version.stdout))
+        .unwrap()
+        >= crate::xray::XrayCoreVersion::YEAR_END;
     for direction in [Inbound, Outbound] {
         for storage in [
             json!({"service":"local","remoteFolder":"local-folder","future":{"keep":true}}),
             json!({"service":"google-drive","remoteFolder":"folder-id","secrets":["a","b","c"],"eagerWindowMs":10000}),
             json!({"service":"template","template":{}}),
-            s3(),
+            if modern {
+                json!({"service":"s3","endpoint":"https://s3.example.org/bucket","s3":{"prefix":"folder","region":"us-east-1"},"secrets":["a","b"]})
+            } else {
+                s3()
+            },
         ] {
             let mut value = entity(direction);
             let settings = parse_xdrive_settings(Some(&storage));
@@ -465,8 +476,32 @@ fn xdrive_parity_with_official_core() {
                 "legacy",
                 json!({"service":"Google Drive","secrets":["a","b","c"]}),
             ),
+            (
+                "redis",
+                json!({"service":"db","endpoint":"redis://host/0","db":{"prefix":"link"},"secrets":["a"]}),
+            ),
+            (
+                "redis-invalid",
+                json!({"service":"db","endpoint":"redis://host/0/table","secrets":["a"]}),
+            ),
+            (
+                "postgres",
+                json!({"service":"db","endpoint":"postgres://host/database/objects","secrets":["a","b"]}),
+            ),
+            (
+                "sql-invalid",
+                json!({"service":"db","endpoint":"mysql://host/database/objects","db":{"maxOpenConns":129},"secrets":["a","b"]}),
+            ),
             ("template", json!({"service":"template","template":{}})),
             ("s3", s3()),
+            (
+                "s3-bucket",
+                json!({"service":"s3","endpoint":"https://s3.example.org/bucket","secrets":["a","b"],"s3":{"prefix":"objects"}}),
+            ),
+            (
+                "db",
+                json!({"service":"db","endpoint":"mysql://db.example.org/mydb/objects","secrets":["username","password"],"db":{"autoCreateTable":false,"maxOpenConns":3}}),
+            ),
             (
                 "google-secrets",
                 json!({"service":"google-drive","secrets":["a"]}),
@@ -482,7 +517,8 @@ fn xdrive_parity_with_official_core() {
         ] {
             let mut value = base.clone();
             value["streamSettings"]["xdriveSettings"] = settings;
-            let expected = validate_xdrive_entity(&value, direction).is_ok();
+            let expected =
+                super::validate_xdrive_for_core(&value, direction, Some(version)).is_ok();
             cases.push((name, direction, value, expected));
         }
         let mut tls = base.clone();
@@ -490,7 +526,11 @@ fn xdrive_parity_with_official_core() {
         tls["streamSettings"]["tlsSettings"] = json!({"alpn":["h3"]});
         cases.push(("h3", direction, tls.clone(), true));
         tls["streamSettings"]["finalmask"] = json!({"quicParams":{"congestion":"brutal"}});
-        cases.push(("h3-brutal", direction, tls, false));
+        cases.push(("h3-brutal", direction, tls.clone(), false));
+        tls["streamSettings"]["finalmask"] =
+            json!({"quicParams":{"congestion":"force-brutal","brutalUp":"1 mbps"}});
+        assert!(validate_xdrive_entity(&tls, direction).is_err());
+        cases.push(("h3-force-brutal", direction, tls, false));
         let mut flow = base.clone();
         flow["settings"]["flow"] = json!("xtls-rprx-vision");
         cases.push(("flow", direction, flow, false));
@@ -515,7 +555,8 @@ fn xdrive_parity_with_official_core() {
             let mut storage = s3();
             storage["s3"]["endpoint"] = json!(endpoint);
             value["streamSettings"]["xdriveSettings"] = storage;
-            let expected = validate_xdrive_entity(&value, direction).is_ok();
+            let expected =
+                super::validate_xdrive_for_core(&value, direction, Some(version)).is_ok();
             cases.push(("s3-url", direction, value, expected));
         }
         let mut value = entity(direction);
@@ -534,7 +575,12 @@ fn xdrive_parity_with_official_core() {
     ] {
         let mut value = entity(Outbound);
         value["mux"] = mux;
-        cases.push(("mux-invalid", Outbound, value.clone(), false));
+        cases.push((
+            "mux-invalid",
+            Outbound,
+            value.clone(),
+            version >= crate::xray::config::DECEMBER_RELEASE,
+        ));
         value["settings"]["reverse"] = json!({"tag":"reverse"});
         cases.push(("reverse", Outbound, value, true));
     }
@@ -548,6 +594,41 @@ fn xdrive_parity_with_official_core() {
         value["port"] = port;
         let expected = validate_xdrive_entity(&value, Inbound).is_ok();
         cases.push(("inbound-port", Inbound, value, expected));
+    }
+    let modern = version >= crate::xray::config::DECEMBER_RELEASE;
+    for (name, settings, expected, reverse) in [
+        ("automatic", Value::Null, true, false),
+        (
+            "active-skip",
+            json!({"maxInnerConns":1,"xudpProxyUDP443":"skip"}),
+            false,
+            false,
+        ),
+        ("zero-skip", json!({"xudpProxyUDP443":"skip"}), true, false),
+        (
+            "reverse-skip",
+            json!({"maxInnerConns":1,"xudpProxyUDP443":"skip"}),
+            true,
+            true,
+        ),
+        ("reverse-negative", json!({"maxReuseTimes":-1}), false, true),
+        ("xudp-only", json!({"xudpMaxInnerConns":1}), true, false),
+    ] {
+        let mut value = entity(Outbound);
+        value.as_object_mut().unwrap().remove("mux");
+        if !settings.is_null() {
+            value["settings"]["multiplex"] = settings;
+        }
+        if reverse {
+            value["settings"]["reverse"] = json!({"tag":"reverse"});
+        }
+        let accepted = if modern { expected } else { reverse };
+        assert_eq!(
+            super::validate_xdrive_for_core(&value, Outbound, Some(version)).is_ok(),
+            accepted,
+            "{name}"
+        );
+        cases.push((name, Outbound, value, accepted));
     }
     eprintln!("XDRIVE parity: {} cases on {version}", cases.len());
     let mut failures = Vec::new();
@@ -669,5 +750,37 @@ fn method_overrides_network_and_raw_case_aliases_never_disappear() {
         draft.service = Some("google-drive".to_owned());
         assert!(validate_xdrive_settings(&draft).is_err());
         assert_eq!(xdrive_settings_to_value(&draft), Some(original));
+    }
+}
+
+#[test]
+fn xdrive_multiplex_version_boundary_and_reverse() {
+    use crate::xray::config::{DECEMBER_RELEASE, XrayCoreVersion, check_outbound_compatibility};
+    let mut outbound = entity(Outbound);
+    outbound.as_object_mut().unwrap().remove("mux");
+    let modern = Some(DECEMBER_RELEASE);
+    let old = Some(XrayCoreVersion::new(26, 11, 9));
+    assert!(check_outbound_compatibility(&outbound, old).is_err());
+    assert!(check_outbound_compatibility(&outbound, modern).is_ok());
+    outbound["mux"] = json!({"enabled":"invalid"});
+    assert!(check_outbound_compatibility(&outbound, modern).is_ok());
+    outbound["settings"]["multiplex"] = json!({"xudpProxyUDP443":"skip","xudpMaxInnerConns":1});
+    assert!(check_outbound_compatibility(&outbound, modern).is_err());
+    outbound["settings"]["reverse"] = json!({"tag":"bridge"});
+    assert!(check_outbound_compatibility(&outbound, modern).is_ok());
+    outbound["settings"]["multiplex"]["maxReuseTimes"] = json!(-1);
+    assert!(check_outbound_compatibility(&outbound, modern).is_err());
+    outbound["settings"]["multiplex"] = Value::Null;
+    for (field, invalid) in [
+        ("flow", json!("xtls-rprx-vision")),
+        ("testpre", json!(1)),
+        ("encryption", json!("none")),
+    ] {
+        let mut broken = outbound.clone();
+        broken["settings"][field] = invalid;
+        assert!(
+            check_outbound_compatibility(&broken, modern).is_err(),
+            "{field}"
+        );
     }
 }

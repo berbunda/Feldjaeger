@@ -186,15 +186,21 @@ mod tests {
         // `omitempty` drops a zero-valued counter's "value" key entirely.
         let stdout = r#"{"stat": [{"name": "inbound>>>idle-in>>>traffic>>>uplink"}]}"#;
         let counters = parse_stats_query_stdout(stdout).expect("parse");
-        assert_eq!(counters, vec![StatCounter {
-            name: "inbound>>>idle-in>>>traffic>>>uplink".to_owned(),
-            value: 0
-        }]);
+        assert_eq!(
+            counters,
+            vec![StatCounter {
+                name: "inbound>>>idle-in>>>traffic>>>uplink".to_owned(),
+                value: 0
+            }]
+        );
     }
 
     #[test]
     fn empty_stat_array_and_empty_body_both_yield_no_counters() {
-        assert_eq!(parse_stats_query_stdout(r#"{"stat": []}"#).unwrap(), Vec::new());
+        assert_eq!(
+            parse_stats_query_stdout(r#"{"stat": []}"#).unwrap(),
+            Vec::new()
+        );
         assert_eq!(parse_stats_query_stdout("").unwrap(), Vec::new());
         assert_eq!(parse_stats_query_stdout("   ").unwrap(), Vec::new());
     }

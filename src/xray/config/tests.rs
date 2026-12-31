@@ -238,7 +238,10 @@ fn loopback_outbound_summary() {
     );
     let summaries = outcome.sections().outbound_summaries();
     assert_eq!(summaries[0].description, "Re-route as inbound repeat");
-    assert_eq!(summaries[1].description, "Re-route as inbound tls, sniffing");
+    assert_eq!(
+        summaries[1].description,
+        "Re-route as inbound tls, sniffing"
+    );
     assert_eq!(summaries[2].description, "Re-route (no inboundTag)");
 }
 

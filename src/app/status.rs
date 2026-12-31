@@ -211,7 +211,9 @@ impl CurrentOperation {
             Self::SavingRoutingSettings => "Saving routing settings...".to_owned(),
             Self::SavingPolicySettings => "Saving policy settings...".to_owned(),
             Self::SavingObservatorySettings => "Saving Observatory settings...".to_owned(),
-            Self::SavingBurstObservatorySettings => "Saving BurstObservatory settings...".to_owned(),
+            Self::SavingBurstObservatorySettings => {
+                "Saving BurstObservatory settings...".to_owned()
+            }
             Self::SavingStatsSettings => "Saving stats settings...".to_owned(),
             Self::SavingMetricsSettings => "Saving metrics settings...".to_owned(),
             Self::SavingEnvSettings => "Saving env settings...".to_owned(),

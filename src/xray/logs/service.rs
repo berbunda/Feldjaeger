@@ -148,8 +148,7 @@ impl XrayLogService {
                     target: "xray_logs",
                     source = ?kind,
                     error_kind = ?error.kind,
-                    detail = %sanitize_detail(&error.detail),
-                    "Xray log read failed"
+                        "Xray log read failed"
                 );
             }
         }
@@ -231,17 +230,16 @@ impl XrayLogService {
             }
         };
 
-        if let Err(error) = follow_result {
-            if !stop.load(Ordering::SeqCst) {
-                warn!(
-                    target: "xray_logs",
-                    source = ?kind,
-                    error_kind = ?error.kind,
-                    detail = %sanitize_detail(&error.detail),
-                    "Xray log follow interrupted"
-                );
-                emit(XrayLogStreamEvent::Failed { generation, error });
-            }
+        if let Err(error) = follow_result
+            && !stop.load(Ordering::SeqCst)
+        {
+            warn!(
+                target: "xray_logs",
+                source = ?kind,
+                error_kind = ?error.kind,
+                "Xray log follow interrupted"
+            );
+            emit(XrayLogStreamEvent::Failed { generation, error });
         }
 
         emit(XrayLogStreamEvent::FollowStopped { generation });
@@ -862,10 +860,9 @@ async fn exec_program<S: SshSession + Sync>(
         )
     })?;
 
-    session.exec(&command).await.map_err(|error| {
+    session.exec(&command).await.map_err(|_| {
         warn!(
             target: "xray_logs",
-            detail = %sanitize_detail(error.message()),
             "remote log SSH error"
         );
         XrayLogError::new(
@@ -876,12 +873,11 @@ async fn exec_program<S: SshSession + Sync>(
 }
 
 fn map_remote_failure(kind: XrayLogErrorKind, result: &ExecResult, summary: &str) -> XrayLogError {
-    let stderr = String::from_utf8_lossy(&result.stderr);
-    let detail = sanitize_detail(stderr.trim());
+    // Either stream can contain remote log bodies, including SOCKS and HTTP user emails.
     warn!(
         target: "xray_logs",
         exit_code = result.exit_code,
-        detail = %detail,
+        error_kind = ?kind,
         "remote log command failed"
     );
     XrayLogError::new(kind, user_message_see_log(summary))
@@ -1262,19 +1258,32 @@ mod tests {
 
     #[test]
     fn remote_log_body_not_in_app_error_detail_on_tail_failure() {
-        // map_remote_failure must not embed stdout bodies; only sanitized stderr summary.
+        // Neither stream may appear in an application error.
         let result = ExecResult::new(
-            b"SECRET_IP 1.2.3.4 appeared here\n".to_vec(),
-            b"tail: cannot open\n".to_vec(),
+            b"SOCKS SECRET_IP 1.2.3.4 email: socks@example.invalid\n".to_vec(),
+            b"HTTP email: http@example.invalid\n".to_vec(),
             1,
         );
-        let err = map_remote_failure(
-            XrayLogErrorKind::RemoteReadFailed,
-            &result,
-            "Failed to read log file tail.",
-        );
+        let path = std::env::temp_dir().join(format!("fj-log-{}.log", uuid::Uuid::new_v4()));
+        let (writer, guard) = tracing_appender::non_blocking(std::fs::File::create(&path).unwrap());
+        let subscriber = tracing_subscriber::fmt::Subscriber::builder()
+            .with_writer(writer)
+            .finish();
+        let err = tracing::subscriber::with_default(subscriber, || {
+            map_remote_failure(
+                XrayLogErrorKind::RemoteReadFailed,
+                &result,
+                "Failed to read log file tail.",
+            )
+        });
+        drop(guard);
+        let events = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(path);
+        assert!(events.contains("remote log command failed"));
+        assert!(!events.contains("example.invalid") && !events.contains("SECRET_IP"));
         assert!(!err.detail.contains("1.2.3.4"));
         assert!(!err.detail.contains("SECRET_IP"));
+        assert!(!err.detail.contains("example.invalid"));
     }
 }
 

@@ -1,0 +1,1 @@
+{"udp":[{"type":"turn","settings":{"servers":[{"server":"turn:127.0.0.1:3478?transport=udp","username":"fixture","password":"fixture"}]}}]}

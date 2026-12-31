@@ -8,7 +8,9 @@ pub use alpn::{
 
 use serde_json::{Map, Value};
 
-use crate::xray::config::modify_error::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
+use crate::xray::config::modify_error::{
+    ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult,
+};
 
 /// Transport security mode exposed in the GUI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -364,9 +366,8 @@ fn parse_tls_settings(tls: &Map<String, Value>) -> TlsSettingsDraft {
     let ech_server_keys = string_field(tls.get("echServerKeys"));
     let ech_config_list = string_field(tls.get("echConfigList"));
     let ech_sockopt = tls.get("echSockopt").filter(|v| v.is_object()).cloned();
-    let enable_ech = !ech_server_keys.is_empty()
-        || !ech_config_list.is_empty()
-        || ech_sockopt.is_some();
+    let enable_ech =
+        !ech_server_keys.is_empty() || !ech_config_list.is_empty() || ech_sockopt.is_some();
 
     TlsSettingsDraft {
         certificates,
@@ -478,7 +479,11 @@ fn parse_reality_settings(reality: &Map<String, Value>) -> RealitySettingsDraft 
         .map(str::to_owned)
     {
         (target, RealityDestinationKey::Target)
-    } else if let Some(dest) = reality.get("dest").and_then(Value::as_str).map(str::to_owned) {
+    } else if let Some(dest) = reality
+        .get("dest")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    {
         (dest, RealityDestinationKey::Dest)
     } else {
         (String::new(), RealityDestinationKey::Target)
@@ -518,10 +523,7 @@ fn parse_limit_fallback(value: Option<&Value>) -> Option<RealityLimitFallbackDra
 }
 
 fn string_field(value: Option<&Value>) -> String {
-    value
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned()
+    value.and_then(Value::as_str).unwrap_or("").to_owned()
 }
 
 fn bool_field(value: Option<&Value>) -> bool {
@@ -636,10 +638,7 @@ pub fn apply_inbound_security(
     draft: &InboundSecurityDraft,
 ) -> ConfigModifyResult<()> {
     if draft.security_unknown {
-        let wire = draft
-            .unknown_security_wire
-            .as_deref()
-            .unwrap_or("unknown");
+        let wire = draft.unknown_security_wire.as_deref().unwrap_or("unknown");
         return Err(ConfigModifyError::new(
             ConfigModifyErrorKind::ValidationFailed,
             format!(
@@ -655,8 +654,11 @@ pub fn apply_inbound_security(
     }
 }
 
-fn ensure_stream_settings(root: &mut Map<String, Value>) -> ConfigModifyResult<&mut Map<String, Value>> {
-    if !root.contains_key("streamSettings") || root.get("streamSettings").is_some_and(Value::is_null)
+fn ensure_stream_settings(
+    root: &mut Map<String, Value>,
+) -> ConfigModifyResult<&mut Map<String, Value>> {
+    if !root.contains_key("streamSettings")
+        || root.get("streamSettings").is_some_and(Value::is_null)
     {
         let mut stream = Map::new();
         stream.insert("network".to_owned(), Value::String("tcp".to_owned()));
@@ -679,7 +681,10 @@ fn apply_security_none(inbound: &mut Value) -> ConfigModifyResult<()> {
             "inbound must be a JSON object".to_owned(),
         ));
     };
-    if let Some(stream) = root.get_mut("streamSettings").and_then(Value::as_object_mut) {
+    if let Some(stream) = root
+        .get_mut("streamSettings")
+        .and_then(Value::as_object_mut)
+    {
         stream.insert("security".to_owned(), Value::String("none".to_owned()));
         stream.remove("realitySettings");
         stream.remove("tlsSettings");
@@ -702,7 +707,11 @@ fn apply_security_tls(inbound: &mut Value, tls: &TlsSettingsDraft) -> ConfigModi
     stream.insert("security".to_owned(), Value::String("tls".to_owned()));
     stream.remove("realitySettings");
     // `StringList` fields keep their on-disk form when the draft did not change them.
-    let previous = stream.get("tlsSettings").and_then(Value::as_object).cloned().unwrap_or_default();
+    let previous = stream
+        .get("tlsSettings")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
 
     let mut object = Map::new();
     insert_non_empty_string(&mut object, "serverName", &tls.server_name);
@@ -740,10 +749,10 @@ fn apply_security_tls(inbound: &mut Value, tls: &TlsSettingsDraft) -> ConfigModi
     if tls.enable_ech {
         insert_non_empty_string(&mut object, "echServerKeys", &tls.ech_server_keys);
         insert_non_empty_string(&mut object, "echConfigList", &tls.ech_config_list);
-        if let Some(sockopt) = &tls.ech_sockopt {
-            if sockopt.is_object() {
-                object.insert("echSockopt".to_owned(), sockopt.clone());
-            }
+        if let Some(sockopt) = &tls.ech_sockopt
+            && sockopt.is_object()
+        {
+            object.insert("echSockopt".to_owned(), sockopt.clone());
         }
     }
 
@@ -752,10 +761,7 @@ fn apply_security_tls(inbound: &mut Value, tls: &TlsSettingsDraft) -> ConfigModi
     } else {
         tls.certificates.clone()
     };
-    let certificates: Vec<Value> = cert_drafts
-        .iter()
-        .map(certificate_draft_to_value)
-        .collect();
+    let certificates: Vec<Value> = cert_drafts.iter().map(certificate_draft_to_value).collect();
     object.insert("certificates".to_owned(), Value::Array(certificates));
 
     for (key, value) in &tls.extras {
@@ -823,11 +829,8 @@ fn apply_security_reality(
                 .collect(),
         ),
     );
-    match reality.xver {
-        Some(xver) => {
-            object.insert("xver".to_owned(), Value::Number(xver.into()));
-        }
-        None => {}
+    if let Some(xver) = reality.xver {
+        object.insert("xver".to_owned(), Value::Number(xver.into()));
     }
     match &reality.mldsa65_seed {
         Some(seed) if !seed.trim().is_empty() => {
@@ -841,7 +844,10 @@ fn apply_security_reality(
     insert_non_empty_string(&mut object, "minClientVer", &reality.min_client_ver);
     insert_non_empty_string(&mut object, "maxClientVer", &reality.max_client_ver);
     if let Some(max_time_diff) = reality.max_time_diff {
-        object.insert("maxTimeDiff".to_owned(), Value::Number(max_time_diff.into()));
+        object.insert(
+            "maxTimeDiff".to_owned(),
+            Value::Number(max_time_diff.into()),
+        );
     }
     if let Some(limit) = &reality.limit_fallback_upload {
         object.insert(
@@ -966,13 +972,28 @@ mod tests {
     /// be dropped on Save) and every on-disk form survives a Save that leaves the list alone.
     #[test]
     fn tls_string_lists_are_read_in_both_forms_and_kept_verbatim_when_unchanged() {
-        let tls_inbound = |tls: Value| {
-            json!({"streamSettings": {"network": "xhttp", "security": "tls", "tlsSettings": tls}})
-        };
+        let tls_inbound = |tls: Value| json!({"streamSettings": {"network": "xhttp", "security": "tls", "tlsSettings": tls}});
         let cases = [
-            (json!({"alpn": "h3", "curvePreferences": "X25519,CurveP256"}), vec!["h3"], vec!["X25519", "CurveP256"]),
-            (json!({"alpn": "h2, http/1.1"}), vec!["h2", "http/1.1"], vec![]),
-            (json!({"alpn": [" h3 ", ""], "curvePreferences": ["X25519MLKEM768"]}), vec!["h3"], vec!["X25519MLKEM768"]),
+            (
+                json!({"curvePreferences":["FutureGroup","X25519"]}),
+                vec![],
+                vec!["FutureGroup", "X25519"],
+            ),
+            (
+                json!({"alpn": "h3", "curvePreferences": "X25519,CurveP256"}),
+                vec!["h3"],
+                vec!["X25519", "CurveP256"],
+            ),
+            (
+                json!({"alpn": "h2, http/1.1"}),
+                vec!["h2", "http/1.1"],
+                vec![],
+            ),
+            (
+                json!({"alpn": [" h3 ", ""], "curvePreferences": ["X25519MLKEM768"]}),
+                vec!["h3"],
+                vec!["X25519MLKEM768"],
+            ),
             (json!({"alpn": ""}), vec![], vec![]),
             (json!({"alpn": 5}), vec![], vec![]),
         ];
@@ -999,12 +1020,19 @@ mod tests {
         draft.tls.alpn.push("h2".to_owned());
         let mut saved = original.clone();
         apply_inbound_security(&mut saved, &draft).unwrap();
-        assert_eq!(saved["streamSettings"]["tlsSettings"]["alpn"], json!(["h3", "h2"]));
+        assert_eq!(
+            saved["streamSettings"]["tlsSettings"]["alpn"],
+            json!(["h3", "h2"])
+        );
         // Clearing it removes the key.
         draft.tls.alpn.clear();
         let mut cleared = original.clone();
         apply_inbound_security(&mut cleared, &draft).unwrap();
-        assert!(cleared["streamSettings"]["tlsSettings"].get("alpn").is_none());
+        assert!(
+            cleared["streamSettings"]["tlsSettings"]
+                .get("alpn")
+                .is_none()
+        );
     }
 
     #[test]
@@ -1017,7 +1045,14 @@ mod tests {
         let mut round = inbound.clone();
         let err = apply_inbound_security(&mut round, &draft).unwrap_err();
         assert!(err.message().contains("Unknown"));
-        assert_eq!(round.get("streamSettings").unwrap().get("security").unwrap(), "foo");
+        assert_eq!(
+            round
+                .get("streamSettings")
+                .unwrap()
+                .get("security")
+                .unwrap(),
+            "foo"
+        );
     }
 
     #[test]
@@ -1089,8 +1124,14 @@ mod tests {
             .as_array()
             .unwrap();
         assert_eq!(certs.len(), 2);
-        assert_eq!(certs[0].get("certificateFile").and_then(Value::as_str), Some("/c.pem"));
-        assert_eq!(certs[1].get("certificateFile").and_then(Value::as_str), Some("keep"));
+        assert_eq!(
+            certs[0].get("certificateFile").and_then(Value::as_str),
+            Some("/c.pem")
+        );
+        assert_eq!(
+            certs[1].get("certificateFile").and_then(Value::as_str),
+            Some("keep")
+        );
     }
 
     #[test]
@@ -1133,7 +1174,10 @@ mod tests {
         };
         apply_inbound_security(&mut inbound, &draft).unwrap();
         let stream = inbound.get("streamSettings").unwrap().as_object().unwrap();
-        assert_eq!(stream.get("security").and_then(Value::as_str), Some("reality"));
+        assert_eq!(
+            stream.get("security").and_then(Value::as_str),
+            Some("reality")
+        );
         assert!(!stream.contains_key("tlsSettings"));
         assert!(stream.get("realitySettings").unwrap().get("alpn").is_none());
     }
@@ -1157,10 +1201,17 @@ mod tests {
             assert!(!draft.reality.remove_ignored_alpn());
             let mut removed = original.clone();
             apply_inbound_security(&mut removed, &draft).unwrap();
-            assert!(removed["streamSettings"]["realitySettings"].get("alpn").is_none());
+            assert!(
+                removed["streamSettings"]["realitySettings"]
+                    .get("alpn")
+                    .is_none()
+            );
             assert!(!draft.fallbacks_missing_alpn());
         }
-        let mut tls = InboundSecurityDraft { mode: InboundSecurityMode::Tls, ..Default::default() };
+        let mut tls = InboundSecurityDraft {
+            mode: InboundSecurityMode::Tls,
+            ..Default::default()
+        };
         assert!(tls.fallbacks_missing_alpn());
         tls.tls.alpn = vec!["http/1.1".into()];
         assert!(!tls.fallbacks_missing_alpn());

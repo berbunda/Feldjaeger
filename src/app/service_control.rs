@@ -364,8 +364,7 @@ where
     let options = crate::init::InstallUnitOptions {
         sudo_password: request.sudo_password,
     };
-    let result =
-        crate::init::install_or_replace_unit(&session, &request.spec, options).await;
+    let result = crate::init::install_or_replace_unit(&session, &request.spec, options).await;
 
     let result = match result {
         Ok(()) if enable_and_start => {
@@ -426,7 +425,10 @@ pub fn build_service_page_model(
                 Some(p) if systemd && !is_instance => (!p.etc_unit_exists, p.etc_unit_exists),
                 None if systemd && !is_instance => {
                     // Until probe returns: suggest create when no discovered unit.
-                    (installation.service_name.is_none(), installation.service_name.is_some())
+                    (
+                        installation.service_name.is_none(),
+                        installation.service_name.is_some(),
+                    )
                 }
                 _ => (false, false),
             };
@@ -478,20 +480,20 @@ pub fn build_service_page_model(
                 control: control.clone(),
             }
         }
-        DiscoveryState::Idle
-        | DiscoveryState::Discovering
-        | DiscoveryState::Failed { .. } => ServicePageModel {
-            discovery_ready: false,
-            service_name: None,
-            init_system: None,
-            state: None,
-            lifecycle_allowed: false,
-            unit_create_allowed: false,
-            unit_edit_allowed: false,
-            unit_probe: None,
-            blocked_reason: Some("Run discovery on the Connection page first."),
-            control: control.clone(),
-        },
+        DiscoveryState::Idle | DiscoveryState::Discovering | DiscoveryState::Failed { .. } => {
+            ServicePageModel {
+                discovery_ready: false,
+                service_name: None,
+                init_system: None,
+                state: None,
+                lifecycle_allowed: false,
+                unit_create_allowed: false,
+                unit_edit_allowed: false,
+                unit_probe: None,
+                blocked_reason: Some("Run discovery on the Connection page first."),
+                control: control.clone(),
+            }
+        }
     }
 }
 
@@ -537,10 +539,7 @@ mod tests {
             &self.profile
         }
 
-        fn read_file(
-            &self,
-            _path: &RemotePath,
-        ) -> impl Future<Output = SshResult<Vec<u8>>> + Send {
+        fn read_file(&self, _path: &RemotePath) -> impl Future<Output = SshResult<Vec<u8>>> + Send {
             future::ready(Err(SshError::new("not supported")))
         }
 
@@ -568,17 +567,11 @@ mod tests {
             future::ready(Err(SshError::new("not supported")))
         }
 
-        fn remove_file(
-            &self,
-            _path: &RemotePath,
-        ) -> impl Future<Output = SshResult<()>> + Send {
+        fn remove_file(&self, _path: &RemotePath) -> impl Future<Output = SshResult<()>> + Send {
             future::ready(Err(SshError::new("not supported")))
         }
 
-        fn path_is_file(
-            &self,
-            _path: &RemotePath,
-        ) -> impl Future<Output = SshResult<bool>> + Send {
+        fn path_is_file(&self, _path: &RemotePath) -> impl Future<Output = SshResult<bool>> + Send {
             async { Ok(true) }
         }
 
@@ -608,14 +601,15 @@ mod tests {
             future::ready(Ok(result))
         }
 
-    fn exec_with_stdin(
-        &self,
-        command: &feldjaeger_ssh::RemoteCommand,
-        stdin: &[u8],
-    ) -> impl Future<Output = feldjaeger_ssh::SshResult<feldjaeger_ssh::ExecResult>> + Send {
-        let _ = stdin;
-        self.exec(command)
-    }
+        fn exec_with_stdin(
+            &self,
+            command: &feldjaeger_ssh::RemoteCommand,
+            stdin: &[u8],
+        ) -> impl Future<Output = feldjaeger_ssh::SshResult<feldjaeger_ssh::ExecResult>> + Send
+        {
+            let _ = stdin;
+            self.exec(command)
+        }
 
         fn disconnect(self) -> impl Future<Output = SshResult<()>> + Send {
             future::ready(Ok(()))
@@ -637,10 +631,7 @@ mod tests {
             if let Some(message) = self.connect_error {
                 return future::ready(Err(SshError::new(message)));
             }
-            future::ready(Ok(self
-                .session
-                .clone()
-                .expect("mock session configured")))
+            future::ready(Ok(self.session.clone().expect("mock session configured")))
         }
     }
 
@@ -753,10 +744,7 @@ mod tests {
         .await;
 
         let error = outcome.result.expect_err("should fail");
-        assert_eq!(
-            error.kind(),
-            ServiceOperationErrorKind::SshConnectionFailed
-        );
+        assert_eq!(error.kind(), ServiceOperationErrorKind::SshConnectionFailed);
         assert!(outcome.refreshed_state.is_none());
     }
 
@@ -829,7 +817,8 @@ mod tests {
 
     #[test]
     fn page_model_blocks_unsupported_init() {
-        let discovery = DiscoveryState::Succeeded(sample_installation(InitSystemKind::OpenRC, None));
+        let discovery =
+            DiscoveryState::Succeeded(sample_installation(InitSystemKind::OpenRC, None));
         let model = build_service_page_model(&discovery, &ServiceControlState::Idle, None, None);
         assert!(!model.lifecycle_allowed);
         assert!(!model.unit_create_allowed);
@@ -841,8 +830,10 @@ mod tests {
 
     #[test]
     fn page_model_allows_systemd_with_unit() {
-        let discovery =
-            DiscoveryState::Succeeded(sample_installation(InitSystemKind::Systemd, Some("xray.service")));
+        let discovery = DiscoveryState::Succeeded(sample_installation(
+            InitSystemKind::Systemd,
+            Some("xray.service"),
+        ));
         let model = build_service_page_model(&discovery, &ServiceControlState::Idle, None, None);
         assert!(model.lifecycle_allowed);
         assert!(model.unit_edit_allowed);

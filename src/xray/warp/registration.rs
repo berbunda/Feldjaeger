@@ -9,8 +9,8 @@ use tracing::{info, warn};
 use feldjaeger_ssh::{RemotePath, SshSession};
 
 use super::error::{WarpError, WarpErrorKind, WarpResult};
-use super::remote::{chmod, join_path, mkdir_p, remote_path_is_file};
 use super::remote::run_remote;
+use super::remote::{chmod, join_path, mkdir_p, remote_path_is_file};
 use super::types::{MANAGED_WARP_DIR, REGISTRATION_FILE_NAME};
 use crate::logging::redact::sanitize_detail;
 
@@ -39,11 +39,15 @@ impl WarpRegistrationService {
     }
 
     /// Ensures the managed WARP directory exists and is mode `700`.
-    pub async fn ensure_work_dir<S: SshSession + Sync>(&self, session: &S) -> WarpResult<RemotePath> {
+    pub async fn ensure_work_dir<S: SshSession + Sync>(
+        &self,
+        session: &S,
+    ) -> WarpResult<RemotePath> {
         mkdir_p(session, MANAGED_WARP_DIR).await?;
         chmod(session, "700", MANAGED_WARP_DIR).await?;
-        RemotePath::new(MANAGED_WARP_DIR)
-            .map_err(|error| WarpError::new(WarpErrorKind::CommandFailed, error.message().to_owned()))
+        RemotePath::new(MANAGED_WARP_DIR).map_err(|error| {
+            WarpError::new(WarpErrorKind::CommandFailed, error.message().to_owned())
+        })
     }
 
     /// Returns `true` when a registration file already exists remotely.
@@ -88,7 +92,11 @@ impl WarpRegistrationService {
         let result = run_remote(
             session,
             helper_path.as_str(),
-            vec!["-c".to_owned(), reg_path.as_str().to_owned(), "register".to_owned()],
+            vec![
+                "-c".to_owned(),
+                reg_path.as_str().to_owned(),
+                "register".to_owned(),
+            ],
         )
         .await?;
 
@@ -131,7 +139,10 @@ impl WarpRegistrationService {
         }
 
         let contents = session.read_file(&reg_path).await.map_err(|error| {
-            WarpError::new(WarpErrorKind::BackupFailed, sanitize_detail(error.message()))
+            WarpError::new(
+                WarpErrorKind::BackupFailed,
+                sanitize_detail(error.message()),
+            )
         })?;
 
         let timestamp = current_unix_timestamp();
@@ -143,7 +154,12 @@ impl WarpRegistrationService {
         session
             .write_file(&backup_path, &contents)
             .await
-            .map_err(|error| WarpError::new(WarpErrorKind::BackupFailed, sanitize_detail(error.message())))?;
+            .map_err(|error| {
+                WarpError::new(
+                    WarpErrorKind::BackupFailed,
+                    sanitize_detail(error.message()),
+                )
+            })?;
         if let Err(error) = chmod(session, "600", backup_path.as_str()).await {
             warn!(
                 target: "xray",
@@ -163,14 +179,22 @@ impl WarpRegistrationService {
         backup_path: &RemotePath,
     ) -> WarpResult<()> {
         let contents = session.read_file(backup_path).await.map_err(|error| {
-            WarpError::new(WarpErrorKind::RollbackFailed, sanitize_detail(error.message()))
+            WarpError::new(
+                WarpErrorKind::RollbackFailed,
+                sanitize_detail(error.message()),
+            )
         })?;
 
         let reg_path = Self::registration_path()?;
         session
             .write_file_atomic(&reg_path, &contents)
             .await
-            .map_err(|error| WarpError::new(WarpErrorKind::RollbackFailed, sanitize_detail(error.message())))?;
+            .map_err(|error| {
+                WarpError::new(
+                    WarpErrorKind::RollbackFailed,
+                    sanitize_detail(error.message()),
+                )
+            })?;
         if let Err(error) = chmod(session, "600", reg_path.as_str()).await {
             warn!(
                 target: "xray",

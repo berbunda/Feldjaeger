@@ -60,8 +60,12 @@ pub fn log_config_view(section: Option<&SourcedSection<Value>>) -> XrayLogConfig
             source_file: Some(section.source_file().to_owned()),
         };
     }
-    let loglevel = fields.first().and_then(|(_, value)| value.as_str())
-        .map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned);
+    let loglevel = fields
+        .first()
+        .and_then(|(_, value)| value.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned);
     let force_disabled = loglevel
         .as_deref()
         .is_some_and(|level| level.eq_ignore_ascii_case("none"));
@@ -149,8 +153,13 @@ mod tests {
 
     #[test]
     fn multiple_level_keys_do_not_guess_stream_availability() {
-        let view = log_config_view(Some(&section(json!({"logLevel": "none", "loglevel": "info"}))));
-        assert!(matches!(view.access, XrayLogDestination::Unsupported { .. }));
+        let view = log_config_view(Some(&section(
+            json!({"logLevel": "none", "loglevel": "info"}),
+        )));
+        assert!(matches!(
+            view.access,
+            XrayLogDestination::Unsupported { .. }
+        ));
         assert!(matches!(view.error, XrayLogDestination::Unsupported { .. }));
         assert_eq!(view.loglevel, None);
     }

@@ -14,6 +14,8 @@
 //! - Decoding is strict per field: `port` a JSON `uint16`, `level` a `uint32`, `user` / `pass` /
 //!   `email` strings. Port 0 or none passes `-test` but dials nowhere, so the editor requires one.
 //!
+//! Since 26.12.22 any `settings.servers` key is rejected. Conflicts with flat
+//! fields require manual review, even when an older core ignored the array.
 //! The editor writes the flat form. A `servers[]` outbound the core reads with one server and at
 //! most one user, all of whose keys exist in the flat form, opens with
 //! [`SocksOutboundSettings::legacy_servers`] set and Save rewrites it; any other `servers[]` shape
@@ -22,7 +24,9 @@
 
 use serde_json::{Map, Value};
 
-use crate::xray::config::modify_error::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
+use crate::xray::config::modify_error::{
+    ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult,
+};
 
 /// `servers[0]` keys a conversion to the flat form carries over.
 const SERVER_KEYS: &[&str] = &["address", "port", "users"];
@@ -55,13 +59,15 @@ impl SocksOutboundSettings {
     /// user and ignores them.
     pub fn has_ignored_user_fields(&self) -> bool {
         self.user.is_empty()
-            && (!self.pass.is_empty() || !self.level.trim().is_empty() || !self.email.trim().is_empty())
+            && (!self.pass.is_empty()
+                || !self.level.trim().is_empty()
+                || !self.email.trim().is_empty())
     }
 }
 
-/// `true` when the core reads `servers[]`: no non-null flat `address`, and `servers` present.
+/// Since v26.12.22 even null and formerly shadowed entries are rejected.
 fn reads_servers(settings: &Map<String, Value>) -> bool {
-    settings.get("address").is_none_or(Value::is_null) && settings.get("servers").is_some_and(|s| !s.is_null())
+    settings.contains_key("servers")
 }
 
 /// Why a `servers[]` SOCKS outbound cannot be converted to the flat form (and so is Raw JSON
@@ -79,6 +85,13 @@ type LegacyServerEntry<'a> = (&'a Map<String, Value>, Option<&'a Map<String, Val
 
 /// The single `servers[0]` entry and its user, when everything has a flat-form equivalent.
 fn legacy_server_entry(settings: &Map<String, Value>) -> Result<LegacyServerEntry<'_>, String> {
+    for &key in &["address", "port", "user", "pass", "email", "level"] {
+        if settings.get(key).is_some_and(|v| !v.is_null()) {
+            return Err(format!(
+                "settings mixes servers[] with flat key `{key}`. Resolve the conflict in Raw JSON."
+            ));
+        }
+    }
     let servers = settings
         .get("servers")
         .and_then(Value::as_array)
@@ -93,10 +106,16 @@ fn legacy_server_entry(settings: &Map<String, Value>) -> Result<LegacyServerEntr
     let server = server
         .as_object()
         .ok_or_else(|| "servers[0] is not a JSON object".to_owned())?;
-    if let Some(key) = server.keys().find(|key| !SERVER_KEYS.contains(&key.as_str())) {
+    if let Some(key) = server
+        .keys()
+        .find(|key| !SERVER_KEYS.contains(&key.as_str()))
+    {
         return Err(format!("servers[0].{key} has no flat-form equivalent"));
     }
-    if server.get("address").is_some_and(|address| !address.is_string()) {
+    if server
+        .get("address")
+        .is_some_and(|address| !address.is_string())
+    {
         return Err("servers[0].address is not a string".to_owned());
     }
     let users = match server.get("users") {
@@ -106,7 +125,10 @@ fn legacy_server_entry(settings: &Map<String, Value>) -> Result<LegacyServerEntr
     };
     let user = match users {
         [] => None,
-        [user] => Some(user.as_object().ok_or_else(|| "servers[0].users[0] is not a JSON object".to_owned())?),
+        [user] => Some(
+            user.as_object()
+                .ok_or_else(|| "servers[0].users[0] is not a JSON object".to_owned())?,
+        ),
         _ => {
             return Err(format!(
                 "Xray-core allows at most one servers[0].users[] member (found {}) — use one \
@@ -117,7 +139,9 @@ fn legacy_server_entry(settings: &Map<String, Value>) -> Result<LegacyServerEntr
     };
     if let Some(user) = user {
         if let Some(key) = user.keys().find(|key| !USER_KEYS.contains(&key.as_str())) {
-            return Err(format!("servers[0].users[0].{key} has no flat-form equivalent"));
+            return Err(format!(
+                "servers[0].users[0].{key} has no flat-form equivalent"
+            ));
         }
         if let Some(key) = ["user", "pass", "email"]
             .iter()
@@ -126,8 +150,14 @@ fn legacy_server_entry(settings: &Map<String, Value>) -> Result<LegacyServerEntr
             return Err(format!("servers[0].users[0].{key} is not a string"));
         }
         // The flat form creates a user only for a non-empty `user`.
-        if user.get("user").and_then(Value::as_str).is_none_or(str::is_empty) {
-            return Err("servers[0].users[0] has no user name — the flat form cannot express it".to_owned());
+        if user
+            .get("user")
+            .and_then(Value::as_str)
+            .is_none_or(str::is_empty)
+        {
+            return Err(
+                "servers[0].users[0] has no user name — the flat form cannot express it".to_owned(),
+            );
         }
     }
     Ok((server, user))
@@ -137,7 +167,10 @@ fn legacy_server_entry(settings: &Map<String, Value>) -> Result<LegacyServerEntr
 /// for any other `servers[]` shape — see [`legacy_servers_blocker`].
 pub fn parse_socks_outbound_settings(outbound: &Value) -> Option<SocksOutboundSettings> {
     let empty = Map::new();
-    let settings = outbound.get("settings").and_then(Value::as_object).unwrap_or(&empty);
+    let settings = outbound
+        .get("settings")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
     let (server, user, legacy_servers) = if reads_servers(settings) {
         let (server, user) = legacy_server_entry(settings).ok()?;
         (server, user.unwrap_or(&empty), true)
@@ -194,7 +227,11 @@ pub fn apply_socks_outbound_settings(
 
     settings.insert("address".to_owned(), Value::String(address.to_owned()));
     settings.insert("port".to_owned(), Value::Number(port.into()));
-    for (key, value) in [("user", draft.user.as_str()), ("pass", draft.pass.as_str()), ("email", draft.email.trim())] {
+    for (key, value) in [
+        ("user", draft.user.as_str()),
+        ("pass", draft.pass.as_str()),
+        ("email", draft.email.trim()),
+    ] {
         if value.is_empty() {
             settings.remove(key);
         } else {
@@ -256,7 +293,10 @@ mod tests {
             ..SocksOutboundSettings::default()
         };
         apply_socks_outbound_settings(&mut outbound, &draft).expect("apply");
-        assert_eq!(outbound["settings"], json!({"address": "127.0.0.1", "port": 9050}));
+        assert_eq!(
+            outbound["settings"],
+            json!({"address": "127.0.0.1", "port": 9050})
+        );
     }
 
     #[test]
@@ -276,8 +316,14 @@ mod tests {
     /// Values `xray run -test` 26.9.30 refuses, plus a port the outbound cannot dial.
     #[test]
     fn apply_refuses_unusable_values() {
-        for (address, port, level) in [("", "1", ""), ("a", "", ""), ("a", "0", ""), ("a", "70000", ""),
-                                       ("a", "1", "-1"), ("a", "1", "x")] {
+        for (address, port, level) in [
+            ("", "1", ""),
+            ("a", "", ""),
+            ("a", "0", ""),
+            ("a", "70000", ""),
+            ("a", "1", "-1"),
+            ("a", "1", "x"),
+        ] {
             let draft = SocksOutboundSettings {
                 address: address.to_owned(),
                 port: port.to_owned(),
@@ -287,7 +333,11 @@ mod tests {
             };
             let mut outbound = json!({"protocol": "socks", "settings": {}});
             let error = apply_socks_outbound_settings(&mut outbound, &draft).unwrap_err();
-            assert_eq!(error.kind(), ConfigModifyErrorKind::ValidationFailed, "{address} {port} {level}");
+            assert_eq!(
+                error.kind(),
+                ConfigModifyErrorKind::ValidationFailed,
+                "{address} {port} {level}"
+            );
             assert_eq!(outbound["settings"], json!({}));
         }
     }
@@ -295,7 +345,10 @@ mod tests {
     #[test]
     fn single_server_converts_to_the_flat_form() {
         for (server, flat) in [
-            (json!({"address": "127.0.0.1", "port": 9050}), json!({"address": "127.0.0.1", "port": 9050})),
+            (
+                json!({"address": "127.0.0.1", "port": 9050}),
+                json!({"address": "127.0.0.1", "port": 9050}),
+            ),
             (
                 json!({"address": "127.0.0.1", "port": "1080", "users": [{"user": "u", "pass": "p", "level": 1, "email": "e"}]}),
                 json!({"address": "127.0.0.1", "port": 1080, "user": "u", "pass": "p", "level": 1, "email": "e"}),
@@ -311,11 +364,14 @@ mod tests {
     }
 
     #[test]
-    fn flat_address_wins_over_servers_like_the_core() {
-        let outbound = json!({"protocol": "socks", "settings": {"address": "a", "port": 1, "servers": [{}, {}]}});
-        let draft = parse_socks_outbound_settings(&outbound).expect("flat");
-        assert!(!draft.legacy_servers);
-        assert!(legacy_servers_blocker(&outbound).is_none());
+    fn mixed_flat_and_nested_settings_are_read_only() {
+        let outbound = json!({"protocol":"socks","settings":{"address":"a","port":1,"servers":[{"address":"other"}]}});
+        assert!(parse_socks_outbound_settings(&outbound).is_none());
+        assert!(
+            legacy_servers_blocker(&outbound)
+                .unwrap()
+                .contains("flat key")
+        );
     }
 
     #[test]
@@ -323,15 +379,30 @@ mod tests {
         for (servers, reason) in [
             (json!([]), "exactly one"),
             (json!([{"address": "a"}, {"address": "b"}]), "exactly one"),
-            (json!([{"address": "a", "users": [{"user": "x"}, {"user": "y"}]}]), "at most one"),
-            (json!([{"address": "a", "users": [{"pass": "p"}]}]), "no user name"),
-            (json!([{"address": "a", "users": [{"user": "x", "secret": 1}]}]), "users[0].secret"),
-            (json!([{"address": "a", "users": [{"user": 5}]}]), "not a string"),
+            (
+                json!([{"address": "a", "users": [{"user": "x"}, {"user": "y"}]}]),
+                "at most one",
+            ),
+            (
+                json!([{"address": "a", "users": [{"pass": "p"}]}]),
+                "no user name",
+            ),
+            (
+                json!([{"address": "a", "users": [{"user": "x", "secret": 1}]}]),
+                "users[0].secret",
+            ),
+            (
+                json!([{"address": "a", "users": [{"user": 5}]}]),
+                "not a string",
+            ),
             (json!([{"address": "a", "tls": true}]), "servers[0].tls"),
             (json!({"address": "a"}), "not a JSON array"),
         ] {
             let outbound = json!({"protocol": "socks", "settings": {"servers": servers}});
-            assert!(parse_socks_outbound_settings(&outbound).is_none(), "{servers}");
+            assert!(
+                parse_socks_outbound_settings(&outbound).is_none(),
+                "{servers}"
+            );
             let blocker = legacy_servers_blocker(&outbound).expect("blocker");
             assert!(blocker.contains(reason), "{servers}: {blocker}");
         }

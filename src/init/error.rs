@@ -214,9 +214,7 @@ pub fn classify_systemctl_failure(
     let detail = if sanitized.is_empty() {
         format!("systemctl {action} {service_name} failed with exit code {exit_code}")
     } else {
-        format!(
-            "systemctl {action} {service_name} failed with exit code {exit_code}: {sanitized}"
-        )
+        format!("systemctl {action} {service_name} failed with exit code {exit_code}: {sanitized}")
     };
 
     ServiceControlError::new(kind, detail)
@@ -251,8 +249,12 @@ mod tests {
 
     #[test]
     fn classifies_generic_command_failure() {
-        let error =
-            classify_systemctl_failure("restart", "xray.service", 1, "Job for xray.service failed.");
+        let error = classify_systemctl_failure(
+            "restart",
+            "xray.service",
+            1,
+            "Job for xray.service failed.",
+        );
         assert_eq!(error.kind(), ServiceOperationErrorKind::CommandFailed);
         assert!(error.message().contains("systemctl command failed"));
     }

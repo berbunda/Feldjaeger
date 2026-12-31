@@ -68,7 +68,10 @@ pub async fn run_xray_api<S: SshSession + Sync>(
     args.extend(extra_args);
 
     let command = RemoteCommand::new(binary, args).map_err(|error| {
-        RemoteCliError::new(RemoteCliErrorKind::CommandFailed, error.message().to_owned())
+        RemoteCliError::new(
+            RemoteCliErrorKind::CommandFailed,
+            error.message().to_owned(),
+        )
     })?;
 
     debug!(
@@ -103,7 +106,10 @@ pub async fn run_xray_api<S: SshSession + Sync>(
         return Err(RemoteCliError::new(
             RemoteCliErrorKind::NonZeroExit,
             if detail.is_empty() {
-                format!("xray api {subcommand} exited with code {}", result.exit_code)
+                format!(
+                    "xray api {subcommand} exited with code {}",
+                    result.exit_code
+                )
             } else {
                 detail
             },

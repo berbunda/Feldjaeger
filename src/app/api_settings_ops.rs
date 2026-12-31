@@ -57,9 +57,7 @@ where
                 detail = %crate::logging::redact::sanitize_detail(error.message().as_str()),
                 "Xray api settings validation failed"
             );
-            return ApiSettingsMutationOutcome {
-                result: Err(error),
-            };
+            return ApiSettingsMutationOutcome { result: Err(error) };
         }
     };
 
@@ -100,9 +98,7 @@ where
                 result: Ok(ApiSettingsMutationSuccess { editable }),
             }
         }
-        Err(error) => ApiSettingsMutationOutcome {
-            result: Err(error),
-        },
+        Err(error) => ApiSettingsMutationOutcome { result: Err(error) },
     }
 }
 

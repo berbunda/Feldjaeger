@@ -282,6 +282,23 @@ Pop-up help / field documentation overlays (§3:124) shipped scoped to the Inbou
 
 ## 4.5	Сопровождение
 
+- [x] Xray-core v26.12.31 — [переход и приёмка](Xray-core-26.12.31.md), Architecture §174, 0.5.91-0.
+  - [x] Проверка состава confdir, изоляция временных файлов, диагностика ID и userLevel.
+  - [x] Редакторы tsudoku, XDRIVE S3 и db, интерактивная миграция и автоматический откат при повторном подключении.
+  - [x] Парные проверки 26.12.22 и 26.12.31, одноразовая Debian VM с systemd.
+  - [ ] Проверка реальных хранилищ XDRIVE с выделенными тестовыми учётными записями.
+
+- [x] Xray-core v26.12.22 — [план перехода и результаты приёмки](Xray-core-26.12.22.md) ✅ 2026-12-22
+  - [x] A · P0. Отчёт для выбранной и установленной версий, проверка полного конфига кандидатом до замены, установка проверенного архива. Architecture §168, 0.5.85-0 ✅ 2026-12-22
+  - [x] B · P0. Явная миграция VLESS vnext и Trojan/SOCKS servers, проверка конфликтов и сравнение двух версий ядра. Architecture §169, 0.5.86-0 ✅ 2026-12-22
+  - [x] C · P0. VLESS settings.multiplex, явный перенос mux и версионные проверки XDRIVE. 190 сравнительных проверок конфигурации. Architecture §170, 0.5.87-0 ✅ 2026-12-22
+    - [ ] Отдельная приёмка XDRIVE с выделенным тестовым Google Drive и согласованной парой узлов.
+  - [x] D · P1. Freedom firewall и reply, проверяемая замена Blackhole, TCP FinalMask proxy-protocol. Architecture §171, 0.5.88-0 ✅ 2026-12-22
+  - [x] E · P1. Версионные проверки QUIC, XHTTP, FinalMask, UDP DNS, TLS, окружение, предупреждения API и приватность журналов. Architecture §172, 0.5.89-0 ✅ 2026-12-22
+  - [x] F. Парная проверка 26.11.9 и 26.12.22, локальные Mux и Firewall, восстановление пары в Debian/systemd, About и справка. Базовая версия 26.12.22. Architecture §173, 0.5.90-0 ✅ 2026-12-22
+
+- [ ] Провести [мутационное тестирование после перехода на Xray-core 26.12.22](MUTANTS-2612.22-PLAN.md) по приоритетам P0–P2. Начать с проверки защиты от перезаписи чужих изменений при восстановлении из резервной копии.
+
 - [x] TLS `alpn`/`curvePreferences` как `StringList` ядра + цвет выбранных ALPN-тегов. Реализация: ядро читает оба поля как массив **или** строку через `,`; черновик TLS читал только массив и строил `tlsSettings` заново, поэтому `"alpn": "h3"` терялся при Shell Save (XHTTP молча уходил с HTTP/3 на TCP). Теперь `string_list` читает обе формы, а `insert_string_list` при неизменном списке пишет значение с диска дословно, при изменённом — массив. GUI: выбранные теги мультивыбора (TLS `alpn`/`curvePreferences`, Reality `alpn`) — цвет темы (`strong`) вместо фиксированного почти белого, который в светлой теме выглядел неактивным. Попутно найдено: у `REALITYConfig` ядра нет `alpn`, а Feldjäger требовал `realitySettings.alpn` при fallbacks — исправлено в 0.5.32-2 (пункт ниже). Тесты: +1; 1260 passed / 9 pre-existing fixture failures, clippy lib 66. Архитектура §81. Версия 0.5.32-0 → 0.5.32-1 ➕ 2026-10-04 ✅ 2026-10-04
 - [x] Fallbacks + REALITY: снято требование `realitySettings.alpn`. Реализация: сверено с `XTLS/Xray-core@main` и `XTLS/REALITY` (8cdf7bf) + документацией Fallback/REALITY: у REALITY нет настройки `alpn` (ни в `REALITYConfig`, ни в docs), сервер собирается с `NextProtos: nil` и ALPN не согласует, поэтому на REALITY срабатывают только fallbacks с пустым `alpn`; требование ALPN в docs касается только Inbound TLS. Модель: `RealitySettingsDraft::alpn` удалён (ключ с диска — в `extras`, дословно), `has_ignored_alpn`/`remove_ignored_alpn`, `fallbacks_missing_alpn` (только TLS); `require_alpn_for_fallbacks` — REALITY без требования, TLS читает `alpn` как `StringList`. Предупреждения `RealityAlpnIgnored`, `RealityFallbackAlpnNeverMatches`. GUI: вместо ALPN-виджета REALITY — пометка и «Remove alpn», блокировка Save/баннер только для TLS без ALPN, подсказка у непустого fallback `alpn` на REALITY. Тесты: 2 переписаны, +3; 1263 passed / 9 pre-existing fixture failures, clippy lib 66. Архитектура §82. Версия 0.5.32-1 → 0.5.32-2 ➕ 2026-10-04 ✅ 2026-10-04
 - [ ] Регулярный аудит дрейфа от ядра: сверка json-тегов `infra/conf/*.go` (XTLS/Xray-core@main) с известными ключами типизированных моделей Feldjäger (routing, dns, sniffing, freedom `finalRules`, observatory, stream/finalmask и т.д.) — отдельный пункт Roadmap на каждый релиз ядра; документация xtls.github.io отстаёт от ядра, при расхождении источник истины — исходники ➕ 2026-09-28

@@ -213,10 +213,7 @@ pub fn extract_inbound_clients(sections: &XrayConfigSections) -> Vec<InboundClie
                         .and_then(Value::as_str)
                         .map(str::trim)
                         .is_some_and(|s| !s.is_empty());
-                    let level = client
-                        .get("level")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0) as u32;
+                    let level = client.get("level").and_then(Value::as_u64).unwrap_or(0) as u32;
                     clients.push(InboundClientSummary::Hysteria(HysteriaClientSummary {
                         inbound_index,
                         inbound_tag: inbound_tag.clone(),

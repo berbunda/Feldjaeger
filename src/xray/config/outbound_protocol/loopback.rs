@@ -15,8 +15,12 @@
 
 use serde_json::Value;
 
-use crate::xray::config::inbound_edit::{SniffingSettings, apply_inbound_sniffing, parse_sniffing_settings};
-use crate::xray::config::modify_error::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
+use crate::xray::config::inbound_edit::{
+    SniffingSettings, apply_inbound_sniffing, parse_sniffing_settings,
+};
+use crate::xray::config::modify_error::{
+    ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult,
+};
 
 use super::ensure_settings_object;
 
@@ -78,7 +82,10 @@ pub(super) fn parse_loopback_settings(outbound: &Value) -> LoopbackSettingsDraft
 }
 
 /// Writes the Loopback draft into `settings`; every other key is left as it was.
-pub(super) fn apply_loopback_settings(outbound: &mut Value, draft: &LoopbackSettingsDraft) -> ConfigModifyResult<()> {
+pub(super) fn apply_loopback_settings(
+    outbound: &mut Value,
+    draft: &LoopbackSettingsDraft,
+) -> ConfigModifyResult<()> {
     let sniffing_changed = draft.sniffing != draft.disk_sniffing;
     if sniffing_changed && draft.sniffing_foreign {
         return Err(ConfigModifyError::new(
@@ -90,7 +97,11 @@ pub(super) fn apply_loopback_settings(outbound: &mut Value, draft: &LoopbackSett
     }
 
     if sniffing_changed
-        && let Some(token) = draft.sniffing.unknown_dest_override.iter().find(|token| !dest_override_known_to_core(token))
+        && let Some(token) = draft
+            .sniffing
+            .unknown_dest_override
+            .iter()
+            .find(|token| !dest_override_known_to_core(token))
     {
         return Err(ConfigModifyError::new(
             ConfigModifyErrorKind::ValidationFailed,
@@ -103,7 +114,10 @@ pub(super) fn apply_loopback_settings(outbound: &mut Value, draft: &LoopbackSett
 
     let settings = ensure_settings_object(outbound)?;
     if !draft.inbound_tag.is_empty() {
-        settings.insert("inboundTag".to_owned(), Value::String(draft.inbound_tag.clone()));
+        settings.insert(
+            "inboundTag".to_owned(),
+            Value::String(draft.inbound_tag.clone()),
+        );
     } else if !draft.inbound_tag_foreign {
         settings.remove("inboundTag");
     }
@@ -131,7 +145,11 @@ fn dest_override_known_to_core(token: &str) -> bool {
 /// What `routing` does with the connections of the Loopback outbound `own_tag` that re-enter as
 /// `inbound_tag` — matched like `InboundTagMatcher`: exact, both `StringList` forms (array, or a
 /// string split at `,`).
-pub fn loopback_routing(routing: Option<&Value>, own_tag: &str, inbound_tag: &str) -> LoopbackRouting {
+pub fn loopback_routing(
+    routing: Option<&Value>,
+    own_tag: &str,
+    inbound_tag: &str,
+) -> LoopbackRouting {
     if inbound_tag.is_empty() {
         return LoopbackRouting::NoTag;
     }
@@ -178,7 +196,10 @@ mod tests {
             "inboundTag": " exact tag ", "sniffing": {"enabled": true}, "future": 1}});
         let mut outbound = original.clone();
         let draft = parse(&outbound);
-        assert_eq!(draft.inbound_tag, " exact tag ", "kept untrimmed — routing matches exactly");
+        assert_eq!(
+            draft.inbound_tag, " exact tag ",
+            "kept untrimmed — routing matches exactly"
+        );
         assert_eq!(draft.sniffing.enabled, Some(true));
         apply_loopback_settings(&mut outbound, &draft).unwrap();
         assert_eq!(outbound, original);
@@ -198,7 +219,10 @@ mod tests {
         assert_eq!(settings["future"], 1);
         assert_eq!(settings["sniffing"]["enabled"], true);
         assert_eq!(settings["sniffing"]["destOverride"], json!(["tls"]));
-        assert_eq!(settings["sniffing"]["domainsExcluded"], json!(["courier.push.apple.com"]));
+        assert_eq!(
+            settings["sniffing"]["domainsExcluded"],
+            json!(["courier.push.apple.com"])
+        );
 
         // A new outbound gets a minimal sniffing object; clearing the tag removes the key.
         let mut fresh = json!({"protocol": "loopback", "settings": {}});
@@ -215,7 +239,8 @@ mod tests {
 
     #[test]
     fn foreign_shapes_are_kept_until_replaced() {
-        let original = json!({"protocol": "loopback", "settings": {"inboundTag": 5, "sniffing": "on"}});
+        let original =
+            json!({"protocol": "loopback", "settings": {"inboundTag": 5, "sniffing": "on"}});
         let mut outbound = original.clone();
         let mut draft = parse(&outbound);
         assert!(draft.inbound_tag_foreign && draft.sniffing_foreign);
@@ -226,7 +251,10 @@ mod tests {
         apply_loopback_settings(&mut outbound, &draft).unwrap();
         assert_eq!(outbound["settings"]["inboundTag"], "typed");
         draft.sniffing.enabled = Some(true);
-        assert!(apply_loopback_settings(&mut outbound, &draft).is_err(), "foreign sniffing");
+        assert!(
+            apply_loopback_settings(&mut outbound, &draft).is_err(),
+            "foreign sniffing"
+        );
     }
 
     #[test]
@@ -242,7 +270,8 @@ mod tests {
         let mut draft = parse(&aliases);
         draft.sniffing.enabled = Some(true);
         apply_loopback_settings(&mut aliases.clone(), &draft).expect("aliases");
-        let refused = json!({"settings": {"inboundTag": "a", "sniffing": {"destOverride": ["smtp"]}}});
+        let refused =
+            json!({"settings": {"inboundTag": "a", "sniffing": {"destOverride": ["smtp"]}}});
         let mut draft = parse(&refused);
         apply_loopback_settings(&mut refused.clone(), &draft).expect("sniffing untouched");
         draft.sniffing.route_only = Some(true);
@@ -258,29 +287,50 @@ mod tests {
         let cases = [
             (json!({"inboundTag": "repeat"}), true),
             (json!({}), true),
-            (json!({"inboundTag": "repeat", "sniffing": {"enabled": true, "destOverride": ["tls", "HTTPS", "fakedns+others"],
-                    "domainsExcluded": ["courier.push.apple.com"], "routeOnly": true}}), true),
-            (json!({"inboundTag": "repeat", "sniffing": {"enabled": true, "destOverride": ["smtp"]}}), false),
+            (
+                json!({"inboundTag": "repeat", "sniffing": {"enabled": true, "destOverride": ["tls", "HTTPS", "fakedns+others"],
+                    "domainsExcluded": ["courier.push.apple.com"], "routeOnly": true}}),
+                true,
+            ),
+            (
+                json!({"inboundTag": "repeat", "sniffing": {"enabled": true, "destOverride": ["smtp"]}}),
+                false,
+            ),
             (json!({"inboundTag": 5}), false),
         ];
         let Some(xray) = local_xray_bin() else {
-            eprintln!("no local Xray (XRAY_BIN / xray-bin) — skipping the Loopback `xray run -test` parity check");
+            eprintln!(
+                "no local Xray (XRAY_BIN / xray-bin) — skipping the Loopback `xray run -test` parity check"
+            );
             return;
         };
-        let dir = std::env::temp_dir().join(format!("feldjaeger-loopback-parity-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("feldjaeger-loopback-parity-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("parity temp dir");
         let mut failures = Vec::new();
         for (index, (settings, accepts)) in cases.into_iter().enumerate() {
             let outbound = json!({"tag": "lb", "protocol": "loopback", "settings": settings});
             // Feldjäger's verdict on the same settings, edited in full (sniffing counts as changed).
             let mut draft = parse(&outbound);
-            draft.disk_sniffing = SniffingSettings { enabled: None, ..SniffingSettings::default() };
-            let ours = !draft.inbound_tag_foreign && apply_loopback_settings(&mut outbound.clone(), &draft).is_ok();
+            draft.disk_sniffing = SniffingSettings {
+                enabled: None,
+                ..SniffingSettings::default()
+            };
+            let ours = !draft.inbound_tag_foreign
+                && apply_loopback_settings(&mut outbound.clone(), &draft).is_ok();
             let path = dir.join(format!("case-{index}.json"));
             let config = json!({"outbounds": [outbound]});
-            std::fs::write(&path, serde_json::to_string_pretty(&config).expect("serialize")).expect("write config");
-            let output = std::process::Command::new(&xray).args(["run", "-test", "-c"]).arg(&path).output();
-            let output = output.unwrap_or_else(|error| panic!("cannot run {}: {error}", xray.display()));
+            std::fs::write(
+                &path,
+                serde_json::to_string_pretty(&config).expect("serialize"),
+            )
+            .expect("write config");
+            let output = std::process::Command::new(&xray)
+                .args(["run", "-test", "-c"])
+                .arg(&path)
+                .output();
+            let output =
+                output.unwrap_or_else(|error| panic!("cannot run {}: {error}", xray.display()));
             if output.status.success() != accepts || ours != accepts {
                 failures.push(format!(
                     "case {index}: core {}, Feldjäger {ours}, expected {accepts}\n{}",
@@ -290,7 +340,11 @@ mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(failures.is_empty(), "parity mismatches:\n{}", failures.join("\n\n"));
+        assert!(
+            failures.is_empty(),
+            "parity mismatches:\n{}",
+            failures.join("\n\n")
+        );
     }
 
     #[test]
@@ -301,11 +355,31 @@ mod tests {
             {"inboundTag": ["repeat"], "outboundTag": "block"},
             {"inboundTag": ["loop"], "outboundTag": "lb"}
         ]});
-        assert_eq!(loopback_routing(Some(&routing), "lb", ""), LoopbackRouting::NoTag);
-        assert_eq!(loopback_routing(Some(&routing), "lb", "repeat"), LoopbackRouting::Rules(vec![1, 2]));
-        assert_eq!(loopback_routing(Some(&routing), "lb", "REPEAT"), LoopbackRouting::NoRule, "case-sensitive");
-        assert_eq!(loopback_routing(Some(&routing), "lb", " repeat"), LoopbackRouting::NoRule, "no trimming");
-        assert_eq!(loopback_routing(Some(&routing), "lb", "loop"), LoopbackRouting::LoopsBack { rule: 3 });
-        assert_eq!(loopback_routing(None, "lb", "repeat"), LoopbackRouting::NoRule);
+        assert_eq!(
+            loopback_routing(Some(&routing), "lb", ""),
+            LoopbackRouting::NoTag
+        );
+        assert_eq!(
+            loopback_routing(Some(&routing), "lb", "repeat"),
+            LoopbackRouting::Rules(vec![1, 2])
+        );
+        assert_eq!(
+            loopback_routing(Some(&routing), "lb", "REPEAT"),
+            LoopbackRouting::NoRule,
+            "case-sensitive"
+        );
+        assert_eq!(
+            loopback_routing(Some(&routing), "lb", " repeat"),
+            LoopbackRouting::NoRule,
+            "no trimming"
+        );
+        assert_eq!(
+            loopback_routing(Some(&routing), "lb", "loop"),
+            LoopbackRouting::LoopsBack { rule: 3 }
+        );
+        assert_eq!(
+            loopback_routing(None, "lb", "repeat"),
+            LoopbackRouting::NoRule
+        );
     }
 }

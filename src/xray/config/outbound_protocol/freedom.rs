@@ -2,7 +2,7 @@
 //!
 //! The editor offers the fields of the official documentation
 //! (<https://xtls.github.io/en/config/outbounds/freedom.html>) that the current Xray-core still
-//! supports: `redirect`, `userLevel`, `proxyProtocol`, `finalRules[]`.
+//! supports: `redirect`, `userLevel`, `firewall[]`, legacy `proxyProtocol` and `finalRules[]`.
 //!
 //! `fragment` and `noises[]` are deprecated since Xray-core v26.10.29 (XTLS/Xray-core#7242:
 //! `FreedomConfig.Build()` logs a deprecation warning and names `fragment` in
@@ -31,9 +31,13 @@
 
 use serde_json::{Map, Value};
 
-use crate::xray::config::modify_error::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
+use crate::xray::config::modify_error::{
+    ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult,
+};
 use crate::xray::config::outbound_stream::OutboundStreamDraft;
-use crate::xray::config::stream::{FinalMaskChain, FinalMaskLayerDraft, PortListValue, RangeValue, SockoptDraft};
+use crate::xray::config::stream::{
+    FinalMaskChain, FinalMaskLayerDraft, PortListValue, RangeValue, SockoptDraft,
+};
 
 use super::{apply_optional_string, ensure_settings_object};
 
@@ -56,7 +60,16 @@ pub const FREEDOM_DEFAULT_BLOCK_DELAY: &str = "30-90";
 /// Supported `finalRules[].logLevel` values (empty / omitted means info).
 pub const FREEDOM_FINAL_RULE_LOG_LEVELS: &[&str] = &["none", "debug", "info", "warning", "error"];
 
-const KNOWN_FINAL_RULE_KEYS: &[&str] = &["action", "network", "port", "ip", "delay", "logLevel", "blockDelay"];
+const KNOWN_FINAL_RULE_KEYS: &[&str] = &[
+    "action",
+    "network",
+    "port",
+    "ip",
+    "delay",
+    "logLevel",
+    "blockDelay",
+    "reply",
+];
 
 /// JSON shape a list-like value (`NetworkList`, `StringList`) was read in, so that an untouched
 /// value is written back in the same shape. New values use the documented shape: a string for
@@ -91,6 +104,10 @@ pub struct FreedomFinalRuleDraft {
     pub delay: RangeValue,
     /// `logLevel` for blocked connections; empty = info. Raw spelling is preserved until edited.
     pub log_level: String,
+    /// Empty keeps an omitted type or the original empty spelling.
+    pub reply_type: String,
+    /// Standard base64, never included in diagnostic messages.
+    pub custom_response_data: String,
     // Keep absent/null and raw number/string forms until the user edits or explicitly removes them.
     original_block_fields: Map<String, Value>,
     /// Unknown rule keys, preserved verbatim.
@@ -109,21 +126,27 @@ impl FreedomFinalRuleDraft {
 
     /// Whether a non-null legacy `blockDelay` is present in this draft.
     pub fn has_legacy_block_delay(&self) -> bool {
-        self.range_value("blockDelay", &self.block_delay).is_some_and(|value| !value.is_null())
+        self.range_value("blockDelay", &self.block_delay)
+            .is_some_and(|value| !value.is_null())
     }
 
     /// Whether block-only fields exist (including null keys that can be explicitly removed).
     pub fn has_block_fields(&self) -> bool {
         !self.original_block_fields.is_empty()
-            || !self.delay.text.is_empty() || !self.block_delay.text.is_empty()
+            || !self.delay.text.is_empty()
+            || !self.block_delay.text.is_empty()
             || !self.log_level.is_empty()
+            || self.reply_value().is_some()
     }
 
     /// Explicitly replaces `delay` with the effective legacy value and removes `blockDelay`.
     /// No change is made on failure; the migration stays in the draft until Save.
     pub fn migrate_block_delay(&mut self) -> Result<(), String> {
         if !self.action.eq_ignore_ascii_case("block") {
-            return Err("delay is only supported for block rules; remove the block-only fields instead.".to_owned());
+            return Err(
+                "delay is only supported for block rules; remove the block-only fields instead."
+                    .to_owned(),
+            );
         }
         if !self.has_legacy_block_delay() || self.block_delay.bounds()?.is_none() {
             return Err("No usable blockDelay to migrate.".to_owned());
@@ -140,6 +163,38 @@ impl FreedomFinalRuleDraft {
         self.block_delay = RangeValue::default();
         self.log_level.clear();
         self.original_block_fields.clear();
+        self.remove_reply();
+    }
+
+    pub fn remove_reply(&mut self) {
+        self.original_block_fields.remove("reply");
+        self.reply_type.clear();
+        self.custom_response_data.clear();
+    }
+
+    pub fn has_reply(&self) -> bool {
+        self.reply_value().is_some_and(|v| !v.is_null())
+    }
+
+    fn reply_value(&self) -> Option<Value> {
+        let original = self.original_block_fields.get("reply");
+        let mut reply = original
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        for (key, value) in [
+            ("type", &self.reply_type),
+            ("customResponseData", &self.custom_response_data),
+        ] {
+            if reply.get(key).and_then(Value::as_str).unwrap_or_default() != value {
+                reply.insert(key.into(), Value::String(value.clone()));
+            }
+        }
+        if reply.is_empty() {
+            original.cloned()
+        } else {
+            Some(Value::Object(reply))
+        }
     }
 
     fn range_value(&self, key: &str, value: &RangeValue) -> Option<Value> {
@@ -183,7 +238,12 @@ pub struct FreedomSettingsDraft {
     pub remove_legacy_obfuscation: bool,
     /// `settings.proxyProtocol` (`0` disabled = key absent, `1`, `2`).
     pub proxy_protocol: u64,
-    /// `settings.finalRules[]`; empty = key absent.
+    /// Selected according to the installed core and the presence of a non-null firewall.
+    pub use_firewall: bool,
+    pub has_firewall: bool,
+    pub has_final_rules: bool,
+    pub move_final_rules: bool,
+    /// Ordered active rule list. An empty firewall still overrides finalRules.
     pub final_rules: Vec<FreedomFinalRuleDraft>,
     /// `true` when `finalRules` exists on disk in a shape the typed editor cannot represent
     /// losslessly; the key is then left untouched and edited through Raw JSON.
@@ -211,9 +271,87 @@ pub enum LegacyDomainStrategyMigration {
 }
 
 impl FreedomSettingsDraft {
+    pub fn rule_key(&self) -> &'static str {
+        if self.use_firewall {
+            "firewall"
+        } else {
+            "finalRules"
+        }
+    }
+
+    pub(crate) fn select_core(&mut self, modern: Option<bool>, original: &Value) {
+        if modern == Some(false) && self.has_firewall {
+            self.use_firewall = false;
+            let rules =
+                parse_final_rules(original.get("settings").and_then(|s| s.get("finalRules")));
+            self.final_rules_foreign = rules.is_none() || ambiguous_rule_keys(original);
+            self.final_rules = rules.unwrap_or_default();
+        } else if modern == Some(true) && !self.has_final_rules {
+            self.use_firewall = true;
+        }
+        // Older cores do not interpret reply. Preserve even future or incompatible values.
+        if modern == Some(false) {
+            Self::preserve_legacy_replies(&mut self.final_rules);
+        }
+    }
+
+    fn preserve_legacy_replies(rules: &mut [FreedomFinalRuleDraft]) {
+        for rule in rules {
+            if let Some(value) = rule.original_block_fields.remove("reply") {
+                rule.extras.insert("reply".into(), value);
+                rule.remove_reply();
+            }
+        }
+    }
+
+    pub(crate) fn migrate_rules(&mut self) -> Result<(), String> {
+        if self.has_firewall
+            || self.use_firewall
+            || !self.has_final_rules
+            || self.final_rules_foreign
+        {
+            return Err("Cannot move finalRules without a single editable source list.".into());
+        }
+        self.move_final_rules = true;
+        self.use_firewall = true;
+        Ok(())
+    }
+
+    pub(crate) fn append_proxy_mask(
+        &mut self,
+        stream: &mut OutboundStreamDraft,
+    ) -> Result<(), String> {
+        if !stream.finalmask_chain_editable(FinalMaskChain::Tcp) || stream.finalmask_foreign {
+            return Err("Review the existing TCP masks in Raw JSON.".into());
+        }
+        if stream
+            .finalmask_tcp
+            .iter()
+            .any(|l| l.layer_type.eq_ignore_ascii_case("proxy-protocol"))
+        {
+            return Err("Existing proxy-protocol mask takes precedence. No mask added.".into());
+        }
+        let version = match self.proxy_protocol {
+            0 => 2,
+            1 | 2 => self.proxy_protocol,
+            _ => return Err("Expected proxyProtocol 1 or 2.".into()),
+        };
+        // Xray appends the compatibility mask after every existing TCP layer.
+        stream.finalmask_tcp.push(FinalMaskLayerDraft {
+            layer_type: "proxy-protocol".into(),
+            settings: serde_json::json!({"version":version}),
+        });
+        stream.write_finalmask_tcp = true;
+        self.proxy_protocol = 0;
+        Ok(())
+    }
+
     /// Moves the legacy `settings` strategy into `sockopt.domainStrategy` of the socket options
     /// draft (drafts only; Save writes both). An existing `sockopt` value takes precedence.
-    pub fn migrate_legacy_domain_strategy(&mut self, sockopt: &mut SockoptDraft) -> LegacyDomainStrategyMigration {
+    pub fn migrate_legacy_domain_strategy(
+        &mut self,
+        sockopt: &mut SockoptDraft,
+    ) -> LegacyDomainStrategyMigration {
         let Some(legacy) = self.legacy_domain_strategy.clone() else {
             return LegacyDomainStrategyMigration::NothingToMigrate;
         };
@@ -235,7 +373,8 @@ impl FreedomSettingsDraft {
 
     /// Whether the deprecated `fragment` / `noises` are on disk and not yet migrated.
     pub fn has_legacy_obfuscation(&self) -> bool {
-        (self.legacy_fragment.is_some() || self.legacy_noises.is_some()) && !self.remove_legacy_obfuscation
+        (self.legacy_fragment.is_some() || self.legacy_noises.is_some())
+            && !self.remove_legacy_obfuscation
     }
 
     /// "Fix config": moves the deprecated `fragment` into a `fragment` layer of
@@ -251,10 +390,23 @@ impl FreedomSettingsDraft {
         if !self.has_legacy_obfuscation() {
             return Err("No deprecated fragment / noises to move.".to_owned());
         }
-        let fragment = self.legacy_fragment.as_ref().map(fragment_to_finalmask_layer).transpose()?;
-        let noises = self.legacy_noises.as_ref().map(noises_to_finalmask_layer).transpose()?.flatten();
+        let fragment = self
+            .legacy_fragment
+            .as_ref()
+            .map(fragment_to_finalmask_layer)
+            .transpose()?;
+        let noises = self
+            .legacy_noises
+            .as_ref()
+            .map(noises_to_finalmask_layer)
+            .transpose()?
+            .flatten();
         for (chain, needed, layers) in [
-            (FinalMaskChain::Tcp, fragment.is_some(), &stream.finalmask_tcp),
+            (
+                FinalMaskChain::Tcp,
+                fragment.is_some(),
+                &stream.finalmask_tcp,
+            ),
             (FinalMaskChain::Udp, noises.is_some(), &stream.finalmask_udp),
         ] {
             if !needed {
@@ -304,20 +456,29 @@ pub struct LegacyObfuscationMigration {
 /// Freedom `fragment` → FinalMask `fragment` (`FragmentMask`): the same `packets`, `length`,
 /// `maxSplit` (and any other key, kept verbatim); `interval` (ms) is named `delay` there.
 fn fragment_to_finalmask_layer(fragment: &Value) -> Result<FinalMaskLayerDraft, String> {
-    let object = fragment
-        .as_object()
-        .ok_or_else(|| "settings.fragment is not an object — fix it on the Raw JSON tab".to_owned())?;
+    let object = fragment.as_object().ok_or_else(|| {
+        "settings.fragment is not an object — fix it on the Raw JSON tab".to_owned()
+    })?;
     if object.contains_key("delay") {
-        return Err("settings.fragment has both interval and delay — fix it on the Raw JSON tab".to_owned());
+        return Err(
+            "settings.fragment has both interval and delay — fix it on the Raw JSON tab".to_owned(),
+        );
     }
     let settings = object
         .iter()
         .map(|(key, value)| {
-            let key = if key == "interval" { "delay".to_owned() } else { key.clone() };
+            let key = if key == "interval" {
+                "delay".to_owned()
+            } else {
+                key.clone()
+            };
             (key, value.clone())
         })
         .collect();
-    Ok(FinalMaskLayerDraft { layer_type: "fragment".to_owned(), settings: Value::Object(settings) })
+    Ok(FinalMaskLayerDraft {
+        layer_type: "fragment".to_owned(),
+        settings: Value::Object(settings),
+    })
 }
 
 /// Freedom `noises[]` → one FinalMask `noise` layer, item by item as `ParseNoise` reads them
@@ -325,7 +486,9 @@ fn fragment_to_finalmask_layer(fragment: &Value) -> Result<FinalMaskLayerDraft, 
 /// `type` and the trimmed `packet`; `base64` (standard or URL alphabet, padding optional) →
 /// `type: base64` with standard padded base64, the only form `PraseByteSlice` decodes; `delay`
 /// as is. `applyTo` `""` / `ip` / `all` is the default and dropped. `None` for an empty list.
-fn noises_to_finalmask_layer(noises: &Value) -> Result<Option<(FinalMaskLayerDraft, usize)>, String> {
+fn noises_to_finalmask_layer(
+    noises: &Value,
+) -> Result<Option<(FinalMaskLayerDraft, usize)>, String> {
     let items = noises
         .as_array()
         .ok_or_else(|| "settings.noises is not an array — fix it on the Raw JSON tab".to_owned())?;
@@ -335,12 +498,18 @@ fn noises_to_finalmask_layer(noises: &Value) -> Result<Option<(FinalMaskLayerDra
     let converted = items
         .iter()
         .enumerate()
-        .map(|(index, item)| noise_item_to_finalmask(item).map_err(|message| format!("settings.noises[{index}]: {message}")))
+        .map(|(index, item)| {
+            noise_item_to_finalmask(item)
+                .map_err(|message| format!("settings.noises[{index}]: {message}"))
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let mut settings = Map::new();
     settings.insert("noise".to_owned(), Value::Array(converted));
     Ok(Some((
-        FinalMaskLayerDraft { layer_type: "noise".to_owned(), settings: Value::Object(settings) },
+        FinalMaskLayerDraft {
+            layer_type: "noise".to_owned(),
+            settings: Value::Object(settings),
+        },
         items.len(),
     )))
 }
@@ -389,7 +558,9 @@ fn noise_item_to_finalmask(item: &Value) -> Result<Value, String> {
         match key.as_str() {
             "type" | "packet" | "applyTo" => {}
             "rand" | "randRange" => {
-                return Err(format!("{key} would change meaning in FinalMask — fix it on the Raw JSON tab"));
+                return Err(format!(
+                    "{key} would change meaning in FinalMask — fix it on the Raw JSON tab"
+                ));
             }
             _ => {
                 converted.insert(key.clone(), value.clone());
@@ -399,13 +570,32 @@ fn noise_item_to_finalmask(item: &Value) -> Result<Value, String> {
     Ok(Value::Object(converted))
 }
 
+fn ambiguous_rule_keys(outbound: &Value) -> bool {
+    outbound
+        .get("settings")
+        .and_then(Value::as_object)
+        .is_some_and(|s| {
+            s.keys().any(|k| {
+                ["firewall", "finalRules"]
+                    .iter()
+                    .any(|key| k.as_str() != *key && k.eq_ignore_ascii_case(key))
+            })
+        })
+}
+
 /// Reads the Freedom draft from an outbound object.
 pub(super) fn parse_freedom_settings(outbound: &Value) -> FreedomSettingsDraft {
     let settings = outbound.get("settings").and_then(Value::as_object);
     let field = |key: &str| settings.and_then(|s| s.get(key));
 
     let legacy = |key: &str| field(key).filter(|value| !value.is_null()).cloned();
-    let (final_rules, final_rules_foreign) = match parse_final_rules(field("finalRules")) {
+    let has_firewall = field("firewall").is_some_and(|v| !v.is_null());
+    let has_final_rules = field("finalRules").is_some_and(|v| !v.is_null());
+    let (final_rules, final_rules_foreign) = match parse_final_rules(field(if has_firewall {
+        "firewall"
+    } else {
+        "finalRules"
+    })) {
         Some(rules) => (rules, false),
         None => (Vec::new(), true),
     };
@@ -426,8 +616,12 @@ pub(super) fn parse_freedom_settings(outbound: &Value) -> FreedomSettingsDraft {
         legacy_noises: legacy("noises"),
         remove_legacy_obfuscation: false,
         proxy_protocol: field("proxyProtocol").and_then(Value::as_u64).unwrap_or(0),
+        use_firewall: has_firewall,
+        has_firewall,
+        has_final_rules,
+        move_final_rules: false,
         final_rules,
-        final_rules_foreign,
+        final_rules_foreign: final_rules_foreign || ambiguous_rule_keys(outbound),
     }
 }
 
@@ -441,12 +635,98 @@ fn parse_final_rules(value: Option<&Value>) -> Option<Vec<FreedomFinalRuleDraft>
     }
 }
 
+fn parse_reply(value: Option<&Value>) -> Option<(String, String)> {
+    let Some(value) = value.filter(|v| !v.is_null()) else {
+        return Some(Default::default());
+    };
+    let obj = value.as_object()?;
+    let field = |key: &str| {
+        if obj.keys().any(|k| k != key && k.eq_ignore_ascii_case(key)) {
+            return None;
+        }
+        match obj.get(key) {
+            None | Some(Value::Null) => Some(String::new()),
+            Some(v) => v.as_str().map(str::to_owned),
+        }
+    };
+    Some((field("type")?, field("customResponseData")?))
+}
+
+fn validate_reply(kind: &str, data: &str) -> Result<(), String> {
+    match kind.to_ascii_lowercase().as_str() {
+        "" | "none" | "http" => Ok(()),
+        "custom" => {
+            // Go StdEncoding ignores CR/LF and permits non-zero unused bits in the last sextet.
+            let encoded = data.replace(['\r', '\n'], "");
+            let body = encoded.trim_end_matches('=');
+            if encoded.len() % 4 != 0
+                || encoded.len() - body.len() > 2
+                || !body
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/'))
+            {
+                return Err("reply.customResponseData requires standard padded base64.".into());
+            }
+            Ok(())
+        }
+        _ => Err("reply.type must be none, http or custom.".into()),
+    }
+}
+
+/// Mirror BlackholeConfig.Build, including its zero delay and disabled log level.
+/// Refuse dormant transport settings, especially dialerProxy which bypasses the firewall.
+pub(crate) fn convert_blackhole(original: &Value) -> Result<Value, String> {
+    if !matches!(
+        original["protocol"]
+            .as_str()
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("blackhole" | "block")
+    ) {
+        return Err("Expected Blackhole or Block.".into());
+    }
+    let obj = original.as_object().ok_or("Expected outbound object.")?;
+    for key in ["protocol", "streamSettings", "settings", "proxySettings"] {
+        if obj.keys().any(|k| k != key && k.eq_ignore_ascii_case(key)) {
+            return Err("Ambiguous outbound keys. Review Raw JSON.".into());
+        }
+    }
+    let stream = &original["streamSettings"];
+    if (!stream.is_null() && !stream.as_object().is_some_and(Map::is_empty))
+        || !original["proxySettings"].is_null()
+    {
+        return Err("Freedom would activate previously ignored transport settings. dialerProxy can bypass blocking. Review Raw JSON.".into());
+    }
+    let settings = &original["settings"];
+    if !settings.is_null()
+        && !settings
+            .as_object()
+            .is_some_and(|s| s.keys().all(|k| k == "response"))
+    {
+        return Err("Additional Blackhole settings require manual review.".into());
+    }
+    let response = settings.get("response");
+    let (kind, data) = parse_reply(response).ok_or("Unsupported response shape.")?;
+    validate_reply(&kind, &data)?;
+    let mut rule = serde_json::json!({"action":"block","delay":0,"logLevel":"none"});
+    if let Some(value) = response {
+        rule["reply"] = value.clone();
+    }
+    let mut result = original.clone();
+    result["protocol"] = "freedom".into();
+    result["settings"] = serde_json::json!({"firewall":[rule]});
+    Ok(result)
+}
+
 fn parse_final_rule(value: &Value) -> Option<FreedomFinalRuleDraft> {
     let object = value.as_object()?;
     // Go accepts case aliases too. Leave such objects on the lossless Raw JSON path
     // rather than adding a second spelling whose precedence would depend on JSON order.
-    if object.keys().any(|key| ["delay", "blockDelay", "logLevel"].iter()
-        .any(|known| key.eq_ignore_ascii_case(known) && key.as_str() != *known)) {
+    if object.keys().any(|key| {
+        ["delay", "blockDelay", "logLevel", "reply"]
+            .iter()
+            .any(|known| key.eq_ignore_ascii_case(known) && key.as_str() != *known)
+    }) {
         return None;
     }
     let log_level = match object.get("logLevel") {
@@ -454,7 +734,9 @@ fn parse_final_rule(value: &Value) -> Option<FreedomFinalRuleDraft> {
         Some(Value::String(text)) => text.clone(),
         Some(_) => return None,
     };
-    let original_block_fields = ["delay", "blockDelay", "logLevel"].into_iter()
+    let (reply_type, custom_response_data) = parse_reply(object.get("reply"))?;
+    let original_block_fields = ["delay", "blockDelay", "logLevel", "reply"]
+        .into_iter()
         .filter_map(|key| object.get(key).map(|value| (key.to_owned(), value.clone())))
         .collect();
     let action = match object.get("action") {
@@ -482,6 +764,8 @@ fn parse_final_rule(value: &Value) -> Option<FreedomFinalRuleDraft> {
         block_delay: RangeValue::parse(object.get("blockDelay"))?,
         delay: RangeValue::parse(object.get("delay"))?,
         log_level,
+        reply_type,
+        custom_response_data,
         original_block_fields,
         extras,
     })
@@ -519,7 +803,12 @@ fn string_list_to_value(entries: &[String], form: ListForm) -> Option<Value> {
         return None;
     }
     Some(match form {
-        ListForm::Array => Value::Array(entries.into_iter().map(|e| Value::String(e.to_owned())).collect()),
+        ListForm::Array => Value::Array(
+            entries
+                .into_iter()
+                .map(|e| Value::String(e.to_owned()))
+                .collect(),
+        ),
         ListForm::Text => Value::String(entries.join(",")),
     })
 }
@@ -538,8 +827,12 @@ fn final_rule_to_value(rule: &FreedomFinalRuleDraft) -> Value {
     }
     for (key, value) in [
         ("delay", rule.range_value("delay", &rule.delay)),
-        ("blockDelay", rule.range_value("blockDelay", &rule.block_delay)),
+        (
+            "blockDelay",
+            rule.range_value("blockDelay", &rule.block_delay),
+        ),
         ("logLevel", rule.log_level_value()),
+        ("reply", rule.reply_value()),
     ] {
         if let Some(value) = value {
             object.insert(key.to_owned(), value);
@@ -572,13 +865,33 @@ pub(super) fn apply_freedom_settings(
     }
     apply_untouched_zero_u64(settings, "proxyProtocol", draft.proxy_protocol);
     if !draft.final_rules_foreign {
-        if draft.final_rules.is_empty() {
-            settings.remove("finalRules");
-        } else {
-            settings.insert(
-                "finalRules".to_owned(),
-                Value::Array(draft.final_rules.iter().map(final_rule_to_value).collect()),
-            );
+        let key = draft.rule_key();
+        if draft.move_final_rules {
+            if !draft.use_firewall || settings.get("firewall").is_some_and(|v| !v.is_null()) {
+                return Err(validation_error("Cannot overwrite firewall.".into()));
+            }
+            if let Some(old) = settings.remove("finalRules") {
+                settings.insert(key.into(), old);
+            }
+        }
+        let mut original = parse_final_rules(settings.get(key));
+        if draft
+            .final_rules
+            .iter()
+            .any(|r| r.extras.contains_key("reply"))
+            && let Some(rules) = &mut original
+        {
+            FreedomSettingsDraft::preserve_legacy_replies(rules);
+        }
+        if original.as_ref() != Some(&draft.final_rules) {
+            if draft.final_rules.is_empty() && !draft.use_firewall {
+                settings.remove(key);
+            } else {
+                settings.insert(
+                    key.into(),
+                    Value::Array(draft.final_rules.iter().map(final_rule_to_value).collect()),
+                );
+            }
         }
     }
     if draft.remove_legacy_domain_strategy {
@@ -594,7 +907,10 @@ pub(super) fn apply_freedom_settings(
 fn apply_untouched_zero_u64(settings: &mut Map<String, Value>, key: &str, value: u64) {
     if value != 0 {
         settings.insert(key.to_owned(), Value::Number(value.into()));
-    } else if settings.get(key).is_some_and(|current| current.as_u64().is_some()) {
+    } else if settings
+        .get(key)
+        .is_some_and(|current| current.as_u64().is_some())
+    {
         settings.remove(key);
     }
 }
@@ -607,7 +923,7 @@ fn validate_freedom_settings(draft: &FreedomSettingsDraft) -> ConfigModifyResult
     if !draft.final_rules_foreign {
         for (index, rule) in draft.final_rules.iter().enumerate() {
             validate_final_rule(rule).map_err(|message| {
-                validation_error(format!("Freedom finalRules[{index}]: {message}"))
+                validation_error(format!("Freedom {}[{index}]: {message}", draft.rule_key()))
             })?;
         }
     }
@@ -619,6 +935,7 @@ fn validate_freedom_settings(draft: &FreedomSettingsDraft) -> ConfigModifyResult
 /// matcher), `port` is a `PortList`, `delay` / `blockDelay` are `Int32Range` seconds.
 /// The editor keeps its existing non-negative timeout restriction; reading remains lossless.
 fn validate_final_rule(rule: &FreedomFinalRuleDraft) -> Result<(), String> {
+    validate_reply(&rule.reply_type, &rule.custom_response_data)?;
     let action = rule.action.trim();
     if action.is_empty() {
         return Err("action is required (allow or block)".to_owned());
@@ -627,28 +944,49 @@ fn validate_final_rule(rule: &FreedomFinalRuleDraft) -> Result<(), String> {
         .iter()
         .any(|known| known.eq_ignore_ascii_case(action))
     {
-        return Err(format!("unknown action \"{action}\" (expected allow or block)"));
+        return Err(format!(
+            "unknown action \"{action}\" (expected allow or block)"
+        ));
     }
-    rule.port.validate().map_err(|message| format!("port: {message}"))?;
-    for entry in rule.ip.iter().map(|entry| entry.trim()).filter(|entry| !entry.is_empty()) {
+    rule.port
+        .validate()
+        .map_err(|message| format!("port: {message}"))?;
+    for entry in rule
+        .ip
+        .iter()
+        .map(|entry| entry.trim())
+        .filter(|entry| !entry.is_empty())
+    {
         if !is_valid_ip_rule(entry) {
-            return Err(format!("ip: \"{entry}\" is not an IP address or CIDR range"));
+            return Err(format!(
+                "ip: \"{entry}\" is not an IP address or CIDR range"
+            ));
         }
     }
     for (key, range) in [("delay", &rule.delay), ("blockDelay", &rule.block_delay)] {
-        if let Some((from, _)) = range.bounds().map_err(|message| format!("{key}: {message}"))?
-            && from < 0 {
+        if let Some((from, _)) = range
+            .bounds()
+            .map_err(|message| format!("{key}: {message}"))?
+            && from < 0
+        {
             return Err(format!("{key}: seconds must not be negative"));
         }
     }
     if !action.eq_ignore_ascii_case("block") {
-        let has_delay = [("delay", &rule.delay), ("blockDelay", &rule.block_delay)].into_iter()
-            .any(|(key, range)| rule.range_value(key, range).is_some_and(|value| !value.is_null()));
-        if has_delay || !rule.log_level.is_empty() {
-            return Err("delay, blockDelay and logLevel are only supported for block rules; use Remove block-only fields or edit Raw JSON.".to_owned());
+        let has_delay = [("delay", &rule.delay), ("blockDelay", &rule.block_delay)]
+            .into_iter()
+            .any(|(key, range)| {
+                rule.range_value(key, range)
+                    .is_some_and(|value| !value.is_null())
+            });
+        if has_delay || !rule.log_level.is_empty() || rule.has_reply() {
+            return Err("delay, blockDelay, logLevel and reply are only supported for block rules; use Remove block-only fields or edit Raw JSON.".to_owned());
         }
-    } else if !rule.log_level.is_empty() && !FREEDOM_FINAL_RULE_LOG_LEVELS.iter()
-        .any(|known| known.eq_ignore_ascii_case(&rule.log_level)) {
+    } else if !rule.log_level.is_empty()
+        && !FREEDOM_FINAL_RULE_LOG_LEVELS
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(&rule.log_level))
+    {
         return Err("logLevel: expected none, debug, info, warning or error".to_owned());
     }
     Ok(())
@@ -657,8 +995,13 @@ fn validate_final_rule(rule: &FreedomFinalRuleDraft) -> Result<(), String> {
 fn is_valid_ip_rule(entry: &str) -> bool {
     let entry = entry.strip_prefix('!').unwrap_or(entry);
     let lower = entry.to_ascii_lowercase();
-    if ["geoip:", "ext:", "ext-ip:"].iter().any(|prefix| lower.starts_with(prefix)) {
-        return entry.split_once(':').is_some_and(|(_, rest)| !rest.trim().is_empty());
+    if ["geoip:", "ext:", "ext-ip:"]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+    {
+        return entry
+            .split_once(':')
+            .is_some_and(|(_, rest)| !rest.trim().is_empty());
     }
     let (address, prefix) = match entry.split_once('/') {
         Some((address, prefix)) => (address, Some(prefix)),
@@ -710,7 +1053,13 @@ mod tests {
             "redirect": ":443"
         }, "streamSettings": {"sockopt": {"mark": 7}}});
         let (fixed, migration) = fix_config(&outbound).expect("fix");
-        assert_eq!(migration, LegacyObfuscationMigration { fragment: true, noises: 4 });
+        assert_eq!(
+            migration,
+            LegacyObfuscationMigration {
+                fragment: true,
+                noises: 4
+            }
+        );
         assert_eq!(fixed["settings"], json!({"redirect": ":443"}));
         assert_eq!(fixed["streamSettings"]["sockopt"], json!({"mark": 7}));
         assert_eq!(
@@ -730,7 +1079,9 @@ mod tests {
         // Done once: the button goes away.
         let mut draft = parse(&outbound);
         let mut stream = crate::xray::config::outbound_stream::parse_outbound_stream(&outbound);
-        draft.migrate_legacy_obfuscation(&mut stream).expect("first");
+        draft
+            .migrate_legacy_obfuscation(&mut stream)
+            .expect("first");
         assert!(!draft.has_legacy_obfuscation());
         assert!(draft.migrate_legacy_obfuscation(&mut stream).is_err());
     }
@@ -738,17 +1089,37 @@ mod tests {
     #[test]
     fn fix_config_refuses_what_finalmask_cannot_say_and_changes_nothing() {
         let refused = |settings: Value, stream: Value| {
-            let outbound = json!({"protocol": "freedom", "settings": settings, "streamSettings": stream});
+            let outbound =
+                json!({"protocol": "freedom", "settings": settings, "streamSettings": stream});
             fix_config(&outbound).expect_err("refused")
         };
         let ipv6 = json!({"noises": [{"type": "rand", "packet": "5", "applyTo": "ipv6"}]});
         assert!(refused(ipv6, json!({})).contains("applyTo"));
-        let busy_tcp = json!({"finalmask": {"tcp": [{"type": "sudoku", "settings": {"password": "p"}}]}});
+        let busy_tcp =
+            json!({"finalmask": {"tcp": [{"type": "sudoku", "settings": {"password": "p"}}]}});
         let fragment = json!({"fragment": {"packets": "1-1", "length": "3", "interval": "0"}});
         assert!(refused(fragment.clone(), busy_tcp).contains("already has layers"));
-        assert!(refused(json!({"fragment": {"interval": "1", "delay": "2"}}), json!({})).contains("interval and delay"));
-        assert!(refused(json!({"noises": [{"type": "base64", "packet": "!!"}]}), json!({})).contains("base64"));
-        assert!(refused(json!({"noises": [{"type": "Rand", "packet": "5"}]}), json!({})).contains("Rand"));
+        assert!(
+            refused(
+                json!({"fragment": {"interval": "1", "delay": "2"}}),
+                json!({})
+            )
+            .contains("interval and delay")
+        );
+        assert!(
+            refused(
+                json!({"noises": [{"type": "base64", "packet": "!!"}]}),
+                json!({})
+            )
+            .contains("base64")
+        );
+        assert!(
+            refused(
+                json!({"noises": [{"type": "Rand", "packet": "5"}]}),
+                json!({})
+            )
+            .contains("Rand")
+        );
         assert!(refused(json!({"fragment": "1-3"}), json!({})).contains("not an object"));
         // A failed fix leaves the drafts as they were.
         let outbound = json!({"protocol": "freedom", "settings": {
@@ -763,9 +1134,18 @@ mod tests {
         let outbound = json!({"protocol": "freedom", "settings": {"noises": [], "fragment": {"packets": "1-1", "length": "3", "interval": "0"}},
                               "streamSettings": {"finalmask": {"udp": [{"type": "salamander", "settings": {"password": "p"}}]}}});
         let (fixed, migration) = fix_config(&outbound).expect("fix");
-        assert_eq!(migration, LegacyObfuscationMigration { fragment: true, noises: 0 });
+        assert_eq!(
+            migration,
+            LegacyObfuscationMigration {
+                fragment: true,
+                noises: 0
+            }
+        );
         assert_eq!(fixed["settings"], json!({}));
-        assert_eq!(fixed["streamSettings"]["finalmask"]["udp"][0]["type"], "salamander");
+        assert_eq!(
+            fixed["streamSettings"]["finalmask"]["udp"][0]["type"],
+            "salamander"
+        );
     }
 
     #[test]
@@ -780,7 +1160,10 @@ mod tests {
 
         // `targetStrategy` wins over `domainStrategy`, as in `FreedomConfig.Build()`.
         let both = json!({"settings": {"domainStrategy": "UseIP", "targetStrategy": "ForceIPv4"}});
-        assert_eq!(parse(&both).legacy_domain_strategy.as_deref(), Some("ForceIPv4"));
+        assert_eq!(
+            parse(&both).legacy_domain_strategy.as_deref(),
+            Some("ForceIPv4")
+        );
     }
 
     #[test]
@@ -788,10 +1171,15 @@ mod tests {
         let mut outbound = json!({"protocol": "freedom",
                                   "settings": {"domainStrategy": "UseIPv6v4", "futureField": 1}});
         let mut draft = parse(&outbound);
-        let mut sockopt = SockoptDraft { mark: Some(7), ..SockoptDraft::default() };
+        let mut sockopt = SockoptDraft {
+            mark: Some(7),
+            ..SockoptDraft::default()
+        };
         assert_eq!(
             draft.migrate_legacy_domain_strategy(&mut sockopt),
-            LegacyDomainStrategyMigration::Moved { value: "UseIPv6v4".to_owned() }
+            LegacyDomainStrategyMigration::Moved {
+                value: "UseIPv6v4".to_owned()
+            }
         );
         assert_eq!(sockopt.domain_strategy, "UseIPv6v4");
         assert_eq!(sockopt.mark, Some(7));
@@ -801,7 +1189,10 @@ mod tests {
         );
         apply_freedom_settings(&mut outbound, &draft).expect("apply");
         assert_eq!(outbound["settings"], json!({"futureField": 1}));
-        assert!(outbound.get("streamSettings").is_none(), "sockopt is the stream draft's job");
+        assert!(
+            outbound.get("streamSettings").is_none(),
+            "sockopt is the stream draft's job"
+        );
     }
 
     #[test]
@@ -809,7 +1200,10 @@ mod tests {
         let mut outbound = json!({"protocol": "freedom",
                                   "settings": {"domainStrategy": "UseIP", "targetStrategy": "UseIPv4"}});
         let mut draft = parse(&outbound);
-        let mut sockopt = SockoptDraft { domain_strategy: "ForceIP".to_owned(), ..SockoptDraft::default() };
+        let mut sockopt = SockoptDraft {
+            domain_strategy: "ForceIP".to_owned(),
+            ..SockoptDraft::default()
+        };
         assert_eq!(
             draft.migrate_legacy_domain_strategy(&mut sockopt),
             LegacyDomainStrategyMigration::SockoptWins {
@@ -849,7 +1243,8 @@ mod tests {
             {"action": "block", "network": ["udp"], "port": "53,5353", "ip": "1.1.1.1,8.8.8.8", "blockDelay": 5},
             {"action": "allow"}
         ]);
-        let mut outbound = json!({"protocol": "freedom", "settings": {"finalRules": rules.clone()}});
+        let mut outbound =
+            json!({"protocol": "freedom", "settings": {"finalRules": rules.clone()}});
         let draft = parse(&outbound);
         assert!(!draft.final_rules_foreign);
         assert_eq!(draft.final_rules.len(), 3);
@@ -865,7 +1260,8 @@ mod tests {
             json!({"action": "block", "delay": null, "blockDelay": null, "logLevel": null}),
             json!({"action": "allow", "delay": null, "logLevel": ""}),
         ] {
-            let mut outbound = json!({"protocol": "freedom", "settings": {"finalRules": [rule.clone()]}});
+            let mut outbound =
+                json!({"protocol": "freedom", "settings": {"finalRules": [rule.clone()]}});
             let mut draft = parse(&outbound);
             assert!(!draft.final_rules_foreign);
             draft.redirect = ":443".to_owned();
@@ -911,16 +1307,22 @@ mod tests {
         assert_eq!(draft, before);
         draft.final_rules[0].remove_block_fields();
         apply_freedom_settings(&mut outbound, &draft).unwrap();
-        assert_eq!(outbound["settings"]["finalRules"][0], json!({"action": "allow", "future": true}));
+        assert_eq!(
+            outbound["settings"]["finalRules"][0],
+            json!({"action": "allow", "future": true})
+        );
     }
 
     #[test]
     fn unsupported_timing_shapes_and_case_aliases_stay_on_raw_json_path() {
-        for rule in [json!({"action": "block", "delay": {"future": 1}}),
+        for rule in [
+            json!({"action": "block", "delay": {"future": 1}}),
             json!({"action": "block", "logLevel": 7}),
             json!({"action": "block", "Delay": 7}),
-            json!({"action": "block", "loglevel": "info"})] {
-            let mut outbound = json!({"protocol": "freedom", "settings": {"finalRules": [rule.clone()]}});
+            json!({"action": "block", "loglevel": "info"}),
+        ] {
+            let mut outbound =
+                json!({"protocol": "freedom", "settings": {"finalRules": [rule.clone()]}});
             let draft = parse(&outbound);
             assert!(draft.final_rules_foreign);
             apply_freedom_settings(&mut outbound, &draft).unwrap();
@@ -938,8 +1340,14 @@ mod tests {
             let rule = parse_final_rule(&json!({"action": "block", "logLevel": level})).unwrap();
             assert!(validate_final_rule(&rule).is_err());
         }
-        for field in ["delay", "blockDelay", "logLevel"] {
-            let value = if field == "logLevel" { json!("info") } else { json!(0) };
+        for field in ["delay", "blockDelay", "logLevel", "reply"] {
+            let value = if field == "reply" {
+                json!({"type":"none"})
+            } else if field == "logLevel" {
+                json!("info")
+            } else {
+                json!(0)
+            };
             let rule = parse_final_rule(&json!({"action": "allow", field: value})).unwrap();
             assert!(validate_final_rule(&rule).is_err());
         }
@@ -952,20 +1360,35 @@ mod tests {
             eprintln!("no local Xray — skipping Freedom finalRules parity");
             return;
         };
-        let version = std::process::Command::new(&binary).arg("version").output().unwrap();
+        let version = std::process::Command::new(&binary)
+            .arg("version")
+            .output()
+            .unwrap();
         let version = XrayCoreVersion::parse(&String::from_utf8_lossy(&version.stdout)).unwrap();
         let modern = version >= XrayCoreVersion::new(26, 11, 9);
-        let directory = std::env::temp_dir().join(format!("feldjaeger-finalrules-parity-{}", uuid::Uuid::new_v4()));
+        let directory = std::env::temp_dir().join(format!(
+            "feldjaeger-finalrules-parity-{}",
+            uuid::Uuid::new_v4()
+        ));
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("config.json");
         let mut failures = Vec::new();
         let cases = [
-            (json!({"action": "block", "delay": "1-3", "logLevel": "debug"}), true),
+            (
+                json!({"action": "block", "delay": "1-3", "logLevel": "debug"}),
+                true,
+            ),
             (json!({"action": "block", "blockDelay": 1}), true),
-            (json!({"action": "block", "delay": 0, "blockDelay": "1"}), true),
+            (
+                json!({"action": "block", "delay": 0, "blockDelay": "1"}),
+                true,
+            ),
             (json!({"action": "block", "logLevel": "WARNING"}), true),
             (json!({"action": "block", "logLevel": "none"}), true),
-            (json!({"action": "allow", "delay": null, "logLevel": ""}), true),
+            (
+                json!({"action": "allow", "delay": null, "logLevel": ""}),
+                true,
+            ),
             (json!({"action": "allow", "delay": 0}), false),
             (json!({"action": "allow", "blockDelay": 0}), false),
             (json!({"action": "allow", "logLevel": "info"}), false),
@@ -973,17 +1396,28 @@ mod tests {
         ];
         for (index, (rule, expected)) in cases.iter().enumerate() {
             let parsed = parse_final_rule(rule).unwrap();
-            assert_eq!(validate_final_rule(&parsed).is_ok(), *expected, "model case {index}");
-            let config = json!({"outbounds": [{"protocol": "freedom", "settings": {"finalRules": [rule]}}]});
+            assert_eq!(
+                validate_final_rule(&parsed).is_ok(),
+                *expected,
+                "model case {index}"
+            );
+            let config =
+                json!({"outbounds": [{"protocol": "freedom", "settings": {"finalRules": [rule]}}]});
             std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
-            let output = std::process::Command::new(&binary).args(["run", "-test", "-c"])
-                .arg(&path).output().unwrap();
+            let output = std::process::Command::new(&binary)
+                .args(["run", "-test", "-c"])
+                .arg(&path)
+                .output()
+                .unwrap();
             if output.status.success() != (!modern || *expected) {
                 failures.push(index);
             }
         }
         std::fs::remove_dir_all(directory).unwrap();
-        assert!(failures.is_empty(), "Freedom finalRules core parity cases: {failures:?}");
+        assert!(
+            failures.is_empty(),
+            "Freedom finalRules core parity cases: {failures:?}"
+        );
     }
 
     #[test]
@@ -1009,9 +1443,15 @@ mod tests {
 
     #[test]
     fn unrepresentable_final_rules_stay_untouched() {
-        for rules in [json!("bad"), json!([{"action": 1}]), json!([{"action": "block", "ip": [1]}]),
-                      json!([{"action": "block", "blockDelay": 1.5}]), json!(["block"])] {
-            let mut outbound = json!({"protocol": "freedom", "settings": {"finalRules": rules.clone()}});
+        for rules in [
+            json!("bad"),
+            json!([{"action": 1}]),
+            json!([{"action": "block", "ip": [1]}]),
+            json!([{"action": "block", "blockDelay": 1.5}]),
+            json!(["block"]),
+        ] {
+            let mut outbound =
+                json!({"protocol": "freedom", "settings": {"finalRules": rules.clone()}});
             let draft = parse(&outbound);
             assert!(draft.final_rules_foreign, "{rules}");
             apply_freedom_settings(&mut outbound, &draft).expect("apply");
@@ -1022,12 +1462,19 @@ mod tests {
     #[test]
     fn final_rules_validation_mirrors_the_core() {
         let check = |rule: FreedomFinalRuleDraft| {
-            let draft = FreedomSettingsDraft { final_rules: vec![rule], ..FreedomSettingsDraft::default() };
+            let draft = FreedomSettingsDraft {
+                final_rules: vec![rule],
+                ..FreedomSettingsDraft::default()
+            };
             apply_freedom_settings(&mut json!({"protocol": "freedom"}), &draft)
         };
         assert!(check(FreedomFinalRuleDraft::new("BLOCK")).is_ok());
         let error = check(FreedomFinalRuleDraft::new("")).unwrap_err();
-        assert!(error.to_string().contains("finalRules[0]: action is required"));
+        assert!(
+            error
+                .to_string()
+                .contains("finalRules[0]: action is required")
+        );
         assert!(check(FreedomFinalRuleDraft::new("deny")).is_err());
 
         let with = |edit: fn(&mut FreedomFinalRuleDraft)| {
@@ -1035,8 +1482,16 @@ mod tests {
             edit(&mut rule);
             check(rule)
         };
-        assert!(with(|r| r.ip = vec!["10.0.0.0/8".into(), "::1".into(), "fd00::/8".into(),
-                                    "geoip:cn".into(), "!geoip:private".into()]).is_ok());
+        assert!(
+            with(|r| r.ip = vec![
+                "10.0.0.0/8".into(),
+                "::1".into(),
+                "fd00::/8".into(),
+                "geoip:cn".into(),
+                "!geoip:private".into()
+            ])
+            .is_ok()
+        );
         assert!(with(|r| r.ip = vec!["10.0.0.0/33".into()]).is_err());
         assert!(with(|r| r.ip = vec!["example.com".into()]).is_err());
         assert!(with(|r| r.port = PortListValue::new("1000-2000,443")).is_ok());
@@ -1048,12 +1503,17 @@ mod tests {
 
     #[test]
     fn ip_rule_syntax() {
-        for valid in ["1.2.3.4", "10.0.0.0/8", "2001:db8::/32", "geoip:cn", "ext:geoip.dat:cn"] {
+        for valid in [
+            "1.2.3.4",
+            "10.0.0.0/8",
+            "2001:db8::/32",
+            "geoip:cn",
+            "ext:geoip.dat:cn",
+        ] {
             assert!(is_valid_ip_rule(valid), "{valid}");
         }
         for invalid in ["", "geoip:", "1.2.3.4/", "300.1.1.1", "1.2.3.4/abc"] {
             assert!(!is_valid_ip_rule(invalid), "{invalid}");
         }
     }
-
 }

@@ -20,6 +20,8 @@ pub enum GeoDataOperation {
     Refresh,
     /// Download and replace geoip.dat / geosite.dat.
     Update,
+    /// Run only the installation step via sudo.
+    UpdateWithSudo,
 }
 
 impl GeoDataOperation {
@@ -27,7 +29,7 @@ impl GeoDataOperation {
     pub fn status_message(self) -> &'static str {
         match self {
             Self::Refresh => "Refreshing GeoData...",
-            Self::Update => "Updating GeoData...",
+            Self::Update | Self::UpdateWithSudo => "Updating GeoData...",
         }
     }
 }
@@ -40,6 +42,8 @@ pub enum GeoDataUiState {
     Idle,
     /// Refresh or update in flight.
     Busy(GeoDataOperation),
+    /// The server requested a password. The secret never enters this model.
+    AwaitingSudo { rejected: bool },
     /// Last operation failed with a classified kind.
     Failed {
         /// Error classification for GUI state labels.
@@ -197,13 +201,7 @@ pub fn build_geodata_page_model(
                 summary.restart_recommended,
             )
         }
-        None => (
-            "—".to_owned(),
-            0,
-            default_empty_rows(),
-            Vec::new(),
-            false,
-        ),
+        None => ("—".to_owned(), 0, default_empty_rows(), Vec::new(), false),
     };
 
     GeoDataPageModel {
@@ -261,8 +259,8 @@ fn row_from_database(db: &GeoDataDatabaseSummary) -> GeoDataRowDisplay {
 
 /// Formats a Unix timestamp as `YYYY-MM-DD` (UTC).
 pub fn format_unix_date(unix: u64) -> String {
-    chrono::DateTime::from_timestamp(unix as i64, 0)
-        .map(|dt| dt.format("%Y-%m-%d").to_string())
+    crate::timestamps::utc_from_unix(unix)
+        .map(|dt| dt.date().to_string())
         .unwrap_or_else(|| unix.to_string())
 }
 
@@ -300,6 +298,7 @@ pub async fn run_geodata_operation<B: SshBackend>(
     secrets: &ConnectionSecrets,
     hints: GeoDataResolveHints,
     operation: GeoDataOperation,
+    sudo_password: Option<&str>,
 ) -> GeoDataOutcome
 where
     B::Session: Sync,
@@ -332,6 +331,11 @@ where
             manager.discover(&session, &hints).await
         }
         GeoDataOperation::Update => manager.update(&session, &hints).await,
+        GeoDataOperation::UpdateWithSudo => {
+            manager
+                .update_with_options(&session, &hints, true, sudo_password)
+                .await
+        }
     };
 
     if let Err(error) = session.disconnect().await {

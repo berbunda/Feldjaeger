@@ -198,7 +198,9 @@ mod tests {
         let mut store = ShareMaterialStore::new();
         store.merge(Some("in"), 0, Some("pk".to_owned()), None, None);
         assert_eq!(
-            store.get(Some("in"), 99).and_then(|m| m.public_key.as_deref()),
+            store
+                .get(Some("in"), 99)
+                .and_then(|m| m.public_key.as_deref()),
             Some("pk")
         );
     }
@@ -208,12 +210,16 @@ mod tests {
         let mut store = ShareMaterialStore::new();
         store.merge_cert_pin(Some("hy"), 0, Some("deadbeef".to_owned()));
         assert_eq!(
-            store.get(Some("hy"), 0).and_then(|m| m.cert_pin_sha256.as_deref()),
+            store
+                .get(Some("hy"), 0)
+                .and_then(|m| m.cert_pin_sha256.as_deref()),
             Some("deadbeef")
         );
         store.merge_cert_pin(Some("hy"), 0, Some("   ".to_owned()));
         assert_eq!(
-            store.get(Some("hy"), 0).and_then(|m| m.cert_pin_sha256.as_deref()),
+            store
+                .get(Some("hy"), 0)
+                .and_then(|m| m.cert_pin_sha256.as_deref()),
             Some("deadbeef")
         );
     }
@@ -221,13 +227,7 @@ mod tests {
     #[test]
     fn retains_mldsa65_verify() {
         let mut store = ShareMaterialStore::new();
-        store.merge(
-            Some("in"),
-            0,
-            None,
-            None,
-            Some("verify-key".to_owned()),
-        );
+        store.merge(Some("in"), 0, None, None, Some("verify-key".to_owned()));
         assert_eq!(
             store
                 .get(Some("in"), 0)

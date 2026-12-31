@@ -56,7 +56,9 @@ impl FakeDnsPageState {
             Self::Saving => "Saving FakeDNS settings...",
             Self::Saved => "FakeDNS settings updated.",
             Self::SaveFailed => "Failed to save FakeDNS settings.",
-            Self::MalformedFakeDnsObject => "Malformed fakedns section in the remote configuration.",
+            Self::MalformedFakeDnsObject => {
+                "Malformed fakedns section in the remote configuration."
+            }
         }
     }
 }

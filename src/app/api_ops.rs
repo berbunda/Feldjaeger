@@ -400,8 +400,7 @@ mod tests {
 
     #[test]
     fn balancer_override_apply_includes_outbound_tag() {
-        let request =
-            balancer_override_request("b1".to_owned(), Some("direct".to_owned()), false);
+        let request = balancer_override_request("b1".to_owned(), Some("direct".to_owned()), false);
         assert_eq!(
             request.args,
             vec!["-b".to_owned(), "b1".to_owned(), "direct".to_owned()]

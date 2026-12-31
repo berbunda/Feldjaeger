@@ -68,7 +68,10 @@ impl MkcpLegacySettings {
             });
         }
         let header = self.header.to_lowercase();
-        let name = MKCP_LEGACY_HEADERS.iter().copied().find(|known| *known == header)?;
+        let name = MKCP_LEGACY_HEADERS
+            .iter()
+            .copied()
+            .find(|known| *known == header)?;
         Some(match name {
             "dns" => MkcpLegacyMode::Dns {
                 domain: if self.value.is_empty() {
@@ -125,9 +128,9 @@ pub fn validate_mkcp_legacy_settings(draft: &MkcpLegacySettings) -> Result<(), S
             "invalid header \"{}\" (expected dns, dtls, srtp, utp, wechat, wireguard or empty)",
             draft.header
         )),
-        Some(MkcpLegacyMode::Dns { domain }) => {
-            encoded_dns_name_len(&domain).map(|_| ()).map_err(|error| format!("value: {error}"))
-        }
+        Some(MkcpLegacyMode::Dns { domain }) => encoded_dns_name_len(&domain)
+            .map(|_| ())
+            .map_err(|error| format!("value: {error}")),
         Some(_) => Ok(()),
     }
 }
@@ -135,7 +138,9 @@ pub fn validate_mkcp_legacy_settings(draft: &MkcpLegacySettings) -> Result<(), S
 /// Save-time check on the JSON itself: Go decoding (`header` / `value` must be strings) first,
 /// then [`validate_mkcp_legacy_settings`].
 pub fn validate_mkcp_legacy(settings: &Value) -> Result<(), String> {
-    let object = settings.as_object().ok_or("settings must be a JSON object")?;
+    let object = settings
+        .as_object()
+        .ok_or("settings must be a JSON object")?;
     for key in KNOWN_MKCP_LEGACY_KEYS {
         if verbatim_string(object.get(*key)).is_none() {
             return Err(format!("{key} must be a string"));
@@ -187,7 +192,9 @@ pub fn mkcp_legacy_layers_from_kcp(
                         value means the original obfuscation)"
                 .to_owned());
         }
-        Some(Value::String(seed)) => Map::from_iter([("value".to_owned(), Value::String(seed.clone()))]),
+        Some(Value::String(seed)) => {
+            Map::from_iter([("value".to_owned(), Value::String(seed.clone()))])
+        }
         Some(_) => return Err("kcpSettings.seed must be a string".to_owned()),
     };
     let mut layers = vec![cipher];
@@ -204,9 +211,12 @@ pub fn mkcp_legacy_layers_from_kcp(
                 .iter()
                 .find(|(legacy, _)| *legacy == lower)
                 .map(|(_, header)| *header)
-                .ok_or_else(|| format!("kcpSettings.header.type \"{kind}\" is not an mKCP header"))?;
+                .ok_or_else(|| {
+                    format!("kcpSettings.header.type \"{kind}\" is not an mKCP header")
+                })?;
             if let Some(header) = header {
-                let mut settings = Map::from_iter([("header".to_owned(), Value::String(header.to_owned()))]);
+                let mut settings =
+                    Map::from_iter([("header".to_owned(), Value::String(header.to_owned()))]);
                 if header == "dns" {
                     let domain = verbatim_string(object.get("domain"))
                         .ok_or("kcpSettings.header.domain must be a string")?;
@@ -267,7 +277,9 @@ pub fn encoded_dns_name_len(domain: &str) -> Result<usize, String> {
                     ));
                 }
                 if off + 1 + label_len > DNS_NAME_BUFFER {
-                    return Err("domain is too long to encode (at most 255 bytes as a DNS name)".to_owned());
+                    return Err(
+                        "domain is too long to encode (at most 255 bytes as a DNS name)".to_owned(),
+                    );
                 }
                 off += 1 + label_len;
                 begin = i + 1;
@@ -288,7 +300,11 @@ mod tests {
     use serde_json::json;
 
     fn draft(header: &str, value: &str) -> MkcpLegacySettings {
-        MkcpLegacySettings { header: header.to_owned(), value: value.to_owned(), ..Default::default() }
+        MkcpLegacySettings {
+            header: header.to_owned(),
+            value: value.to_owned(),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -297,10 +313,20 @@ mod tests {
         assert_eq!(draft("", "pw").mode(), Some(MkcpLegacyMode::Aes128Gcm));
         assert_eq!(
             draft("DNS", "").mode(),
-            Some(MkcpLegacyMode::Dns { domain: MKCP_LEGACY_DEFAULT_DNS_DOMAIN.to_owned() })
+            Some(MkcpLegacyMode::Dns {
+                domain: MKCP_LEGACY_DEFAULT_DNS_DOMAIN.to_owned()
+            })
         );
-        assert_eq!(draft("dns", "a.example").mode(), Some(MkcpLegacyMode::Dns { domain: "a.example".to_owned() }));
-        assert_eq!(draft("WeChat", "ignored").mode(), Some(MkcpLegacyMode::Header("wechat")));
+        assert_eq!(
+            draft("dns", "a.example").mode(),
+            Some(MkcpLegacyMode::Dns {
+                domain: "a.example".to_owned()
+            })
+        );
+        assert_eq!(
+            draft("WeChat", "ignored").mode(),
+            Some(MkcpLegacyMode::Header("wechat"))
+        );
         // Not trimmed, like the core: " dns" and the old kcpSettings names are rejected.
         for header in [" dns", "none", "wechat-video"] {
             assert_eq!(draft(header, "").mode(), None, "{header}");
@@ -314,7 +340,8 @@ mod tests {
         assert_eq!(parsed.value, " spaced.example ");
         assert_eq!(mkcp_legacy_settings_to_value(&parsed), settings);
         // Empty strings / null are the core's zero value and are written as absent.
-        let empty = parse_mkcp_legacy_settings(&json!({"header": "", "value": null})).expect("parsed");
+        let empty =
+            parse_mkcp_legacy_settings(&json!({"header": "", "value": null})).expect("parsed");
         assert_eq!(mkcp_legacy_settings_to_value(&empty), json!({}));
         // Non-string known keys stay on the raw-JSON editor.
         assert!(parse_mkcp_legacy_settings(&json!({"header": 1})).is_none());
@@ -325,11 +352,27 @@ mod tests {
     #[test]
     fn header_is_case_insensitive_and_types_are_go_strings() {
         for header in ["", "dns", "DTLS", "srtp", "utp", "wechat", "WireGuard"] {
-            assert_eq!(validate_mkcp_legacy(&json!({"header": header, "value": "x"})), Ok(()), "{header}");
+            assert_eq!(
+                validate_mkcp_legacy(&json!({"header": header, "value": "x"})),
+                Ok(()),
+                "{header}"
+            );
         }
-        assert!(validate_mkcp_legacy(&json!({"header": "none"})).unwrap_err().contains("invalid header"));
-        assert!(validate_mkcp_legacy(&json!({"value": 1})).unwrap_err().contains("value"));
-        assert!(validate_mkcp_legacy(&json!([])).unwrap_err().contains("JSON object"));
+        assert!(
+            validate_mkcp_legacy(&json!({"header": "none"}))
+                .unwrap_err()
+                .contains("invalid header")
+        );
+        assert!(
+            validate_mkcp_legacy(&json!({"value": 1}))
+                .unwrap_err()
+                .contains("value")
+        );
+        assert!(
+            validate_mkcp_legacy(&json!([]))
+                .unwrap_err()
+                .contains("JSON object")
+        );
     }
 
     fn migrated(header: Option<Value>, seed: Option<Value>) -> Result<Vec<Value>, String> {
@@ -350,10 +393,19 @@ mod tests {
     fn legacy_kcp_header_and_seed_become_cipher_then_header() {
         assert_eq!(
             migrated(Some(json!({"type": "WeChat-Video"})), Some(json!("s3cret"))),
-            Ok(vec![json!({"value": "s3cret"}), json!({"header": "wechat"})])
+            Ok(vec![
+                json!({"value": "s3cret"}),
+                json!({"header": "wechat"})
+            ])
         );
-        assert_eq!(migrated(Some(json!({"type": "none"})), None), Ok(vec![json!({})]));
-        assert_eq!(migrated(None, Some(json!("s3cret"))), Ok(vec![json!({"value": "s3cret"})]));
+        assert_eq!(
+            migrated(Some(json!({"type": "none"})), None),
+            Ok(vec![json!({})])
+        );
+        assert_eq!(
+            migrated(None, Some(json!("s3cret"))),
+            Ok(vec![json!({"value": "s3cret"})])
+        );
         assert_eq!(migrated(None, Some(Value::Null)), Ok(vec![json!({})]));
         for kind in ["srtp", "utp", "dtls", "wireguard"] {
             assert_eq!(
@@ -365,7 +417,10 @@ mod tests {
         // `dns.domain` becomes `value`; empty falls back to the same default in both cores.
         assert_eq!(
             migrated(Some(json!({"type": "dns", "domain": "q.example"})), None),
-            Ok(vec![json!({}), json!({"header": "dns", "value": "q.example"})])
+            Ok(vec![
+                json!({}),
+                json!({"header": "dns", "value": "q.example"})
+            ])
         );
         assert_eq!(
             migrated(Some(json!({"type": "dns"})), None),
@@ -384,8 +439,16 @@ mod tests {
         refused(Some(json!({"type": "http"})), None, "not an mKCP header");
         refused(Some(json!({"domain": "a"})), None, "no string `type`");
         refused(Some(json!("dns")), None, "JSON object");
-        refused(Some(json!({"type": "dns", "domain": 1})), None, "domain must be a string");
-        refused(Some(json!({"type": "dns", "domain": "a".repeat(64)})), None, "mkcp-legacy: value");
+        refused(
+            Some(json!({"type": "dns", "domain": 1})),
+            None,
+            "domain must be a string",
+        );
+        refused(
+            Some(json!({"type": "dns", "domain": "a".repeat(64)})),
+            None,
+            "mkcp-legacy: value",
+        );
     }
 
     /// `NewHeaderDNS` / `packDomainName` limits, including the slice panic at exactly 256 bytes.
@@ -404,15 +467,28 @@ mod tests {
 
         // Four 63-byte labels = 256 bytes + terminator: the core panics on `buf[:257]`.
         let at_buffer = [label63.as_str(); 4].join(".");
-        assert!(encoded_dns_name_len(&at_buffer).unwrap_err().contains("too long"));
+        assert!(
+            encoded_dns_name_len(&at_buffer)
+                .unwrap_err()
+                .contains("too long")
+        );
         let just_fits = format!("{}.{}", [label63.as_str(); 3].join("."), "a".repeat(62));
         assert_eq!(encoded_dns_name_len(&just_fits), Ok(256));
-        assert!(encoded_dns_name_len(&format!("{at_buffer}.a")).unwrap_err().contains("too long"));
+        assert!(
+            encoded_dns_name_len(&format!("{at_buffer}.a"))
+                .unwrap_err()
+                .contains("too long")
+        );
 
-        assert!(validate_mkcp_legacy(&json!({"header": "dns", "value": format!("{label63}a")}))
-            .unwrap_err()
-            .starts_with("value: "));
+        assert!(
+            validate_mkcp_legacy(&json!({"header": "dns", "value": format!("{label63}a")}))
+                .unwrap_err()
+                .starts_with("value: ")
+        );
         // Only `dns` reads `value`.
-        assert_eq!(validate_mkcp_legacy(&json!({"header": "utp", "value": format!("{label63}a")})), Ok(()));
+        assert_eq!(
+            validate_mkcp_legacy(&json!({"header": "utp", "value": format!("{label63}a")})),
+            Ok(())
+        );
     }
 }

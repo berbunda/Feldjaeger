@@ -5,9 +5,7 @@
 
 use egui::{Color32, RichText, Ui};
 
-use crate::app::{
-    ApplicationService, WarpPageModel, WarpPendingConfirm, WarpUiState,
-};
+use crate::app::{ApplicationService, WarpPageModel, WarpPendingConfirm, WarpUiState};
 use crate::xray::WarpErrorKind;
 
 /// Renders the Cloudflare WARP management page.
@@ -193,11 +191,7 @@ fn show_status_section(ui: &mut Ui, model: &WarpPageModel) {
                 "Outbound tag",
                 summary.outbound_tag.as_deref().unwrap_or("—"),
             );
-            row(
-                ui,
-                "Endpoint",
-                summary.endpoint.as_deref().unwrap_or("—"),
-            );
+            row(ui, "Endpoint", summary.endpoint.as_deref().unwrap_or("—"));
             let addresses = if summary.addresses.is_empty() {
                 "—".to_owned()
             } else {
@@ -249,10 +243,7 @@ fn show_integration_section(ui: &mut Ui, model: &WarpPageModel) {
 
     if let Some(notice) = &model.routing_notice {
         ui.add_space(6.0);
-        ui.label(
-            RichText::new(notice.clone())
-                .color(Color32::from_rgb(40, 140, 80)),
-        );
+        ui.label(RichText::new(notice.clone()).color(Color32::from_rgb(40, 140, 80)));
     }
 
     if let Some(summary) = &model.summary {
@@ -268,9 +259,7 @@ fn show_integration_section(ui: &mut Ui, model: &WarpPageModel) {
             );
         }
         if let Some(warning) = &summary.compatibility_warning {
-            ui.label(
-                RichText::new(warning.clone()).color(Color32::from_rgb(210, 170, 40)),
-            );
+            ui.label(RichText::new(warning.clone()).color(Color32::from_rgb(210, 170, 40)));
         }
     }
 }
@@ -296,11 +285,7 @@ fn show_connectivity_section(ui: &mut Ui, model: &WarpPageModel) {
                     .as_deref()
                     .unwrap_or("Not tested"),
             );
-            row(
-                ui,
-                "WARP active",
-                bool_label(summary.warp_active),
-            );
+            row(ui, "WARP active", bool_label(summary.warp_active));
             row(ui, "IPv4 available", bool_label(summary.ipv4_available));
             row(ui, "IPv6 available", bool_label(summary.ipv6_available));
             row(
@@ -357,9 +342,7 @@ fn show_warnings_section(ui: &mut Ui, model: &WarpPageModel) {
     if let Some(summary) = &model.summary {
         for warning in &summary.warnings {
             any = true;
-            ui.label(
-                RichText::new(warning.clone()).color(Color32::from_rgb(210, 170, 40)),
-            );
+            ui.label(RichText::new(warning.clone()).color(Color32::from_rgb(210, 170, 40)));
         }
         for reference in &summary.routing_references {
             any = true;
@@ -385,7 +368,10 @@ fn show_actions(ui: &mut Ui, service: &mut ApplicationService, model: &WarpPageM
         }
 
         if ui
-            .add_enabled(model.can_install_helper, egui::Button::new("Install helper"))
+            .add_enabled(
+                model.can_install_helper,
+                egui::Button::new("Install helper"),
+            )
             .clicked()
             && let Err(message) = service.request_warp_install_helper()
         {
@@ -417,7 +403,10 @@ fn show_actions(ui: &mut Ui, service: &mut ApplicationService, model: &WarpPageM
         }
 
         if ui
-            .add_enabled(model.can_regenerate, egui::Button::new("Regenerate WARP credentials"))
+            .add_enabled(
+                model.can_regenerate,
+                egui::Button::new("Regenerate WARP credentials"),
+            )
             .clicked()
             && let Err(message) = service.request_warp_regenerate()
         {

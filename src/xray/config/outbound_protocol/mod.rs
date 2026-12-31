@@ -15,9 +15,14 @@
 
 use serde_json::{Map, Value};
 
-use crate::xray::config::modify_error::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
+use crate::xray::config::modify_error::{
+    ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult,
+};
 
+mod endpoint;
+pub(crate) use endpoint::{flatten_legacy_endpoint, legacy_endpoint_key};
 mod freedom;
+pub(crate) use freedom::convert_blackhole;
 #[cfg(test)]
 mod freedom_live;
 mod hysteria;
@@ -26,13 +31,13 @@ mod socks;
 mod trojan;
 mod vless;
 pub use freedom::{
-    FREEDOM_DEFAULT_BLOCK_DELAY, FREEDOM_FINAL_RULE_ACTIONS, FREEDOM_FINAL_RULE_NETWORKS,
-    FREEDOM_FINAL_RULE_LOG_LEVELS,
-    FREEDOM_LEGACY_STRATEGY_KEYS, FREEDOM_PROXY_PROTOCOL_VERSIONS, FreedomFinalRuleDraft,
-    FreedomSettingsDraft, LegacyDomainStrategyMigration, LegacyObfuscationMigration,
+    FREEDOM_DEFAULT_BLOCK_DELAY, FREEDOM_FINAL_RULE_ACTIONS, FREEDOM_FINAL_RULE_LOG_LEVELS,
+    FREEDOM_FINAL_RULE_NETWORKS, FREEDOM_LEGACY_STRATEGY_KEYS, FREEDOM_PROXY_PROTOCOL_VERSIONS,
+    FreedomFinalRuleDraft, FreedomSettingsDraft, LegacyDomainStrategyMigration,
+    LegacyObfuscationMigration,
 };
-pub use loopback::{LoopbackRouting, LoopbackSettingsDraft, loopback_routing};
 pub use hysteria::{HYSTERIA_OUTBOUND_VERSION, HysteriaOutboundSettings};
+pub use loopback::{LoopbackRouting, LoopbackSettingsDraft, loopback_routing};
 pub use socks::SocksOutboundSettings;
 pub use trojan::TrojanOutboundSettings;
 pub use vless::VlessOutboundSettings;
@@ -60,7 +65,16 @@ pub const SHELL_EDITABLE_PROTOCOLS: &str =
 pub fn is_shell_editable_protocol(protocol: &str) -> bool {
     matches!(
         protocol.trim().to_ascii_lowercase().as_str(),
-        "freedom" | "blackhole" | "dns" | "vless" | "loopback" | "trojan" | "hysteria" | "socks"
+        "freedom"
+            | "direct"
+            | "blackhole"
+            | "block"
+            | "dns"
+            | "vless"
+            | "loopback"
+            | "trojan"
+            | "hysteria"
+            | "socks"
     )
 }
 
@@ -202,13 +216,21 @@ pub fn parse_outbound_settings(outbound: &Value) -> Option<OutboundSettingsDraft
         .trim()
         .to_ascii_lowercase();
     match protocol.as_str() {
-        "freedom" => Some(OutboundSettingsDraft::Freedom(freedom::parse_freedom_settings(outbound))),
-        "blackhole" => Some(parse_blackhole_settings(outbound)),
+        "freedom" | "direct" => Some(OutboundSettingsDraft::Freedom(
+            freedom::parse_freedom_settings(outbound),
+        )),
+        "blackhole" | "block" => Some(parse_blackhole_settings(outbound)),
         "dns" => Some(parse_dns_settings(outbound)),
         "vless" => vless::parse_vless_outbound_settings(outbound).map(OutboundSettingsDraft::Vless),
-        "loopback" => Some(OutboundSettingsDraft::Loopback(loopback::parse_loopback_settings(outbound))),
-        "trojan" => trojan::parse_trojan_outbound_settings(outbound).map(OutboundSettingsDraft::Trojan),
-        "hysteria" => Some(OutboundSettingsDraft::Hysteria(hysteria::parse_hysteria_outbound_settings(outbound))),
+        "loopback" => Some(OutboundSettingsDraft::Loopback(
+            loopback::parse_loopback_settings(outbound),
+        )),
+        "trojan" => {
+            trojan::parse_trojan_outbound_settings(outbound).map(OutboundSettingsDraft::Trojan)
+        }
+        "hysteria" => Some(OutboundSettingsDraft::Hysteria(
+            hysteria::parse_hysteria_outbound_settings(outbound),
+        )),
         "socks" => socks::parse_socks_outbound_settings(outbound).map(OutboundSettingsDraft::Socks),
         _ => None,
     }
@@ -240,7 +262,13 @@ fn parse_dns_settings(outbound: &Value) -> OutboundSettingsDraft {
     let rules = settings
         .and_then(|s| s.get("rules"))
         .and_then(Value::as_array)
-        .map(|array| array.iter().filter_map(Value::as_object).map(parse_dns_rule).collect())
+        .map(|array| {
+            array
+                .iter()
+                .filter_map(Value::as_object)
+                .map(parse_dns_rule)
+                .collect()
+        })
         .unwrap_or_default();
     OutboundSettingsDraft::Dns {
         rewrite_network: string_field(settings.and_then(|s| s.get("rewriteNetwork"))),
@@ -266,7 +294,13 @@ fn parse_dns_rule(object: &Map<String, Value>) -> DnsRuleDraft {
     let domain = object
         .get("domain")
         .and_then(Value::as_array)
-        .map(|array| array.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .map(|array| {
+            array
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
         .unwrap_or_default();
     DnsRuleDraft {
         action: string_field(object.get("action")),
@@ -278,7 +312,11 @@ fn parse_dns_rule(object: &Map<String, Value>) -> DnsRuleDraft {
 }
 
 fn string_field(value: Option<&Value>) -> String {
-    value.and_then(Value::as_str).unwrap_or("").trim().to_owned()
+    value
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned()
 }
 
 /// Reads a field that may be a JSON number or string on disk into a free-text draft field
@@ -299,33 +337,59 @@ pub fn apply_outbound_settings(
     draft: &OutboundSettingsDraft,
 ) -> ConfigModifyResult<()> {
     match draft {
-        OutboundSettingsDraft::Freedom(settings) => freedom::apply_freedom_settings(outbound, settings),
+        OutboundSettingsDraft::Freedom(settings) => {
+            freedom::apply_freedom_settings(outbound, settings)
+        }
         OutboundSettingsDraft::Blackhole {
             response_type,
             custom_response_data,
             response_extras,
-        } => apply_blackhole_settings(outbound, response_type, custom_response_data, response_extras),
+        } => apply_blackhole_settings(
+            outbound,
+            response_type,
+            custom_response_data,
+            response_extras,
+        ),
         OutboundSettingsDraft::Dns {
             rewrite_network,
             rewrite_address,
             rewrite_port,
             user_level,
             rules,
-        } => apply_dns_settings(outbound, rewrite_network, rewrite_address, rewrite_port, *user_level, rules),
+        } => apply_dns_settings(
+            outbound,
+            rewrite_network,
+            rewrite_address,
+            rewrite_port,
+            *user_level,
+            rules,
+        ),
         OutboundSettingsDraft::Vless(settings) => {
             vless::apply_vless_outbound_settings(outbound, settings)
         }
-        OutboundSettingsDraft::Loopback(settings) => loopback::apply_loopback_settings(outbound, settings),
-        OutboundSettingsDraft::Trojan(settings) => trojan::apply_trojan_outbound_settings(outbound, settings),
-        OutboundSettingsDraft::Hysteria(settings) => hysteria::apply_hysteria_outbound_settings(outbound, settings),
-        OutboundSettingsDraft::Socks(settings) => socks::apply_socks_outbound_settings(outbound, settings),
+        OutboundSettingsDraft::Loopback(settings) => {
+            loopback::apply_loopback_settings(outbound, settings)
+        }
+        OutboundSettingsDraft::Trojan(settings) => {
+            trojan::apply_trojan_outbound_settings(outbound, settings)
+        }
+        OutboundSettingsDraft::Hysteria(settings) => {
+            hysteria::apply_hysteria_outbound_settings(outbound, settings)
+        }
+        OutboundSettingsDraft::Socks(settings) => {
+            socks::apply_socks_outbound_settings(outbound, settings)
+        }
     }
 }
 
 /// Why a shell-editable outbound cannot be opened in the Shell (a legacy multi-entry form that
 /// only Raw JSON can express); `None` when [`parse_outbound_settings`] reads it.
 pub fn outbound_shell_blocker(outbound: &Value) -> Option<String> {
-    let protocol = outbound.get("protocol").and_then(Value::as_str)?.trim().to_ascii_lowercase();
+    let protocol = outbound
+        .get("protocol")
+        .and_then(Value::as_str)?
+        .trim()
+        .to_ascii_lowercase();
     match protocol.as_str() {
         "vless" => vless::legacy_vnext_blocker(outbound)
             .map(|reason| format!("Legacy VLESS vnext[] cannot be converted: {reason}")),
@@ -400,7 +464,11 @@ fn apply_dns_settings(
 }
 
 /// Writes an optional 1-65535 port field as a JSON number; empty text removes the key.
-fn apply_optional_port(settings: &mut Map<String, Value>, key: &str, value: &str) -> ConfigModifyResult<()> {
+fn apply_optional_port(
+    settings: &mut Map<String, Value>,
+    key: &str,
+    value: &str,
+) -> ConfigModifyResult<()> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         settings.remove(key);
@@ -538,15 +606,27 @@ mod tests {
         apply_outbound_settings(&mut outbound, &draft).expect("apply");
         // The undocumented legacy key is preserved untouched, the documented one round-trips.
         assert_eq!(outbound["settings"]["domainStrategy"], "UseIP");
-        assert_eq!(outbound["streamSettings"]["sockopt"], json!({"domainStrategy": "UseIPv4", "mark": 1}));
+        assert_eq!(
+            outbound["streamSettings"]["sockopt"],
+            json!({"domainStrategy": "UseIPv4", "mark": 1})
+        );
         assert_eq!(outbound["settings"]["proxyProtocol"], 2);
-        assert_eq!(outbound["settings"]["finalRules"][0]["futureRuleField"], "keep");
+        assert_eq!(
+            outbound["settings"]["finalRules"][0]["futureRuleField"],
+            "keep"
+        );
         assert_eq!(outbound["settings"]["redirect"], "127.0.0.1:3366");
         assert_eq!(outbound["settings"]["userLevel"], 1);
         assert_eq!(outbound["settings"]["fragment"]["packets"], "tlshello");
-        assert_eq!(outbound["settings"]["fragment"]["futureFragmentField"], "keep");
+        assert_eq!(
+            outbound["settings"]["fragment"]["futureFragmentField"],
+            "keep"
+        );
         assert_eq!(outbound["settings"]["noises"][0]["type"], "rand");
-        assert_eq!(outbound["settings"]["noises"][0]["futureNoiseField"], "keep");
+        assert_eq!(
+            outbound["settings"]["noises"][0]["futureNoiseField"],
+            "keep"
+        );
         assert_eq!(outbound["settings"]["futureSettingsField"], "keep");
         assert_eq!(outbound["mux"]["enabled"], true);
     }
@@ -554,7 +634,8 @@ mod tests {
     #[test]
     fn apply_omits_default_fields() {
         let mut outbound = json!({"protocol": "freedom"});
-        apply_outbound_settings(&mut outbound, &OutboundSettingsDraft::freedom_default()).expect("apply");
+        apply_outbound_settings(&mut outbound, &OutboundSettingsDraft::freedom_default())
+            .expect("apply");
         assert_eq!(outbound["settings"], json!({}));
     }
 
@@ -568,7 +649,9 @@ mod tests {
         }});
         let before = outbound["settings"].clone();
         let draft = parse_outbound_settings(&outbound).expect("parse");
-        let OutboundSettingsDraft::Freedom(freedom) = &draft else { panic!("freedom") };
+        let OutboundSettingsDraft::Freedom(freedom) = &draft else {
+            panic!("freedom")
+        };
         assert!(freedom.has_legacy_obfuscation());
         apply_outbound_settings(&mut outbound, &draft).expect("apply");
         assert_eq!(outbound["settings"], before);
@@ -593,7 +676,10 @@ mod tests {
         let draft = parse_outbound_settings(&outbound).expect("parse");
         apply_outbound_settings(&mut outbound, &draft).expect("apply");
         assert_eq!(outbound["settings"]["response"]["type"], "http");
-        assert_eq!(outbound["settings"]["response"]["futureResponseField"], "keep");
+        assert_eq!(
+            outbound["settings"]["response"]["futureResponseField"],
+            "keep"
+        );
         assert_eq!(outbound["settings"]["futureSettingsField"], "keep");
         assert_eq!(outbound["mux"]["enabled"], true);
     }
@@ -601,7 +687,8 @@ mod tests {
     #[test]
     fn blackhole_apply_omits_default_response() {
         let mut outbound = json!({"protocol": "blackhole"});
-        apply_outbound_settings(&mut outbound, &OutboundSettingsDraft::blackhole_default()).expect("apply");
+        apply_outbound_settings(&mut outbound, &OutboundSettingsDraft::blackhole_default())
+            .expect("apply");
         assert_eq!(outbound["settings"], json!({}));
     }
 
@@ -615,7 +702,10 @@ mod tests {
         };
         apply_outbound_settings(&mut outbound, &draft).expect("apply");
         assert!(outbound["settings"]["response"].get("type").is_none());
-        assert_eq!(outbound["settings"]["response"]["futureResponseField"], "keep");
+        assert_eq!(
+            outbound["settings"]["response"]["futureResponseField"],
+            "keep"
+        );
     }
 
     #[test]
@@ -643,7 +733,10 @@ mod tests {
         assert_eq!(outbound["settings"]["userLevel"], 1);
         assert_eq!(outbound["settings"]["rules"][0]["action"], "return");
         assert_eq!(outbound["settings"]["rules"][0]["rCode"], 5);
-        assert_eq!(outbound["settings"]["rules"][0]["domain"][0], "domain:example.com");
+        assert_eq!(
+            outbound["settings"]["rules"][0]["domain"][0],
+            "domain:example.com"
+        );
         assert_eq!(outbound["settings"]["rules"][0]["futureRuleField"], "keep");
         assert_eq!(outbound["settings"]["rules"][1]["qType"], 65);
         assert_eq!(outbound["settings"]["futureSettingsField"], "keep");
@@ -653,7 +746,8 @@ mod tests {
     #[test]
     fn dns_apply_omits_default_fields() {
         let mut outbound = json!({"protocol": "dns"});
-        apply_outbound_settings(&mut outbound, &OutboundSettingsDraft::dns_default()).expect("apply");
+        apply_outbound_settings(&mut outbound, &OutboundSettingsDraft::dns_default())
+            .expect("apply");
         assert_eq!(outbound["settings"], json!({}));
     }
 

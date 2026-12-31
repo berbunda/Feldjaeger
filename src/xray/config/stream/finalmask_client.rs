@@ -63,11 +63,20 @@ impl ClientFinalMask {
 }
 
 /// Mask types known to Feldjäger whose client layer is the server layer as it is.
-const COPIED_TYPES: &[&str] = &["header-custom", "sudoku", "xmc", "mkcp-legacy", "salamander"];
+const COPIED_TYPES: &[&str] = &[
+    "header-custom",
+    "sudoku",
+    "tsudoku",
+    "xmc",
+    "mkcp-legacy",
+    "salamander",
+];
 
 /// The client chain for the chains the inbound's listeners use (`chains`; pass only those — an
 /// unused chain is not the client's business). `None` when no layer needs a client pair.
-pub fn client_finalmask(chains: &[(FinalMaskChain, &[FinalMaskLayerDraft])]) -> Option<ClientFinalMask> {
+pub fn client_finalmask(
+    chains: &[(FinalMaskChain, &[FinalMaskLayerDraft])],
+) -> Option<ClientFinalMask> {
     let mut object = Map::new();
     let mut layer_types = Vec::new();
     let mut notes = Vec::new();
@@ -101,11 +110,24 @@ pub fn client_finalmask(chains: &[(FinalMaskChain, &[FinalMaskLayerDraft])]) -> 
 
 /// One server layer as the client needs it: `None` when the client needs no pair, otherwise the
 /// client's `settings` and an optional note.
-fn client_layer(chain: FinalMaskChain, kind: &str, settings: &Value) -> Option<(Map<String, Value>, Option<String>)> {
+fn client_layer(
+    chain: FinalMaskChain,
+    kind: &str,
+    settings: &Value,
+) -> Option<(Map<String, Value>, Option<String>)> {
     let mut settings = settings.as_object().cloned().unwrap_or_default();
     let lower = kind.to_ascii_lowercase();
     let note = match (chain, lower.as_str()) {
-        (_, "fragment" | "noise" | "udphop" | "filter") => return None,
+        (_, "fragment" | "noise" | "udphop" | "turn" | "filter") => return None,
+        (FinalMaskChain::Tcp, "xmc") if settings.get("yggdrasil").is_some_and(Value::is_object) => {
+            if let Some(auth) = settings.get_mut("yggdrasil").and_then(Value::as_object_mut) {
+                for key in ["username", "password", "player", "allow"] {
+                    auth.remove(key);
+                }
+            }
+            settings.remove("password");
+            Some("XMC Yggdrasil requires the client’s own credentials.".into())
+        }
         (FinalMaskChain::Udp, "xicmp") => {
             settings.remove("ips");
             None
@@ -164,11 +186,15 @@ pub fn server_finalmask_from_client(fm: &str) -> ServerFinalMaskImport {
     let object = match serde_json::from_str::<Value>(fm) {
         Ok(Value::Object(object)) => object,
         Ok(_) => {
-            import.warnings.push("`fm` is not a JSON object — FinalMask not imported.".to_owned());
+            import
+                .warnings
+                .push("`fm` is not a JSON object — FinalMask not imported.".to_owned());
             return import;
         }
         Err(_) => {
-            import.warnings.push("`fm` is not valid JSON — FinalMask not imported.".to_owned());
+            import
+                .warnings
+                .push("`fm` is not valid JSON — FinalMask not imported.".to_owned());
             return import;
         }
     };
@@ -185,14 +211,19 @@ pub fn server_finalmask_from_client(fm: &str) -> ServerFinalMaskImport {
                 continue;
             }
             other => {
-                import.warnings.push(format!("fm.{other} is not a FinalMask key — not imported."));
+                import
+                    .warnings
+                    .push(format!("fm.{other} is not a FinalMask key — not imported."));
                 continue;
             }
         };
         if value.is_null() {
             continue;
         }
-        let Some(layers) = value.as_array().and_then(|array| super::finalmask::parse_finalmask_layers(array)) else {
+        let Some(layers) = value
+            .as_array()
+            .and_then(|array| super::finalmask::parse_finalmask_layers(array))
+        else {
             import.warnings.push(format!(
                 "fm.{key} can't be read as a layer list — not imported; add the layers on the Stream tab."
             ));
@@ -222,16 +253,33 @@ pub fn server_finalmask_from_client(fm: &str) -> ServerFinalMaskImport {
 
 /// One client layer as the server needs it: the server's `settings` (`None` = no server pair)
 /// and an optional warning.
-fn server_layer(chain: FinalMaskChain, kind: &str, settings: &Value) -> (Option<Map<String, Value>>, Option<String>) {
+fn server_layer(
+    chain: FinalMaskChain,
+    kind: &str,
+    settings: &Value,
+) -> (Option<Map<String, Value>>, Option<String>) {
     let mut settings = settings.as_object().cloned().unwrap_or_default();
     let location = format!("fm.{}", chain.key());
+    // A client login must never be copied into an inbound on import.
+    if kind.eq_ignore_ascii_case("xmc")
+        && let Some(auth) = settings.get_mut("yggdrasil").and_then(Value::as_object_mut)
+    {
+        for key in ["username", "password", "player"] {
+            auth.remove(key);
+        }
+    }
     let mut strip = |keys: &[&str], why: &str| {
         let removed: Vec<String> = keys
             .iter()
             .filter(|key| settings.remove(**key).is_some())
             .map(|key| format!("`{key}`"))
             .collect();
-        (!removed.is_empty()).then(|| format!("{location}: `{kind}` — client keys {} not imported ({why}).", removed.join(", ")))
+        (!removed.is_empty()).then(|| {
+            format!(
+                "{location}: `{kind}` — client keys {} not imported ({why}).",
+                removed.join(", ")
+            )
+        })
     };
     let warning = match (chain, kind.to_ascii_lowercase().as_str()) {
         (_, "fragment" | "noise") => {
@@ -243,10 +291,12 @@ fn server_layer(chain: FinalMaskChain, kind: &str, settings: &Value) -> (Option<
                 )),
             );
         }
-        (_, "udphop") => {
+        (_, "udphop" | "turn") => {
             return (
                 None,
-                Some(format!("{location}: `{kind}` is client-only — a server cannot listen with it; not imported.")),
+                Some(format!(
+                    "{location}: `{kind}` is client-only — a server cannot listen with it; not imported."
+                )),
             );
         }
         (FinalMaskChain::Udp, "xicmp") => strip(
@@ -254,7 +304,10 @@ fn server_layer(chain: FinalMaskChain, kind: &str, settings: &Value) -> (Option<
             "on a server `ips` limits the accepted peers, `dgram` is ignored",
         ),
         (FinalMaskChain::Udp, "xdns") => strip(&["resolvers"], "the server ignores them"),
-        (FinalMaskChain::Udp, "realm") => strip(&["ipMode", "portMapping"], "they describe the client's network"),
+        (FinalMaskChain::Udp, "realm") => strip(
+            &["ipMode", "portMapping"],
+            "they describe the client's network",
+        ),
         (FinalMaskChain::Tcp, "xmc") => strip(&["hostname"], "the server ignores it"),
         (_, known) if COPIED_TYPES.contains(&known) => None,
         _ => Some(format!(
@@ -282,14 +335,21 @@ mod tests {
         let tcp = vec![
             layer("fragment", json!({"packets": "tlshello"})),
             layer("Sudoku", json!({"password": "p", "paddingMax": 4})),
-            layer("header-custom", json!({"clients": [[{"rand": 4}]], "servers": [[{"rand": 4}]]})),
+            layer(
+                "header-custom",
+                json!({"clients": [[{"rand": 4}]], "servers": [[{"rand": 4}]]}),
+            ),
         ];
         let udp = vec![
             layer("noise", json!({"noise": [{"rand": "10-20"}]})),
             layer("mkcp-legacy", json!({"value": "seed"})),
-            layer("salamander", json!({"password": "cat", "packetSize": "512-1200"})),
+            layer(
+                "salamander",
+                json!({"password": "cat", "packetSize": "512-1200"}),
+            ),
         ];
-        let client = client_finalmask(&[(FinalMaskChain::Tcp, &tcp), (FinalMaskChain::Udp, &udp)]).expect("client");
+        let client = client_finalmask(&[(FinalMaskChain::Tcp, &tcp), (FinalMaskChain::Udp, &udp)])
+            .expect("client");
         assert_eq!(
             client.value,
             json!({
@@ -303,7 +363,10 @@ mod tests {
                 ]
             })
         );
-        assert_eq!(client.layer_types, ["Sudoku", "header-custom", "mkcp-legacy", "salamander"]);
+        assert_eq!(
+            client.layer_types,
+            ["Sudoku", "header-custom", "mkcp-legacy", "salamander"]
+        );
         assert!(client.notes.is_empty());
         assert_eq!(client.compact_json(), client.value.to_string());
     }
@@ -311,8 +374,14 @@ mod tests {
     #[test]
     fn nothing_to_mirror_is_none() {
         let tcp = vec![layer("fragment", json!({}))];
-        let udp = vec![layer("noise", json!({})), layer("udphop", json!({"remotePorts": "1-2"}))];
-        assert_eq!(client_finalmask(&[(FinalMaskChain::Tcp, &tcp), (FinalMaskChain::Udp, &udp)]), None);
+        let udp = vec![
+            layer("noise", json!({})),
+            layer("udphop", json!({"remotePorts": "1-2"})),
+        ];
+        assert_eq!(
+            client_finalmask(&[(FinalMaskChain::Tcp, &tcp), (FinalMaskChain::Udp, &udp)]),
+            None
+        );
         assert_eq!(client_finalmask(&[]), None);
     }
 
@@ -342,19 +411,47 @@ mod tests {
     }
 
     #[test]
+    fn relay_and_yggdrasil_credentials_do_not_cross_the_client_server_boundary() {
+        let value = json!({"servers":[{"username":"private","password":"private"}]});
+        assert!(client_layer(FinalMaskChain::Udp, "turn", &value).is_none());
+        assert!(
+            server_layer(FinalMaskChain::Udp, "turn", &value)
+                .0
+                .is_none()
+        );
+        let value = json!({"yggdrasil":{"api":"https://example.invalid","username":"private","password":"private"}});
+        let client = client_layer(FinalMaskChain::Tcp, "xmc", &value).unwrap().0;
+        let server = server_layer(FinalMaskChain::Tcp, "xmc", &value).0.unwrap();
+        for obj in [client, server] {
+            assert!(obj["yggdrasil"].get("password").is_none());
+            assert!(obj["yggdrasil"].get("username").is_none());
+            assert_eq!(obj["yggdrasil"]["api"], "https://example.invalid");
+        }
+    }
+
+    #[test]
     fn xdns_without_resolvers_and_unknown_types_get_notes() {
         let udp = vec![
             layer("xdns", json!({"domains": [{"names": ["t.example.com"]}]})),
             layer("future-mask", json!({"k": 1})),
         ];
         let client = client_finalmask(&[(FinalMaskChain::Udp, &udp)]).expect("client");
-        assert_eq!(client.value["udp"][0]["settings"], json!({"domains": [{"names": ["t.example.com"]}]}));
-        assert_eq!(client.value["udp"][1], json!({"type": "future-mask", "settings": {"k": 1}}));
+        assert_eq!(
+            client.value["udp"][0]["settings"],
+            json!({"domains": [{"names": ["t.example.com"]}]})
+        );
+        assert_eq!(
+            client.value["udp"][1],
+            json!({"type": "future-mask", "settings": {"k": 1}})
+        );
         assert_eq!(client.notes.len(), 2);
         assert!(client.notes[0].contains("resolvers"));
         assert!(client.notes[1].contains("future-mask"));
 
-        let with_resolvers = vec![layer("xdns", json!({"domains": [], "resolvers": [{"addrs": ["1.1.1.1"]}]}))];
+        let with_resolvers = vec![layer(
+            "xdns",
+            json!({"domains": [], "resolvers": [{"addrs": ["1.1.1.1"]}]}),
+        )];
         let client = client_finalmask(&[(FinalMaskChain::Udp, &with_resolvers)]).expect("client");
         assert!(client.notes.is_empty());
     }
@@ -391,25 +488,52 @@ mod tests {
             Some(vec![
                 layer("xicmp", json!({})),
                 layer("xdns", json!({"domains": [{"names": ["t.example.com"]}]})),
-                layer("realm", json!({"url": "realm://t@r.example.com/id", "stunServers": ["s:3478"]})),
+                layer(
+                    "realm",
+                    json!({"url": "realm://t@r.example.com/id", "stunServers": ["s:3478"]})
+                ),
                 layer("future-mask", json!({})),
             ])
         );
         let warned = |needle: &str| import.warnings.iter().any(|w| w.contains(needle));
-        for needle in ["`fragment`", "`hostname`", "`udphop`", "`ips`, `dgram`", "`resolvers`", "`ipMode`", "`noise`", "future-mask", "quicParams", "fm.extra"] {
-            assert!(warned(needle), "no warning about {needle}: {:?}", import.warnings);
+        for needle in [
+            "`fragment`",
+            "`hostname`",
+            "`udphop`",
+            "`ips`, `dgram`",
+            "`resolvers`",
+            "`ipMode`",
+            "`noise`",
+            "future-mask",
+            "quicParams",
+            "fm.extra",
+        ] {
+            assert!(
+                warned(needle),
+                "no warning about {needle}: {:?}",
+                import.warnings
+            );
         }
         assert_eq!(import.warnings.len(), 10, "{:?}", import.warnings);
     }
 
     #[test]
     fn import_of_unreadable_fm_imports_nothing() {
-        for (fm, needle) in [("not json", "valid JSON"), ("[1]", "JSON object"), (r#"{"tcp": {"type": "x"}}"#, "fm.tcp")] {
+        for (fm, needle) in [
+            ("not json", "valid JSON"),
+            ("[1]", "JSON object"),
+            (r#"{"tcp": {"type": "x"}}"#, "fm.tcp"),
+        ] {
             let import = server_finalmask_from_client(fm);
             assert_eq!((import.tcp, import.udp), (None, None), "{fm}");
-            assert!(import.warnings.iter().any(|w| w.contains(needle)), "{fm}: {:?}", import.warnings);
+            assert!(
+                import.warnings.iter().any(|w| w.contains(needle)),
+                "{fm}: {:?}",
+                import.warnings
+            );
         }
-        let only_client_side = server_finalmask_from_client(r#"{"tcp": [{"type": "fragment"}], "udp": null}"#);
+        let only_client_side =
+            server_finalmask_from_client(r#"{"tcp": [{"type": "fragment"}], "udp": null}"#);
         assert_eq!((only_client_side.tcp, only_client_side.udp), (None, None));
     }
 
@@ -417,9 +541,16 @@ mod tests {
     /// symmetric layers.
     #[test]
     fn share_then_import_round_trips_symmetric_chains() {
-        let tcp = vec![layer("header-custom", json!({"clients": [[{"rand": 4}]]})), layer("sudoku", json!({"password": "p"}))];
-        let udp = vec![layer("mkcp-legacy", json!({"value": "seed"})), layer("salamander", json!({"password": "cat"}))];
-        let fm = client_finalmask(&[(FinalMaskChain::Tcp, &tcp), (FinalMaskChain::Udp, &udp)]).expect("client");
+        let tcp = vec![
+            layer("header-custom", json!({"clients": [[{"rand": 4}]]})),
+            layer("sudoku", json!({"password": "p"})),
+        ];
+        let udp = vec![
+            layer("mkcp-legacy", json!({"value": "seed"})),
+            layer("salamander", json!({"password": "cat"})),
+        ];
+        let fm = client_finalmask(&[(FinalMaskChain::Tcp, &tcp), (FinalMaskChain::Udp, &udp)])
+            .expect("client");
         let import = server_finalmask_from_client(&fm.compact_json());
         assert_eq!((import.tcp, import.udp), (Some(tcp), Some(udp)));
         assert!(import.warnings.is_empty(), "{:?}", import.warnings);

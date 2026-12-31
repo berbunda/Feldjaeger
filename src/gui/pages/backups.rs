@@ -301,9 +301,10 @@ fn show_restore_dialog(ui: &mut Ui, service: &mut ApplicationService) {
                     .add_enabled(!busy, egui::Button::new("Restore"))
                     .clicked()
                 {
-                    match service
-                        .start_restore_backup(pending.original_path.clone(), pending.backup_path.clone())
-                    {
+                    match service.start_restore_backup(
+                        pending.original_path.clone(),
+                        pending.backup_path.clone(),
+                    ) {
                         Ok(()) => closed = true,
                         Err(message) => pending.error = Some(message),
                     }
@@ -347,8 +348,7 @@ fn show_restore_diff(ui: &mut Ui, service: &ApplicationService, pending: &Pendin
         }
         Some(Ok(backup_bytes)) => match service.current_source_file_bytes(&pending.original_path) {
             Some(current_bytes) => {
-                let entries =
-                    crate::xray::redacted_json_diff_bytes(&current_bytes, backup_bytes);
+                let entries = crate::xray::redacted_json_diff_bytes(&current_bytes, backup_bytes);
                 super::json_diff_preview(ui, &entries);
             }
             None => {

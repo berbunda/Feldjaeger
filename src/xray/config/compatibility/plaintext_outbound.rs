@@ -24,13 +24,24 @@ use serde_json::Value;
 
 /// `GetPrivateDomainMatcher()` domain rules (each matches the name and its subdomains).
 const PRIVATE_DOMAINS: &[&str] = &[
-    "lan", "localdomain", "example", "invalid", "localhost", "test", "local", "home.arpa", "internal",
+    "lan",
+    "localdomain",
+    "example",
+    "invalid",
+    "localhost",
+    "test",
+    "local",
+    "home.arpa",
+    "internal",
 ];
 
 /// Whether the core requires transport security for this server address (`requiresTransportSecurity`).
 pub(super) fn requires_transport_security(address: &str) -> bool {
     let trimmed = address.trim();
-    let unbracketed = trimmed.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')).unwrap_or(trimmed);
+    let unbracketed = trimmed
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(trimmed);
     if let Ok(ip) = unbracketed.parse::<IpAddr>() {
         return !is_private_ip(ip);
     }
@@ -62,10 +73,12 @@ pub(super) fn is_private_ip(ip: IpAddr) -> bool {
 }
 
 fn is_private_domain(domain: &str) -> bool {
-    PRIVATE_DOMAINS
-        .iter()
-        .any(|rule| domain == *rule || domain.strip_suffix(rule).is_some_and(|head| head.ends_with('.')))
-        || is_dotless_label(domain)
+    PRIVATE_DOMAINS.iter().any(|rule| {
+        domain == *rule
+            || domain
+                .strip_suffix(rule)
+                .is_some_and(|head| head.ends_with('.'))
+    }) || is_dotless_label(domain)
 }
 
 /// `^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`
@@ -76,7 +89,9 @@ fn is_dotless_label(domain: &str) -> bool {
     };
     first.is_ascii_lowercase()
         && rest.len() <= 62
-        && rest.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+        && rest
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
         && rest.last().is_none_or(|last| *last != b'-')
 }
 
@@ -84,7 +99,11 @@ fn is_dotless_label(domain: &str) -> bool {
 /// outbound, or `None` when it is allowed (security set, VLESS encryption, private address,
 /// other protocol, or no readable address).
 pub(super) fn forbidden_plaintext_address(outbound: &Value) -> Option<String> {
-    let protocol = outbound.get("protocol")?.as_str()?.trim().to_ascii_lowercase();
+    let protocol = outbound
+        .get("protocol")?
+        .as_str()?
+        .trim()
+        .to_ascii_lowercase();
     let security = outbound
         .pointer("/streamSettings/security")
         .and_then(Value::as_str)
@@ -99,14 +118,15 @@ pub(super) fn forbidden_plaintext_address(outbound: &Value) -> Option<String> {
         "trojan" => ("servers", "settings.servers[0].address"),
         _ => return None,
     };
-    let (address, location, encryption) = match settings.get("address").filter(|value| !value.is_null()) {
-        Some(address) => (address, "settings.address", settings.get("encryption")),
-        None => {
-            let entry = settings.get(list_key)?.as_array()?.first()?;
-            let encryption = entry.pointer("/users/0/encryption");
-            (entry.get("address")?, location, encryption)
-        }
-    };
+    let (address, location, encryption) =
+        match settings.get("address").filter(|value| !value.is_null()) {
+            Some(address) => (address, "settings.address", settings.get("encryption")),
+            None => {
+                let entry = settings.get(list_key)?.as_array()?.first()?;
+                let encryption = entry.pointer("/users/0/encryption");
+                (entry.get("address")?, location, encryption)
+            }
+        };
     if protocol == "vless" {
         let encrypted = encryption
             .and_then(Value::as_str)
@@ -126,17 +146,44 @@ mod tests {
     #[test]
     fn private_addresses_match_the_core_lists() {
         for private in [
-            "10.1.2.3", "127.0.0.1", "169.254.1.1", "192.168.1.1", "172.31.255.255", "::1", "[fd00::1]",
-            "fe80::1", "::ffff:10.0.0.1", "::ffff:127.0.0.1", "localhost", "router.lan", "x.home.arpa",
-            "nas.local", "a.example", "server", "Server.", "my-host",
+            "10.1.2.3",
+            "127.0.0.1",
+            "169.254.1.1",
+            "192.168.1.1",
+            "172.31.255.255",
+            "::1",
+            "[fd00::1]",
+            "fe80::1",
+            "::ffff:10.0.0.1",
+            "::ffff:127.0.0.1",
+            "localhost",
+            "router.lan",
+            "x.home.arpa",
+            "nas.local",
+            "a.example",
+            "server",
+            "Server.",
+            "my-host",
         ] {
-            assert!(!requires_transport_security(private), "{private} is private");
+            assert!(
+                !requires_transport_security(private),
+                "{private} is private"
+            );
         }
         // v26.10.29 (#7249): reserved ranges outside IsPrivate / IsLoopback / IsLinkLocalUnicast are
         // public — checked with `xray run -test` 26.10.21 (accepted) and 26.10.29 (refused).
         for public in [
-            "100.64.0.1", "198.19.0.1", "0.0.0.1", "192.0.2.1", "224.0.0.1", "::ffff:100.64.0.1",
-            "64:ff9b::1", "fec0::1", "1.1.1.1", "172.32.0.1", "2001:db8::1",
+            "100.64.0.1",
+            "198.19.0.1",
+            "0.0.0.1",
+            "192.0.2.1",
+            "224.0.0.1",
+            "::ffff:100.64.0.1",
+            "64:ff9b::1",
+            "fec0::1",
+            "1.1.1.1",
+            "172.32.0.1",
+            "2001:db8::1",
         ] {
             assert!(requires_transport_security(public), "{public} is public");
         }
@@ -149,20 +196,36 @@ mod tests {
     #[test]
     fn flags_only_unencrypted_vless_and_trojan_to_public_addresses() {
         let vless = |settings: Value, stream: Value| {
-            forbidden_plaintext_address(&json!({"protocol": "vless", "settings": settings, "streamSettings": stream}))
+            forbidden_plaintext_address(
+                &json!({"protocol": "vless", "settings": settings, "streamSettings": stream}),
+            )
         };
         let flat = json!({"address": "example.com", "port": 443, "id": "x"});
-        assert_eq!(vless(flat.clone(), json!({})).as_deref(), Some("settings.address"));
-        assert_eq!(vless(flat.clone(), json!({"security": "none"})).as_deref(), Some("settings.address"));
+        assert_eq!(
+            vless(flat.clone(), json!({})).as_deref(),
+            Some("settings.address")
+        );
+        assert_eq!(
+            vless(flat.clone(), json!({"security": "none"})).as_deref(),
+            Some("settings.address")
+        );
         assert_eq!(vless(flat.clone(), json!({"security": "tls"})), None);
-        let encrypted = json!({"address": "example.com", "encryption": "mlkem768x25519plus.native.0rtt.x"});
+        let encrypted =
+            json!({"address": "example.com", "encryption": "mlkem768x25519plus.native.0rtt.x"});
         assert_eq!(vless(encrypted, json!({})), None);
         assert_eq!(vless(json!({"address": "10.0.0.1"}), json!({})), None);
         let vnext = json!({"vnext": [{"address": "1.1.1.1", "port": 443, "users": [{"id": "x", "encryption": "none"}]}]});
-        assert_eq!(vless(vnext, json!({})).as_deref(), Some("settings.vnext[0].address"));
+        assert_eq!(
+            vless(vnext, json!({})).as_deref(),
+            Some("settings.vnext[0].address")
+        );
 
-        let trojan = json!({"protocol": "trojan", "settings": {"servers": [{"address": "1.1.1.1"}]}});
-        assert_eq!(forbidden_plaintext_address(&trojan).as_deref(), Some("settings.servers[0].address"));
+        let trojan =
+            json!({"protocol": "trojan", "settings": {"servers": [{"address": "1.1.1.1"}]}});
+        assert_eq!(
+            forbidden_plaintext_address(&trojan).as_deref(),
+            Some("settings.servers[0].address")
+        );
         let vmess = json!({"protocol": "vmess", "settings": {"address": "1.1.1.1"}});
         assert_eq!(forbidden_plaintext_address(&vmess), None);
     }

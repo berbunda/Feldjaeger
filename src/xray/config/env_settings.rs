@@ -151,7 +151,10 @@ pub fn env_settings_from_section(section: Option<&SourcedSection<Value>>) -> Env
 /// already fully represents (a non-string entry is a spec violation the parser already dropped
 /// with a warning, so there is nothing else to carry forward — same reasoning
 /// `routing_settings.rs` documents for `rules[]`/`balancers[]`).
-pub fn apply_env_settings_to_value(target: &mut Value, settings: &EnvSettings) -> ConfigModifyResult<()> {
+pub fn apply_env_settings_to_value(
+    target: &mut Value,
+    settings: &EnvSettings,
+) -> ConfigModifyResult<()> {
     let object = match target {
         Value::Object(map) => map,
         Value::Null => {
@@ -218,7 +221,10 @@ pub fn validate_env_settings(settings: &EnvSettings) -> ConfigModifyResult<()> {
                 format!("duplicate env variable name: {}", var.name),
             ));
         }
-        validate_control_chars(&var.value, &format!("env variable {position} ({}) value", var.name))?;
+        validate_control_chars(
+            &var.value,
+            &format!("env variable {position} ({}) value", var.name),
+        )?;
     }
     Ok(())
 }

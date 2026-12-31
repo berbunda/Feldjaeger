@@ -93,7 +93,9 @@ impl RoutingPageState {
             Self::EditMode => {
                 "Editing routing settings. Changes are not saved until you click Save."
             }
-            Self::ValidationError => "Routing settings validation failed. Fix the highlighted fields.",
+            Self::ValidationError => {
+                "Routing settings validation failed. Fix the highlighted fields."
+            }
             Self::Saving => "Saving routing settings...",
             Self::Saved => "Routing settings updated.",
             Self::SaveFailed => "Failed to save routing settings.",

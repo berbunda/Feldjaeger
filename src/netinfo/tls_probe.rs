@@ -87,8 +87,8 @@ pub fn probe_tls(
         )
     })?;
 
-    let mut sock = TcpStream::connect_timeout(&SocketAddr::new(ip, port), PROBE_TIMEOUT)
-        .map_err(|error| {
+    let mut sock =
+        TcpStream::connect_timeout(&SocketAddr::new(ip, port), PROBE_TIMEOUT).map_err(|error| {
             NetInfoError::new(
                 NetInfoErrorKind::ConnectionFailed,
                 format!("could not connect to {ip}:{port}: {error}"),
@@ -272,7 +272,11 @@ mod tests {
 
     #[test]
     fn invalid_without_alpn() {
-        assert!(!is_valid_reality_candidate(&probe(true, None, Some("X25519"))));
+        assert!(!is_valid_reality_candidate(&probe(
+            true,
+            None,
+            Some("X25519")
+        )));
     }
 
     #[test]

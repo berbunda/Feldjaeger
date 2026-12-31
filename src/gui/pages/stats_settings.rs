@@ -155,7 +155,11 @@ fn show_view(ui: &mut Ui, settings: &crate::xray::StatsSettings) {
 
     ui.horizontal(|ui| {
         ui.label("stats");
-        ui.label(if settings.enabled { "Enabled" } else { "Disabled" });
+        ui.label(if settings.enabled {
+            "Enabled"
+        } else {
+            "Disabled"
+        });
     });
 
     if let Some(source) = &settings.source_file {

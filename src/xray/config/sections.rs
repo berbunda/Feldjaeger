@@ -476,7 +476,11 @@ mod tests {
     #[test]
     fn empty_file_has_no_sections() {
         let sections = sections_from("/etc/xray/config.json", r#"{}"#);
-        assert!(sections.sections_in_file("/etc/xray/config.json").is_empty());
+        assert!(
+            sections
+                .sections_in_file("/etc/xray/config.json")
+                .is_empty()
+        );
         assert!(sections.is_file_empty("/etc/xray/config.json"));
     }
 

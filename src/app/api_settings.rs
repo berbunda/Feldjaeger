@@ -138,7 +138,9 @@ pub fn build_api_settings_page_model(
         let sections = editable.sections();
         let observatory_present =
             sections.observatory().is_some() || sections.burst_observatory().is_some();
-        settings.warnings.extend(loaded.core_problems(observatory_present));
+        settings
+            .warnings
+            .extend(loaded.core_problems(observatory_present));
     }
     let change_summary = if let Some(draft) = draft {
         api_settings_change_summary(&loaded, draft)

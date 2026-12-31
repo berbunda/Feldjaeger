@@ -126,8 +126,37 @@ impl ApplicationService {
             false,
         );
         let service = value.get("service").and_then(Value::as_str).unwrap_or("");
+        field(
+            "endpoint",
+            "endpoint (26.12.31+)",
+            scalar(value.get("endpoint")),
+            true,
+            false,
+        );
+        if service == "db" {
+            for key in [
+                "prefix",
+                "autoCreateTable",
+                "deleteBatchSize",
+                "prefetchCount",
+                "prefetchBytes",
+                "disablePrefetch",
+                "maxOpenConns",
+                "maxIdleConns",
+            ] {
+                field(
+                    &format!("db.{key}"),
+                    key,
+                    scalar(value.get("db").and_then(|d| d.get(key))),
+                    false,
+                    false,
+                );
+            }
+        }
         let credentials = value.get("secrets").and_then(Value::as_array);
-        let required = if matches!(service, "google-drive" | "Google Drive" | "s3") {
+        let required = if service == "db" {
+            2
+        } else if matches!(service, "google-drive" | "Google Drive" | "s3") {
             3
         } else {
             0
@@ -137,6 +166,8 @@ impl ApplicationService {
                 ("google-drive" | "Google Drive", 0) => "ClientID (secrets[0])",
                 ("google-drive" | "Google Drive", 1) => "ClientSecret (secrets[1])",
                 ("google-drive" | "Google Drive", 2) => "RefreshToken (secrets[2])",
+                ("db", 0) => "Username or Redis password",
+                ("db", 1) => "Password (optional for Redis)",
                 ("s3", 0) => "AccessKeyID (secrets[0])",
                 ("s3", 1) => "SecretAccessKey (secrets[1])",
                 ("s3", 2) => "SessionToken (optional, secrets[2])",
@@ -151,7 +182,7 @@ impl ApplicationService {
             );
         }
         if service == "s3" {
-            for key in ["endpoint", "region", "bucket", "pathStyle"] {
+            for key in ["prefix", "endpoint", "region", "bucket", "pathStyle"] {
                 field(
                     &format!("s3.{key}"),
                     key,
@@ -227,6 +258,49 @@ impl ApplicationService {
             "service" => {
                 draft.service = Some(text);
                 draft.extras.remove("service");
+            }
+            "endpoint" => {
+                if text.is_empty() {
+                    draft.extras.remove(field);
+                } else {
+                    draft.extras.insert(field.into(), Value::String(text));
+                }
+            }
+            "s3.prefix" => {
+                if draft.extras.contains_key("s3") {
+                    return Err("Use Raw JSON for preserved s3 settings".into());
+                }
+                let s = draft.s3.get_or_insert_with(XdriveS3Draft::default);
+                if text.is_empty() {
+                    s.extras.remove("prefix");
+                } else {
+                    s.extras.insert("prefix".into(), Value::String(text));
+                }
+            }
+            key if key.starts_with("db.") => {
+                let name = &key[3..];
+                let db = draft
+                    .extras
+                    .entry("db")
+                    .or_insert_with(|| Value::Object(Default::default()))
+                    .as_object_mut()
+                    .ok_or("Use Raw JSON for preserved db settings")?;
+                if text.is_empty() {
+                    db.remove(name);
+                } else {
+                    let v = match name {
+                        "prefix" => Value::String(text),
+                        "autoCreateTable" | "disablePrefetch" => {
+                            Value::Bool(text.parse().map_err(|_| "Use true or false")?)
+                        }
+                        "deleteBatchSize" | "prefetchCount" | "prefetchBytes" | "maxOpenConns"
+                        | "maxIdleConns" => {
+                            Value::from(text.parse::<u32>().map_err(|_| "Expected uint32")?)
+                        }
+                        _ => return Err("Unknown db field".into()),
+                    };
+                    db.insert(name.into(), v);
+                }
             }
             "remoteFolder" => {
                 draft.remote_folder = Some(text);
@@ -422,6 +496,7 @@ impl ApplicationService {
     /// Explicit Google Drive beta preset for new/empty storage settings; no existing data is deleted.
     /// Encryption keys and OAuth setup remain explicit user actions using the official core.
     pub fn apply_xdrive_google_preset(&mut self, side: XdriveEditorSide) -> Result<String, String> {
+        let modern = self.protocol_multiplex_active();
         let old = self.xdrive_draft(side).ok_or("Select XDRIVE first")?;
         if xdrive_settings_to_value(old).is_some_and(|v| v != serde_json::json!({})) {
             return Err("Preset applies only to empty XDRIVE settings; edit existing fields individually to preserve them".to_owned());
@@ -461,18 +536,24 @@ impl ApplicationService {
                 {
                     return Err("Preset requires unconfigured storage security; edit existing settings individually".to_owned());
                 }
-                let mux = session.general.mux.get_or_insert_with(Default::default);
-                if mux.foreign.is_some()
-                    || mux.concurrency.trim().starts_with('-')
-                    || mux.xudp_concurrency.trim().starts_with('-')
-                    || mux.xudp_proxy_udp443 == "skip"
-                {
-                    return Err(
-                        "Correct existing Mux settings explicitly before applying the preset"
-                            .to_owned(),
-                    );
+                if modern {
+                    if let crate::xray::OutboundSettingsDraft::Vless(v) = &session.settings {
+                        v.multiplex.description(true, v.reverse.is_some())?;
+                    }
+                } else {
+                    let mux = session.general.mux.get_or_insert_with(Default::default);
+                    if mux.foreign.is_some()
+                        || mux.concurrency.trim().starts_with('-')
+                        || mux.xudp_concurrency.trim().starts_with('-')
+                        || mux.xudp_proxy_udp443 == "skip"
+                    {
+                        return Err(
+                            "Correct existing Mux settings explicitly before applying the preset"
+                                .to_owned(),
+                        );
+                    }
+                    mux.enabled = true;
                 }
-                mux.enabled = true;
                 session.stream.security.mode = InboundSecurityMode::Tls;
                 session.stream.security.tls.alpn = vec!["h2".to_owned()];
                 session.stream.write = true;
@@ -491,7 +572,16 @@ impl ApplicationService {
         draft.eager_window_ms = Some(10000);
         draft.secrets = Some(vec![String::new(); 3]);
         self.commit_xdrive(side, draft)?;
-        let mux_note=match side{XdriveEditorSide::Inbound=>"Enable Mux in the paired client outbound.",XdriveEditorSide::Outbound=>"Mux enabled in this outbound."};
-        Ok(format!("Preset staged: google-drive, eagerWindowMs=10000, TLS h2. {mux_note} Supply folder ID, ordered OAuth credentials and paired VLESS Encryption; review Preview before Save."))
+        let mux_note = if modern {
+            "XDRIVE selects Multiplex automatically. Update both peers together."
+        } else {
+            match side {
+                XdriveEditorSide::Inbound => "Enable Mux in the paired client outbound.",
+                XdriveEditorSide::Outbound => "Mux enabled in this outbound.",
+            }
+        };
+        Ok(format!(
+            "Preset staged: google-drive, eagerWindowMs=10000, TLS h2. {mux_note} Supply folder ID, ordered OAuth credentials and paired VLESS Encryption; review Preview before Save."
+        ))
     }
 }

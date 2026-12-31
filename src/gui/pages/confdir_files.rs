@@ -163,7 +163,11 @@ fn show_table(ui: &mut Ui, service: &mut ApplicationService, rows: &[ConfdirFile
         });
 }
 
-fn show_context_menu(response: &egui::Response, service: &mut ApplicationService, row: &ConfdirFileRow) {
+fn show_context_menu(
+    response: &egui::Response,
+    service: &mut ApplicationService,
+    row: &ConfdirFileRow,
+) {
     response.context_menu(|ui| {
         if ui.button("Copy path").clicked() {
             ui.ctx().copy_text(row.path.clone());
@@ -206,15 +210,18 @@ fn pending_add_id() -> egui::Id {
 }
 
 fn pending_add(ui: &Ui) -> Option<PendingConfdirFileAdd> {
-    ui.ctx().data(|d| d.get_temp::<PendingConfdirFileAdd>(pending_add_id()))
+    ui.ctx()
+        .data(|d| d.get_temp::<PendingConfdirFileAdd>(pending_add_id()))
 }
 
 fn set_pending_add(ui: &Ui, pending: PendingConfdirFileAdd) {
-    ui.ctx().data_mut(|d| d.insert_temp(pending_add_id(), pending));
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(pending_add_id(), pending));
 }
 
 fn clear_pending_add(ui: &Ui) {
-    ui.ctx().data_mut(|d| d.remove::<PendingConfdirFileAdd>(pending_add_id()));
+    ui.ctx()
+        .data_mut(|d| d.remove::<PendingConfdirFileAdd>(pending_add_id()));
 }
 
 fn show_add_file_dialog(ui: &mut Ui, service: &mut ApplicationService) {
@@ -347,10 +354,7 @@ fn show_remove_file_dialog(ui: &mut Ui, service: &mut ApplicationService) {
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 let busy = service.is_confdir_file_mutation_busy();
-                if ui
-                    .add_enabled(!busy, egui::Button::new("Remove"))
-                    .clicked()
-                {
+                if ui.add_enabled(!busy, egui::Button::new("Remove")).clicked() {
                     match service.start_remove_confdir_file(pending.path.clone()) {
                         Ok(()) => clear_pending_remove(ui),
                         Err(message) => {
@@ -374,4 +378,3 @@ fn show_remove_file_dialog(ui: &mut Ui, service: &mut ApplicationService) {
         clear_pending_remove(ui);
     }
 }
-

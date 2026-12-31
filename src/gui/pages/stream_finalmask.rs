@@ -9,38 +9,35 @@
 use egui::{Color32, RichText, Ui};
 
 use super::{
-    HelpText,
-    load_text_buffer, persistent_multiline_list_row, resizable_multiline, store_text_buffer,
+    HelpText, load_text_buffer, persistent_multiline_list_row, resizable_multiline,
+    store_text_buffer,
 };
 use crate::xray::{
-    FinalMaskChain, FinalMaskLayerDraft, NoiseMaskItem, QuicParamsDraft, REALM_IP_MODES,
-    RangeValue, RealmPortMapping, RealmScheme, RealmUrl, StreamDirection, UdpHopModes,
-    MKCP_LEGACY_DEFAULT_DNS_DOMAIN, MKCP_LEGACY_HEADERS, MkcpLegacyMode,
-    finalmask_layer_type_applies, fragment_mask_settings_to_value, mkcp_legacy_settings_to_value,
-    noise_mask_settings_to_value, parse_mkcp_legacy_settings,
-    parse_fragment_mask_settings, parse_noise_mask_settings, parse_realm_settings,
-    parse_realm_url, parse_salamander_settings, parse_sudoku_settings, parse_udphop_mode,
-    parse_udphop_settings, parse_xdns_settings, parse_xicmp_settings, range_values_from_lines,
+    FRAGMENT_PACKETS_TLSHELLO, FinalMaskChain, FinalMaskLayerDraft, FragmentMaskSettings,
+    FragmentPackets, HEADER_CUSTOM_UDP_DEFAULT_MODE, HEADER_CUSTOM_UDP_MODES, HeaderCustomItem,
+    HeaderCustomItemKind, HeaderCustomSequences, HeaderCustomTcpGroup, HeaderCustomUdpGroup,
+    LegacyUdpHopMigration, MKCP_LEGACY_DEFAULT_DNS_DOMAIN, MKCP_LEGACY_HEADERS, MkcpLegacyMode,
+    NOISE_EXP_KIND, NoiseItemPayload, NoiseMaskItem, PacketValue, QUIC_BBR_PROFILES,
+    QUIC_MIN_BRUTAL_BYTES_PER_SEC, QUIC_PARAMS_LEGACY_UDP_HOP_KEY, QuicParamsDraft, QuicTransport,
+    REALM_IP_MODES, RangeValue, RealmPortMapping, RealmScheme, RealmUrl,
+    SALAMANDER_MIN_PASSWORD_BYTES, SUDOKU_ASCII_MODES, SUDOKU_MAX_PADDING, StreamDirection,
+    SudokuSettings, UdpHopModes, XDNS_RECORD_TYPES, XMC_LEGACY_DEFAULT_USERNAME,
+    XMC_MAX_PASSWORD_BYTES, XdnsDomain, XdnsResolver, XmcProfile, XmcSettings, escape_packet_text,
+    filter_settings_to_value, finalmask_layer_type_applies, fragment_mask_settings_to_value,
+    fragment_packets_mode, header_custom_tcp_settings_to_value,
+    header_custom_udp_settings_to_value, migrate_legacy_udp_hop, migrate_legacy_xdns_settings,
+    migrate_legacy_xmc_usernames, mkcp_legacy_settings_to_value, noise_mask_settings_to_value,
+    parse_filter_settings, parse_fragment_mask_settings, parse_header_custom_tcp_settings,
+    parse_header_custom_udp_settings, parse_mkcp_legacy_settings, parse_noise_mask_settings,
+    parse_realm_settings, parse_realm_url, parse_salamander_settings, parse_sudoku_settings,
+    parse_tsudoku_settings, parse_udphop_mode, parse_udphop_settings, parse_xdns_settings,
+    parse_xicmp_settings, parse_xmc_settings, quic_params_field_applies, range_values_from_lines,
     range_values_to_lines, realm_ip_mode_is_known, realm_settings_to_value,
-    salamander_settings_to_value, sudoku_settings_to_value, udphop_settings_to_value,
-    validate_finalmask_layer, xdns_settings_to_value, xicmp_settings_to_value,
-    XDNS_RECORD_TYPES, XdnsDomain, XdnsResolver, migrate_legacy_xdns_settings,
-    filter_settings_to_value, parse_filter_settings,
-    xdns_has_legacy_fields, xdns_has_string_schema, xdns_record_type_name, xdns_addr_is_doh,
-    xdns_tls_config_is_h3,
-    HeaderCustomItem, HeaderCustomItemKind, HeaderCustomSequences, HeaderCustomTcpGroup,
-    PacketValue, escape_packet_text, header_custom_tcp_settings_to_value,
-    parse_header_custom_tcp_settings, unescape_packet_text,
-    HEADER_CUSTOM_UDP_DEFAULT_MODE, HEADER_CUSTOM_UDP_MODES, HeaderCustomUdpGroup,
-    header_custom_udp_settings_to_value, parse_header_custom_udp_settings,
-    XMC_LEGACY_DEFAULT_USERNAME, XMC_MAX_PASSWORD_BYTES, XmcProfile, XmcSettings,
-    migrate_legacy_xmc_usernames, parse_xmc_settings, xmc_settings_to_value, xmc_username_is_valid,
-    FRAGMENT_PACKETS_TLSHELLO, FragmentMaskSettings, FragmentPackets, fragment_packets_mode, NOISE_EXP_KIND, NoiseItemPayload,
-    SALAMANDER_MIN_PASSWORD_BYTES, SUDOKU_ASCII_MODES, SUDOKU_MAX_PADDING, SudokuSettings,
-    validate_sudoku_custom_table,
-    QUIC_BBR_PROFILES, QUIC_MIN_BRUTAL_BYTES_PER_SEC, QuicTransport,
-    quic_bandwidth_bytes_per_sec, quic_params_field_applies, validate_quic_params_for_transport,
-    LegacyUdpHopMigration, QUIC_PARAMS_LEGACY_UDP_HOP_KEY, migrate_legacy_udp_hop,
+    salamander_settings_to_value, sudoku_settings_to_value, tsudoku_settings_to_value,
+    udphop_settings_to_value, unescape_packet_text, validate_finalmask_layer,
+    validate_quic_params_for_transport, validate_sudoku_custom_table, xdns_addr_is_doh,
+    xdns_has_legacy_fields, xdns_has_string_schema, xdns_record_type_name, xdns_settings_to_value,
+    xdns_tls_config_is_h3, xicmp_settings_to_value, xmc_settings_to_value, xmc_username_is_valid,
 };
 
 // Field help (Roadmap §3:124).
@@ -71,12 +68,12 @@ const HELP_QUIC_BBR_PROFILE: HelpText = HelpText::new(
 );
 const HELP_QUIC_BRUTAL_UP: HelpText = HelpText::new(
     "This side's sending rate for brutal / force-brutal: a number with an optional unit — bps, \
-     kbps, mbps, gbps, tbps (or b, k, m, g, t), bits per second in powers of 1024, e.g. \
-     \"100 mbps\". Must be at least 512 kbps (65536 bytes/s) when set. Must be a JSON string — \
+     kbps, mbps, gbps, tbps (or b, k, m, g, t), bits per second in powers of 1000 since 26.12.22 (formerly 1024), e.g. \
+     \"100 mbps\". Must be at least 524288 bps (65536 bytes/s) when set. Must be a JSON string — \
      a bare number fails the config.",
     "Скорость отправки этой стороны для brutal / force-brutal: число с необязательной единицей \
-     — bps, kbps, mbps, gbps, tbps (или b, k, m, g, t), биты в секунду со степенями 1024, \
-     например \"100 mbps\". Если задано, не меньше 512 kbps (65536 байт/с). Должно быть \
+     — bps, kbps, mbps, gbps, tbps (или b, k, m, g, t), биты в секунду с основанием 1000 с 26.12.22 (ранее 1024), \
+     например \"100 mbps\". Если задано, не меньше 524288 bps (65536 байт/с). Должно быть \
      JSON-строкой — голое число ломает конфиг.",
 );
 const HELP_QUIC_BRUTAL_DOWN: HelpText = HelpText::new(
@@ -572,12 +569,12 @@ const HELP_XDNS_TLS_CONFIG: HelpText = HelpText::new(
 const HELP_XDNS_QUIC_CONFIG: HelpText = HelpText::new(
     "DoH over h3 only (tlsConfig.alpn exactly [\"h3\"], v26.10.17+): QUIC parameters, the same \
      object as finalmask quicParams (congestion, windows, maxIdleTimeout, keepAlivePeriod, …). \
-     congestion \"brutal\" is refused — it makes Xray panic on the first DoH dial; use bbr, reno \
+     26.12.22 rejects \"brutal\" even without h3. Use bbr, reno \
      or force-brutal.",
     "Только DoH поверх h3 (tlsConfig.alpn ровно [\"h3\"], v26.10.17+): параметры QUIC, тот же \
      объект, что finalmask quicParams (congestion, окна, maxIdleTimeout, keepAlivePeriod, …). \
-     congestion \"brutal\" не принимается — с ним Xray падает при первом подключении DoH; \
-     используйте bbr, reno или force-brutal.",
+     В 26.12.22 \"brutal\" запрещён даже без h3. \
+     Используйте bbr, reno или force-brutal с заданным brutalUp.",
 );
 const HELP_XDNS_EXTRA_POLL: HelpText = HelpText::new(
     "Additional polling queries the client keeps in flight, 0–3 (empty = 0).",
@@ -779,6 +776,7 @@ pub(crate) fn show_quic_params_edit(
 ) -> bool {
     let mut changed = false;
     // Number-field text buffers hang off the editor's root id, not the nested grid cells'.
+    let decimal_units = quic_params.decimal_units;
     let buffer_base = ui.make_persistent_id("quic_params_number");
     let ignored_note = |ui: &mut Ui, field: &str| {
         if !quic_params_field_applies(field, direction) {
@@ -803,8 +801,7 @@ pub(crate) fn show_quic_params_edit(
             "Empty congestion = brutal (bbr while brutalUp or the client's brutalDown is 0)."
         }
         QuicTransport::XhttpH3 => {
-            "XHTTP over HTTP/3: empty congestion = bbr; brutal is not supported (Xray-core fails \
-             every connection with it) — use force-brutal; brutalDown is not used."
+            "XHTTP over HTTP/3: empty congestion = bbr; 26.12.22 rejects brutal at load time. Use force-brutal with brutalUp; brutalDown is not used."
         }
     };
     ui.label(RichText::new(transport_note).size(12.0).color(HINT_COLOR));
@@ -834,7 +831,11 @@ pub(crate) fn show_quic_params_edit(
             ui.end_row();
             for (label, help, value) in [
                 ("brutalUp", HELP_QUIC_BRUTAL_UP, &mut quic_params.brutal_up),
-                ("brutalDown", HELP_QUIC_BRUTAL_DOWN, &mut quic_params.brutal_down),
+                (
+                    "brutalDown",
+                    HELP_QUIC_BRUTAL_DOWN,
+                    &mut quic_params.brutal_down,
+                ),
             ] {
                 let read = transport.reads_field(label);
                 if !read && value.trim().is_empty() {
@@ -856,7 +857,7 @@ pub(crate) fn show_quic_params_edit(
                                 .hint_text("e.g. 100 mbps"),
                         )
                         .changed();
-                    match quic_bandwidth_bytes_per_sec(value) {
+                    match QuicParamsDraft::bandwidth(value, decimal_units) {
                         Ok(0) => {}
                         Ok(bytes) => {
                             let color = if bytes < QUIC_MIN_BRUTAL_BYTES_PER_SEC {
@@ -864,7 +865,11 @@ pub(crate) fn show_quic_params_edit(
                             } else {
                                 HINT_COLOR
                             };
-                            ui.label(RichText::new(format_bytes_per_sec(bytes)).size(12.0).color(color));
+                            ui.label(
+                                RichText::new(format_bytes_per_sec(bytes))
+                                    .size(12.0)
+                                    .color(color),
+                            );
                         }
                         Err(error) => {
                             ui.label(RichText::new(error).size(12.0).color(WARNING_COLOR));
@@ -882,26 +887,54 @@ pub(crate) fn show_quic_params_edit(
             ui.end_row();
 
             for (key, help, value) in [
-                ("initStreamReceiveWindow", HELP_QUIC_STREAM_WINDOWS,
-                 &mut quic_params.init_stream_receive_window),
-                ("maxStreamReceiveWindow", HELP_QUIC_STREAM_WINDOWS,
-                 &mut quic_params.max_stream_receive_window),
-                ("initConnectionReceiveWindow", HELP_QUIC_CONN_WINDOWS,
-                 &mut quic_params.init_connection_receive_window),
-                ("maxConnectionReceiveWindow", HELP_QUIC_CONN_WINDOWS,
-                 &mut quic_params.max_connection_receive_window),
+                (
+                    "initStreamReceiveWindow",
+                    HELP_QUIC_STREAM_WINDOWS,
+                    &mut quic_params.init_stream_receive_window,
+                ),
+                (
+                    "maxStreamReceiveWindow",
+                    HELP_QUIC_STREAM_WINDOWS,
+                    &mut quic_params.max_stream_receive_window,
+                ),
+                (
+                    "initConnectionReceiveWindow",
+                    HELP_QUIC_CONN_WINDOWS,
+                    &mut quic_params.init_connection_receive_window,
+                ),
+                (
+                    "maxConnectionReceiveWindow",
+                    HELP_QUIC_CONN_WINDOWS,
+                    &mut quic_params.max_connection_receive_window,
+                ),
             ] {
                 super::field_label(ui, key, help);
-                changed |= optional_number_field(ui, buffer_base.with(key), value, "bytes; ≥ 16384");
+                changed |=
+                    optional_number_field(ui, buffer_base.with(key), value, "bytes; ≥ 16384");
                 ui.end_row();
             }
             for (key, label, help, value, hint) in [
-                ("maxIdleTimeout", "maxIdleTimeout (s)", HELP_QUIC_MAX_IDLE_TIMEOUT,
-                 &mut quic_params.max_idle_timeout, "4–120; default 30"),
-                ("keepAlivePeriod", "keepAlivePeriod (s)", HELP_QUIC_KEEP_ALIVE,
-                 &mut quic_params.keep_alive_period, "2–60"),
-                ("maxIncomingStreams", "maxIncomingStreams", HELP_QUIC_MAX_INCOMING_STREAMS,
-                 &mut quic_params.max_incoming_streams, "≥ 8; default 1024"),
+                (
+                    "maxIdleTimeout",
+                    "maxIdleTimeout (s)",
+                    HELP_QUIC_MAX_IDLE_TIMEOUT,
+                    &mut quic_params.max_idle_timeout,
+                    "4–120; default 30",
+                ),
+                (
+                    "keepAlivePeriod",
+                    "keepAlivePeriod (s)",
+                    HELP_QUIC_KEEP_ALIVE,
+                    &mut quic_params.keep_alive_period,
+                    "2–60",
+                ),
+                (
+                    "maxIncomingStreams",
+                    "maxIncomingStreams",
+                    HELP_QUIC_MAX_INCOMING_STREAMS,
+                    &mut quic_params.max_incoming_streams,
+                    "≥ 8; default 1024",
+                ),
             ] {
                 if quic_params_field_applies(key, direction) || value.is_some() {
                     super::field_label(ui, label, help);
@@ -913,13 +946,26 @@ pub(crate) fn show_quic_params_edit(
                 }
             }
             for (key, help, value) in [
-                ("disablePathMTUDiscovery", HELP_QUIC_DISABLE_PMTUD,
-                 &mut quic_params.disable_path_mtu_discovery),
-                ("disableGSO", HELP_QUIC_DISABLE_GSO, &mut quic_params.disable_gso),
-                ("disableChromeParrot", HELP_QUIC_DISABLE_CHROME_PARROT,
-                 &mut quic_params.disable_chrome_parrot),
-                ("disableStatelessReset", HELP_QUIC_DISABLE_STATELESS_RESET,
-                 &mut quic_params.disable_stateless_reset),
+                (
+                    "disablePathMTUDiscovery",
+                    HELP_QUIC_DISABLE_PMTUD,
+                    &mut quic_params.disable_path_mtu_discovery,
+                ),
+                (
+                    "disableGSO",
+                    HELP_QUIC_DISABLE_GSO,
+                    &mut quic_params.disable_gso,
+                ),
+                (
+                    "disableChromeParrot",
+                    HELP_QUIC_DISABLE_CHROME_PARROT,
+                    &mut quic_params.disable_chrome_parrot,
+                ),
+                (
+                    "disableStatelessReset",
+                    HELP_QUIC_DISABLE_STATELESS_RESET,
+                    &mut quic_params.disable_stateless_reset,
+                ),
                 ("debug", HELP_QUIC_DEBUG, &mut quic_params.debug),
             ] {
                 if quic_params_field_applies(key, direction) || value.is_some() {
@@ -959,7 +1005,11 @@ pub(crate) fn show_quic_params_edit(
 /// `Inbound`); on an outbound the action converts it to a `udphop` layer, which needs the
 /// `finalmask.udp` chain and the installed core — the Outbound Stream editor shows that button
 /// right below (stage 7.1). Returns true when the draft changed.
-fn show_legacy_udp_hop(ui: &mut Ui, direction: StreamDirection, quic_params: &mut QuicParamsDraft) -> bool {
+fn show_legacy_udp_hop(
+    ui: &mut Ui,
+    direction: StreamDirection,
+    quic_params: &mut QuicParamsDraft,
+) -> bool {
     let Some(legacy) = quic_params.extras.get(QUIC_PARAMS_LEGACY_UDP_HOP_KEY) else {
         return false;
     };
@@ -1035,7 +1085,12 @@ fn optional_flag_combo(ui: &mut Ui, id: &str, value: &mut Option<bool>) -> bool 
 /// Optional integer as a text field (empty = unset). The typed text lives in a frame-persistent
 /// buffer (Roadmap §2.6 stage 0.2), so a half-typed value such as `-` is not lost; text that
 /// does not parse leaves the model unchanged and is flagged inline. Returns true when changed.
-fn optional_number_field<T>(ui: &mut Ui, buffer_id: egui::Id, value: &mut Option<T>, hint: &str) -> bool
+fn optional_number_field<T>(
+    ui: &mut Ui,
+    buffer_id: egui::Id,
+    value: &mut Option<T>,
+    hint: &str,
+) -> bool
 where
     T: Copy + PartialEq + ToString + std::str::FromStr + Send + Sync + 'static,
 {
@@ -1063,7 +1118,11 @@ where
             changed = true;
         }
         if parsed.is_none() {
-            ui.label(RichText::new("not a valid integer").size(12.0).color(WARNING_COLOR));
+            ui.label(
+                RichText::new("not a valid integer")
+                    .size(12.0)
+                    .color(WARNING_COLOR),
+            );
         }
     });
     store_text_buffer(ui, buffer_id, *value, text);
@@ -1148,6 +1207,62 @@ pub(crate) fn show_finalmask_edit(
     FinalMaskEdit { tcp, udp }
 }
 
+fn show_turn_edit(ui: &mut Ui, layer: &mut FinalMaskLayerDraft) -> bool {
+    let Some(servers) = layer.turn_servers() else {
+        ui.label("Unsupported TURN server structure. Preserved for Raw JSON.");
+        return false;
+    };
+    let mut dirty = false;
+    let mut remove = None;
+    for (i, mut fields) in servers.into_iter().enumerate() {
+        ui.push_id(i, |ui| {
+            ui.label(format!("servers[{i}]"));
+            let mut changed = false;
+            for (field, name) in fields.iter_mut().zip(["server", "username", "password"]) {
+                ui.horizontal(|ui| {
+                    ui.label(name);
+                    changed |= ui
+                        .add(egui::TextEdit::singleline(field).password(name != "server"))
+                        .changed();
+                });
+            }
+            if changed {
+                layer.update_turn_server(i, fields);
+                dirty = true;
+            }
+            if ui.button("Remove TURN server").clicked() {
+                remove = Some(i);
+            }
+        });
+    }
+    if let Some(i) = remove {
+        layer.remove_turn_server(i);
+        dirty = true;
+    }
+    if ui.button("Add TURN server").clicked() {
+        layer.add_turn_server();
+        dirty = true;
+    }
+    dirty
+}
+
+pub(super) fn show_proxy_version(ui: &mut Ui, layer: &mut FinalMaskLayerDraft) -> bool {
+    let original = layer.proxy_version();
+    let mut version = original;
+    ui.horizontal(|ui| {
+        ui.label("version");
+        ui.selectable_value(&mut version, Some(1), "1");
+        ui.selectable_value(&mut version, Some(2), "2 (default)");
+    });
+    if let Some(v) = version
+        && version != original
+    {
+        layer.set_proxy_version(v);
+        return true;
+    }
+    false
+}
+
 /// Editor for one `finalmask.tcp` / `finalmask.udp` layer chain; returns true when the layer
 /// list changed. Only layer types that work on the `direction` side are offered as presets; an
 /// on-disk layer that doesn't is flagged (Save of the chain is refused until it is removed).
@@ -1220,7 +1335,11 @@ fn show_finalmask_layers_edit(
                 );
             }
 
-            if show_finalmask_settings_edit(
+            if layers[idx].is_turn(){
+                dirty |= ui.push_id(("turn",id_suffix,idx),|ui|show_turn_edit(ui,&mut layers[idx])).inner;
+            }else if chain==FinalMaskChain::Tcp && layers[idx].is_proxy_protocol(){
+                dirty |= show_proxy_version(ui,&mut layers[idx]);
+            } else if show_finalmask_settings_edit(
                 ui,
                 direction,
                 chain,
@@ -1260,13 +1379,27 @@ fn show_finalmask_layers_edit(
 }
 
 /// Help for a layer type of `chain` (title, text); `None` for a type the chain does not know.
-fn finalmask_type_help(chain: FinalMaskChain, layer_type: &str) -> Option<(&'static str, HelpText)> {
+fn finalmask_type_help(
+    chain: FinalMaskChain,
+    layer_type: &str,
+) -> Option<(&'static str, HelpText)> {
     let help = match (chain, layer_type.trim().to_ascii_lowercase().as_str()) {
         (FinalMaskChain::Tcp, "fragment") => ("fragment", HELP_TYPE_FRAGMENT),
-        (FinalMaskChain::Tcp, "header-custom") => ("header-custom (tcp)", HELP_TYPE_HEADER_CUSTOM_TCP),
+        (FinalMaskChain::Tcp, "header-custom") => {
+            ("header-custom (tcp)", HELP_TYPE_HEADER_CUSTOM_TCP)
+        }
         (FinalMaskChain::Tcp, "xmc") => ("xmc", HELP_TYPE_XMC),
+        (_, "tsudoku") => (
+            "tsudoku",
+            HelpText::new(
+                "Xray 26.12.31+. Both peers need the same UUID.",
+                "Xray 26.12.31+. Обеим сторонам нужен одинаковый UUID.",
+            ),
+        ),
         (_, "sudoku") => ("sudoku", HELP_TYPE_SUDOKU),
-        (FinalMaskChain::Udp, "header-custom") => ("header-custom (udp)", HELP_TYPE_HEADER_CUSTOM_UDP),
+        (FinalMaskChain::Udp, "header-custom") => {
+            ("header-custom (udp)", HELP_TYPE_HEADER_CUSTOM_UDP)
+        }
         (FinalMaskChain::Udp, "mkcp-legacy") => ("mkcp-legacy", HELP_TYPE_MKCP_LEGACY),
         (FinalMaskChain::Udp, "noise") => ("noise", HELP_TYPE_NOISE),
         (FinalMaskChain::Udp, "salamander") => ("salamander", HELP_TYPE_SALAMANDER),
@@ -1274,6 +1407,20 @@ fn finalmask_type_help(chain: FinalMaskChain, layer_type: &str) -> Option<(&'sta
         (FinalMaskChain::Udp, "xicmp") => ("xicmp", HELP_TYPE_XICMP),
         (FinalMaskChain::Udp, "realm") => ("realm", HELP_TYPE_REALM),
         (FinalMaskChain::Udp, "udphop") => ("udphop", HELP_TYPE_UDPHOP),
+        (FinalMaskChain::Tcp, "proxy-protocol") => (
+            "proxy-protocol",
+            HelpText::new(
+                "PROXY protocol, Xray 26.12.22+. Version 2 by default. Keep the order of TCP masks. This does not change acceptProxyProtocol.",
+                "Протокол PROXY с Xray 26.12.22. По умолчанию версия 2. Сохраняйте порядок TCP-масок. Параметр acceptProxyProtocol остаётся прежним.",
+            ),
+        ),
+        (FinalMaskChain::Udp, "turn") => (
+            "turn",
+            HelpText::new(
+                "TURN relay for outbound UDP since Xray 26.12.22. The default port is 3478.",
+                "Ретранслятор TURN для исходящих UDP-соединений с Xray 26.12.22. Порт по умолчанию 3478.",
+            ),
+        ),
         (_, "filter") => ("filter", HELP_TYPE_FILTER),
         _ => return None,
     };
@@ -1294,11 +1441,29 @@ fn show_finalmask_settings_edit(
 ) -> bool {
     match layer_type.trim().to_ascii_lowercase().as_str() {
         "header-custom" => match chain {
-            FinalMaskChain::Tcp => show_header_custom_tcp_settings_edit(ui, direction, settings, id_suffix, idx),
-            FinalMaskChain::Udp => show_header_custom_udp_settings_edit(ui, direction, settings, id_suffix, idx),
+            FinalMaskChain::Tcp => {
+                show_header_custom_tcp_settings_edit(ui, direction, settings, id_suffix, idx)
+            }
+            FinalMaskChain::Udp => {
+                show_header_custom_udp_settings_edit(ui, direction, settings, id_suffix, idx)
+            }
         },
         "fragment" => show_fragment_mask_settings_edit(ui, direction, settings, id_suffix, idx),
         "salamander" => show_salamander_settings_edit(ui, settings, id_suffix, idx),
+        "tsudoku" => {
+            let Some(mut form) =
+                FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_tsudoku_settings)
+            else {
+                return show_finalmask_raw_json_edit(ui, settings, id_suffix, idx);
+            };
+            ui.horizontal(|ui| {
+                ui.label("password (UUID)");
+                ui.add(egui::TextEdit::singleline(&mut form.draft.password).password(true));
+            });
+            ui.add(egui::Slider::new(&mut form.draft.padding_rate, 0.0..=1.0).text("paddingRate"));
+            ui.checkbox(&mut form.draft.low_entropy, "lowEntropy");
+            form.finish(ui, settings, tsudoku_settings_to_value)
+        }
         "sudoku" => show_sudoku_settings_edit(ui, settings, id_suffix, idx),
         "realm" => show_realm_settings_edit(ui, settings, id_suffix, idx),
         "udphop" => show_udphop_settings_edit(ui, settings, id_suffix, idx),
@@ -1308,7 +1473,9 @@ fn show_finalmask_settings_edit(
         "mkcp-legacy" => show_mkcp_legacy_settings_edit(ui, settings, id_suffix, idx),
         "filter" => show_filter_settings_edit(ui, direction, settings, id_suffix, idx),
         // `xmc` is a `tcp[]` mask; in `udp[]` the layer is an error, shown as it is.
-        "xmc" if chain == FinalMaskChain::Tcp => show_xmc_settings_edit(ui, direction, settings, id_suffix, idx),
+        "xmc" if chain == FinalMaskChain::Tcp => {
+            show_xmc_settings_edit(ui, direction, settings, id_suffix, idx)
+        }
         _ => show_finalmask_raw_json_edit(ui, settings, id_suffix, idx),
     }
 }
@@ -1373,7 +1540,12 @@ impl<D: Clone + PartialEq + Send + Sync + 'static> FinalMaskForm<D> {
 
     /// Writes `settings` only if the user changed the draft this frame and the JSON differs;
     /// stores the draft for the next frame. Returns true when `settings` changed.
-    fn finish(self, ui: &Ui, settings: &mut serde_json::Value, to_value: fn(&D) -> serde_json::Value) -> bool {
+    fn finish(
+        self,
+        ui: &Ui,
+        settings: &mut serde_json::Value,
+        to_value: fn(&D) -> serde_json::Value,
+    ) -> bool {
         let mut changed = false;
         if self.draft != self.before {
             let value = to_value(&self.draft);
@@ -1395,7 +1567,12 @@ impl<D: Clone + PartialEq + Send + Sync + 'static> FinalMaskForm<D> {
 /// (the packet-scripting DSL types), and the safety net when a typed parse fails because the
 /// on-disk shape doesn't match what Feldjäger expects. Text that is not (yet) a JSON object is
 /// kept in the buffer and flagged instead of being reverted on the next frame.
-fn show_finalmask_raw_json_edit(ui: &mut Ui, settings: &mut serde_json::Value, id_suffix: &str, idx: usize) -> bool {
+fn show_finalmask_raw_json_edit(
+    ui: &mut Ui,
+    settings: &mut serde_json::Value,
+    id_suffix: &str,
+    idx: usize,
+) -> bool {
     let mut dirty = false;
     let buffer_id = ui.make_persistent_id(("finalmask_raw", id_suffix, idx));
     let mut settings_text = load_text_buffer(ui, buffer_id, settings, || {
@@ -1421,10 +1598,16 @@ fn show_finalmask_raw_json_edit(ui: &mut Ui, settings: &mut serde_json::Value, i
             }
         }
         Ok(_) => {
-            ui.colored_label(Color32::from_rgb(220, 160, 60), "Not applied: settings must be a JSON object");
+            ui.colored_label(
+                Color32::from_rgb(220, 160, 60),
+                "Not applied: settings must be a JSON object",
+            );
         }
         Err(error) => {
-            ui.colored_label(Color32::from_rgb(220, 160, 60), format!("Not applied: {error}"));
+            ui.colored_label(
+                Color32::from_rgb(220, 160, 60),
+                format!("Not applied: {error}"),
+            );
         }
     }
     store_text_buffer(ui, buffer_id, settings.clone(), settings_text);
@@ -1456,30 +1639,50 @@ fn show_fragment_mask_settings_edit(
     id_suffix: &str,
     idx: usize,
 ) -> bool {
-    let Some(mut form) = FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_fragment_mask_settings) else {
+    let Some(mut form) =
+        FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_fragment_mask_settings)
+    else {
         return show_finalmask_raw_json_edit(ui, settings, id_suffix, idx);
     };
     let draft = &mut form.draft;
     ui.push_id(("finalmask_fragment", id_suffix, idx), |ui| {
-        egui::Grid::new("grid").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-            super::field_label(ui, "packets", HELP_FRAGMENT_PACKETS);
-            ui.horizontal(|ui| {
-                fragment_packets_combo(ui, &mut draft.packets);
-                if !matches!(draft.packets_mode(), Some(FragmentPackets::All | FragmentPackets::TlsHello)) {
-                    ui.add(egui::TextEdit::singleline(&mut draft.packets).hint_text("FROM-TO, e.g. 1-3").desired_width(100.0));
-                }
+        egui::Grid::new("grid")
+            .num_columns(2)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                super::field_label(ui, "packets", HELP_FRAGMENT_PACKETS);
+                ui.horizontal(|ui| {
+                    fragment_packets_combo(ui, &mut draft.packets);
+                    if !matches!(
+                        draft.packets_mode(),
+                        Some(FragmentPackets::All | FragmentPackets::TlsHello)
+                    ) {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut draft.packets)
+                                .hint_text("FROM-TO, e.g. 1-3")
+                                .desired_width(100.0),
+                        );
+                    }
+                });
+                ui.end_row();
+                super::field_label(ui, "length", HELP_FRAGMENT_LENGTHS);
+                ui.add(
+                    egui::TextEdit::singleline(&mut draft.length.text)
+                        .hint_text("bytes: N or MIN-MAX"),
+                );
+                ui.end_row();
+                super::field_label(ui, "delay", HELP_FRAGMENT_DELAYS);
+                ui.add(
+                    egui::TextEdit::singleline(&mut draft.delay.text).hint_text("ms: N or MIN-MAX"),
+                );
+                ui.end_row();
+                super::field_label(ui, "maxSplit", HELP_FRAGMENT_MAX_SPLIT);
+                ui.add(
+                    egui::TextEdit::singleline(&mut draft.max_split.text)
+                        .hint_text("empty = no limit"),
+                );
+                ui.end_row();
             });
-            ui.end_row();
-            super::field_label(ui, "length", HELP_FRAGMENT_LENGTHS);
-            ui.add(egui::TextEdit::singleline(&mut draft.length.text).hint_text("bytes: N or MIN-MAX"));
-            ui.end_row();
-            super::field_label(ui, "delay", HELP_FRAGMENT_DELAYS);
-            ui.add(egui::TextEdit::singleline(&mut draft.delay.text).hint_text("ms: N or MIN-MAX"));
-            ui.end_row();
-            super::field_label(ui, "maxSplit", HELP_FRAGMENT_MAX_SPLIT);
-            ui.add(egui::TextEdit::singleline(&mut draft.max_split.text).hint_text("empty = no limit"));
-            ui.end_row();
-        });
         ui.horizontal(|ui| {
             super::help_button(ui, "lengths", HELP_FRAGMENT_LENGTHS);
             finalmask_range_list_row(ui, "lengths (one per line)", &mut draft.lengths, "lengths");
@@ -1505,24 +1708,37 @@ fn fragment_packets_combo(ui: &mut Ui, packets: &mut String) {
         Some(FragmentPackets::TlsHello) => packets.clone(),
         _ => "range".to_owned(),
     };
-    egui::ComboBox::from_id_salt("packets").selected_text(selected).show_ui(ui, |ui| {
-        if ui.selectable_label(mode == Some(FragmentPackets::All), "(every write)").clicked() {
-            packets.clear();
-        }
-        if ui.selectable_label(mode == Some(FragmentPackets::TlsHello), FRAGMENT_PACKETS_TLSHELLO).clicked()
-            && mode != Some(FragmentPackets::TlsHello)
-        {
-            *packets = FRAGMENT_PACKETS_TLSHELLO.to_owned();
-        }
-        let is_range = !matches!(mode, Some(FragmentPackets::All | FragmentPackets::TlsHello));
-        if ui.selectable_label(is_range, "range").clicked() && !is_range {
-            *packets = "1-3".to_owned();
-        }
-    });
+    egui::ComboBox::from_id_salt("packets")
+        .selected_text(selected)
+        .show_ui(ui, |ui| {
+            if ui
+                .selectable_label(mode == Some(FragmentPackets::All), "(every write)")
+                .clicked()
+            {
+                packets.clear();
+            }
+            if ui
+                .selectable_label(
+                    mode == Some(FragmentPackets::TlsHello),
+                    FRAGMENT_PACKETS_TLSHELLO,
+                )
+                .clicked()
+                && mode != Some(FragmentPackets::TlsHello)
+            {
+                *packets = FRAGMENT_PACKETS_TLSHELLO.to_owned();
+            }
+            let is_range = !matches!(mode, Some(FragmentPackets::All | FragmentPackets::TlsHello));
+            if ui.selectable_label(is_range, "range").clicked() && !is_range {
+                *packets = "1-3".to_owned();
+            }
+        });
 }
 
 /// What the layer does on this side, plus the fields it will not read (`fragment/conn.go`).
-fn fragment_notes(draft: &FragmentMaskSettings, direction: StreamDirection) -> Vec<(String, Color32)> {
+fn fragment_notes(
+    draft: &FragmentMaskSettings,
+    direction: StreamDirection,
+) -> Vec<(String, Color32)> {
     let side = direction.as_str();
     let mut notes = Vec::new();
     match draft.packets_mode() {
@@ -1554,16 +1770,29 @@ fn fragment_notes(draft: &FragmentMaskSettings, direction: StreamDirection) -> V
         None => {}
     }
     if !draft.lengths.is_empty() && !draft.length.text.trim().is_empty() {
-        notes.push(("length is not used while lengths is set — kept as it is.".to_owned(), WARNING_COLOR));
+        notes.push((
+            "length is not used while lengths is set — kept as it is.".to_owned(),
+            WARNING_COLOR,
+        ));
     }
     if !draft.delays.is_empty() && !draft.delay.text.trim().is_empty() {
-        notes.push(("delay is not used while delays is set — kept as it is.".to_owned(), WARNING_COLOR));
+        notes.push((
+            "delay is not used while delays is set — kept as it is.".to_owned(),
+            WARNING_COLOR,
+        ));
     }
     notes
 }
 
-fn show_salamander_settings_edit(ui: &mut Ui, settings: &mut serde_json::Value, id_suffix: &str, idx: usize) -> bool {
-    let Some(mut form) = FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_salamander_settings) else {
+fn show_salamander_settings_edit(
+    ui: &mut Ui,
+    settings: &mut serde_json::Value,
+    id_suffix: &str,
+    idx: usize,
+) -> bool {
+    let Some(mut form) =
+        FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_salamander_settings)
+    else {
         return show_finalmask_raw_json_edit(ui, settings, id_suffix, idx);
     };
     let draft = &mut form.draft;
@@ -1601,40 +1830,58 @@ fn show_salamander_settings_edit(ui: &mut Ui, settings: &mut serde_json::Value, 
 
 /// `sudoku` form (Roadmap §2.6 stage 2.5): `ascii` as a layout picker, custom tables checked as
 /// the core reads them (only in the entropy layout), padding with the values the core uses.
-fn show_sudoku_settings_edit(ui: &mut Ui, settings: &mut serde_json::Value, id_suffix: &str, idx: usize) -> bool {
-    let Some(mut form) = FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_sudoku_settings) else {
+fn show_sudoku_settings_edit(
+    ui: &mut Ui,
+    settings: &mut serde_json::Value,
+    id_suffix: &str,
+    idx: usize,
+) -> bool {
+    let Some(mut form) = FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_sudoku_settings)
+    else {
         return show_finalmask_raw_json_edit(ui, settings, id_suffix, idx);
     };
     let draft = &mut form.draft;
     ui.push_id(("finalmask_sudoku", id_suffix, idx), |ui| {
         let ascii = draft.prefers_ascii() == Some(true);
-        egui::Grid::new("grid").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-            super::field_label(ui, "password", HELP_SUDOKU_PASSWORD);
-            ui.text_edit_singleline(&mut draft.password);
-            ui.end_row();
-            super::field_label(ui, "ascii", HELP_SUDOKU_ASCII);
-            sudoku_ascii_combo(ui, &mut draft.ascii);
-            ui.end_row();
-            super::field_label(ui, "customTable", HELP_SUDOKU_CUSTOM_TABLE);
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut draft.custom_table).hint_text("xpxvvpvv").desired_width(100.0));
-                if let Err(error) = validate_sudoku_custom_table(&draft.custom_table)
-                    && !ascii
-                {
-                    ui.colored_label(WARNING_COLOR, error);
-                }
+        egui::Grid::new("grid")
+            .num_columns(2)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                super::field_label(ui, "password", HELP_SUDOKU_PASSWORD);
+                ui.text_edit_singleline(&mut draft.password);
+                ui.end_row();
+                super::field_label(ui, "ascii", HELP_SUDOKU_ASCII);
+                sudoku_ascii_combo(ui, &mut draft.ascii);
+                ui.end_row();
+                super::field_label(ui, "customTable", HELP_SUDOKU_CUSTOM_TABLE);
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut draft.custom_table)
+                            .hint_text("xpxvvpvv")
+                            .desired_width(100.0),
+                    );
+                    if let Err(error) = validate_sudoku_custom_table(&draft.custom_table)
+                        && !ascii
+                    {
+                        ui.colored_label(WARNING_COLOR, error);
+                    }
+                });
+                ui.end_row();
+                super::field_label(ui, "paddingMin", HELP_SUDOKU_PADDING);
+                optional_u32_field(ui, &mut draft.padding_min);
+                ui.end_row();
+                super::field_label(ui, "paddingMax", HELP_SUDOKU_PADDING);
+                optional_u32_field(ui, &mut draft.padding_max);
+                ui.end_row();
             });
-            ui.end_row();
-            super::field_label(ui, "paddingMin", HELP_SUDOKU_PADDING);
-            optional_u32_field(ui, &mut draft.padding_min);
-            ui.end_row();
-            super::field_label(ui, "paddingMax", HELP_SUDOKU_PADDING);
-            optional_u32_field(ui, &mut draft.padding_max);
-            ui.end_row();
-        });
         ui.horizontal(|ui| {
             super::help_button(ui, "customTables", HELP_SUDOKU_CUSTOM_TABLE);
-            persistent_multiline_list_row(ui, "customTables (one per line)", &mut draft.custom_tables, "custom_tables");
+            persistent_multiline_list_row(
+                ui,
+                "customTables (one per line)",
+                &mut draft.custom_tables,
+                "custom_tables",
+            );
         });
         for (note, color) in sudoku_notes(draft) {
             ui.label(RichText::new(note).size(11.0).color(color));
@@ -1646,17 +1893,23 @@ fn show_sudoku_settings_edit(ui: &mut Ui, settings: &mut serde_json::Value, id_s
 /// `ascii` picker: "(entropy)" + the core's layouts; a value from disk that is not one of them
 /// verbatim (`prefer_ascii`, `ASCII`) is shown as it is until another one is picked.
 fn sudoku_ascii_combo(ui: &mut Ui, ascii: &mut String) {
-    let selected = if ascii.is_empty() { "(entropy)".to_owned() } else { ascii.clone() };
-    egui::ComboBox::from_id_salt("ascii").selected_text(selected).show_ui(ui, |ui| {
-        if ui.selectable_label(ascii.is_empty(), "(entropy)").clicked() {
-            ascii.clear();
-        }
-        for &preset in SUDOKU_ASCII_MODES {
-            if ui.selectable_label(ascii == preset, preset).clicked() {
-                *ascii = preset.to_owned();
+    let selected = if ascii.is_empty() {
+        "(entropy)".to_owned()
+    } else {
+        ascii.clone()
+    };
+    egui::ComboBox::from_id_salt("ascii")
+        .selected_text(selected)
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(ascii.is_empty(), "(entropy)").clicked() {
+                ascii.clear();
             }
-        }
-    });
+            for &preset in SUDOKU_ASCII_MODES {
+                if ui.selectable_label(ascii == preset, preset).clicked() {
+                    *ascii = preset.to_owned();
+                }
+            }
+        });
 }
 
 /// The fields the core does not read as written: custom tables in the ASCII layout, a
@@ -1664,14 +1917,26 @@ fn sudoku_ascii_combo(ui: &mut Ui, ascii: &mut String) {
 fn sudoku_notes(draft: &SudokuSettings) -> Vec<(String, Color32)> {
     let mut notes = Vec::new();
     let has_table = !draft.custom_table.trim().is_empty();
-    let has_tables = draft.custom_tables.iter().any(|table| !table.trim().is_empty());
+    let has_tables = draft
+        .custom_tables
+        .iter()
+        .any(|table| !table.trim().is_empty());
     if draft.prefers_ascii() == Some(true) && (has_table || has_tables) {
-        notes.push(("The ascii layout uses no custom table — kept as it is.".to_owned(), WARNING_COLOR));
+        notes.push((
+            "The ascii layout uses no custom table — kept as it is.".to_owned(),
+            WARNING_COLOR,
+        ));
     } else if has_table && !draft.custom_tables.is_empty() {
-        notes.push(("customTable is not used while customTables is set — kept as it is.".to_owned(), WARNING_COLOR));
+        notes.push((
+            "customTable is not used while customTables is set — kept as it is.".to_owned(),
+            WARNING_COLOR,
+        ));
     }
     let (min, max) = draft.effective_padding();
-    let written = (draft.padding_min.unwrap_or(0), draft.padding_max.unwrap_or(0));
+    let written = (
+        draft.padding_min.unwrap_or(0),
+        draft.padding_max.unwrap_or(0),
+    );
     if written != (min, max) {
         notes.push((
             format!("Padding is used as {min}–{max}% (at most {SUDOKU_MAX_PADDING}, paddingMax not below paddingMin)."),
@@ -1684,41 +1949,68 @@ fn sudoku_notes(draft: &SudokuSettings) -> Vec<(String, Color32)> {
 /// `realm` form (Roadmap §2.6 stage 1.2): `url` as text and as fields, `stunServers`, `ipMode`,
 /// typed `portMapping`, `tlsConfig` as a JSON object. The core's `Build()` checks are shown under
 /// the layer.
-fn show_realm_settings_edit(ui: &mut Ui, settings: &mut serde_json::Value, id_suffix: &str, idx: usize) -> bool {
-    let Some(mut form) = FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_realm_settings) else {
+fn show_realm_settings_edit(
+    ui: &mut Ui,
+    settings: &mut serde_json::Value,
+    id_suffix: &str,
+    idx: usize,
+) -> bool {
+    let Some(mut form) = FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_realm_settings)
+    else {
         return show_finalmask_raw_json_edit(ui, settings, id_suffix, idx);
     };
     let draft = &mut form.draft;
     ui.push_id(("finalmask_realm", id_suffix, idx), |ui| {
-        egui::Grid::new("grid").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-            super::field_label(ui, "url", HELP_REALM_URL);
-            ui.add(
-                egui::TextEdit::singleline(&mut draft.url)
-                    .desired_width(320.0)
-                    .hint_text("realm://TOKEN@realm.example.com/ID"),
-            );
-            ui.end_row();
-        });
+        egui::Grid::new("grid")
+            .num_columns(2)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                super::field_label(ui, "url", HELP_REALM_URL);
+                ui.add(
+                    egui::TextEdit::singleline(&mut draft.url)
+                        .desired_width(320.0)
+                        .hint_text("realm://TOKEN@realm.example.com/ID"),
+                );
+                ui.end_row();
+            });
         realm_url_fields_edit(ui, &mut draft.url);
 
         ui.horizontal(|ui| {
             super::help_button(ui, "stunServers", HELP_REALM_STUN);
-            persistent_multiline_list_row(ui, "stunServers (one host:port per line)", &mut draft.stun_servers, "stun_servers");
+            persistent_multiline_list_row(
+                ui,
+                "stunServers (one host:port per line)",
+                &mut draft.stun_servers,
+                "stun_servers",
+            );
         });
-        egui::Grid::new("options").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-            super::field_label(ui, "ipMode", HELP_REALM_IP_MODE);
-            ui.horizontal(|ui| {
-                super::optional_string_combo(ui, "realm_ip_mode", &mut draft.ip_mode, REALM_IP_MODES);
-                if !realm_ip_mode_is_known(&draft.ip_mode) {
-                    ui.colored_label(WARNING_COLOR, "unknown — Xray-core uses dual");
-                }
+        egui::Grid::new("options")
+            .num_columns(2)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                super::field_label(ui, "ipMode", HELP_REALM_IP_MODE);
+                ui.horizontal(|ui| {
+                    super::optional_string_combo(
+                        ui,
+                        "realm_ip_mode",
+                        &mut draft.ip_mode,
+                        REALM_IP_MODES,
+                    );
+                    if !realm_ip_mode_is_known(&draft.ip_mode) {
+                        ui.colored_label(WARNING_COLOR, "unknown — Xray-core uses dual");
+                    }
+                });
+                ui.end_row();
             });
-            ui.end_row();
-        });
         realm_port_mapping_edit(ui, &mut draft.port_mapping);
         ui.horizontal(|ui| {
             super::help_button(ui, "tlsConfig", HELP_REALM_TLS);
-            optional_json_object_edit(ui, "tlsConfig (client TLS to the realm server)", &mut draft.tls_config, "tls_config");
+            optional_json_object_edit(
+                ui,
+                "tlsConfig (client TLS to the realm server)",
+                &mut draft.tls_config,
+                "tls_config",
+            );
         });
     });
     form.finish(ui, settings, realm_settings_to_value)
@@ -1728,44 +2020,61 @@ fn show_realm_settings_edit(ui: &mut Ui, settings: &mut serde_json::Value, id_su
 /// that doesn't parse is reported instead, and is edited as text. Host and port inputs drop the
 /// characters that would make the composed URL unparsable.
 fn realm_url_fields_edit(ui: &mut Ui, url_text: &mut String) {
-    let parsed = if url_text.is_empty() { Ok(RealmUrl::default()) } else { parse_realm_url(url_text) };
+    let parsed = if url_text.is_empty() {
+        Ok(RealmUrl::default())
+    } else {
+        parse_realm_url(url_text)
+    };
     let mut url = match parsed {
         Ok(url) => url,
         Err(error) => {
-            ui.colored_label(WARNING_COLOR, format!("url: {error} — fix the URL text to edit it by fields"));
+            ui.colored_label(
+                WARNING_COLOR,
+                format!("url: {error} — fix the URL text to edit it by fields"),
+            );
             return;
         }
     };
     let mut changed = false;
     ui.indent("realm_url_fields", |ui| {
-        egui::Grid::new("realm_url_grid").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-            ui.label("scheme");
-            ui.horizontal(|ui| {
-                for (scheme, text) in [(RealmScheme::Https, "realm (HTTPS)"), (RealmScheme::Http, "realm+http (HTTP)")] {
-                    changed |= ui.radio_value(&mut url.scheme, scheme, text).changed();
+        egui::Grid::new("realm_url_grid")
+            .num_columns(2)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                ui.label("scheme");
+                ui.horizontal(|ui| {
+                    for (scheme, text) in [
+                        (RealmScheme::Https, "realm (HTTPS)"),
+                        (RealmScheme::Http, "realm+http (HTTP)"),
+                    ] {
+                        changed |= ui.radio_value(&mut url.scheme, scheme, text).changed();
+                    }
+                });
+                ui.end_row();
+                ui.label("token");
+                changed |= ui.text_edit_singleline(&mut url.token).changed();
+                ui.end_row();
+                ui.label("host");
+                if ui.text_edit_singleline(&mut url.host).changed() {
+                    url.host
+                        .retain(|c| !c.is_whitespace() && !c.is_control() && !"/?#@[]".contains(c));
+                    changed = true;
                 }
+                ui.end_row();
+                ui.label("port");
+                let default_port = url.scheme.default_port().to_string();
+                if ui
+                    .add(egui::TextEdit::singleline(&mut url.port).hint_text(default_port))
+                    .changed()
+                {
+                    url.port.retain(|c| c.is_ascii_digit());
+                    changed = true;
+                }
+                ui.end_row();
+                ui.label("id");
+                changed |= ui.text_edit_singleline(&mut url.id).changed();
+                ui.end_row();
             });
-            ui.end_row();
-            ui.label("token");
-            changed |= ui.text_edit_singleline(&mut url.token).changed();
-            ui.end_row();
-            ui.label("host");
-            if ui.text_edit_singleline(&mut url.host).changed() {
-                url.host.retain(|c| !c.is_whitespace() && !c.is_control() && !"/?#@[]".contains(c));
-                changed = true;
-            }
-            ui.end_row();
-            ui.label("port");
-            let default_port = url.scheme.default_port().to_string();
-            if ui.add(egui::TextEdit::singleline(&mut url.port).hint_text(default_port)).changed() {
-                url.port.retain(|c| c.is_ascii_digit());
-                changed = true;
-            }
-            ui.end_row();
-            ui.label("id");
-            changed |= ui.text_edit_singleline(&mut url.id).changed();
-            ui.end_row();
-        });
     });
     if changed {
         *url_text = url.to_url_text();
@@ -1775,10 +2084,15 @@ fn realm_url_fields_edit(ui: &mut Ui, url_text: &mut String) {
 /// `portMapping`: the checkbox drives `enabled`; unticking a mapping that has nothing else set
 /// removes the key.
 fn realm_port_mapping_edit(ui: &mut Ui, port_mapping: &mut Option<RealmPortMapping>) {
-    let mut enabled = port_mapping.as_ref().is_some_and(RealmPortMapping::is_enabled);
+    let mut enabled = port_mapping
+        .as_ref()
+        .is_some_and(RealmPortMapping::is_enabled);
     ui.horizontal(|ui| {
         super::help_button(ui, "portMapping", HELP_REALM_PORT_MAPPING);
-        if ui.checkbox(&mut enabled, "portMapping (UPnP / NAT-PMP)").changed() {
+        if ui
+            .checkbox(&mut enabled, "portMapping (UPnP / NAT-PMP)")
+            .changed()
+        {
             let mapping = port_mapping.get_or_insert_with(RealmPortMapping::default);
             if enabled || !mapping.is_bare() {
                 mapping.enabled = Some(enabled);
@@ -1789,21 +2103,29 @@ fn realm_port_mapping_edit(ui: &mut Ui, port_mapping: &mut Option<RealmPortMappi
     });
     if let Some(mapping) = port_mapping {
         ui.indent("realm_port_mapping", |ui| {
-            egui::Grid::new("realm_port_mapping_grid").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-                ui.label("timeout (s)");
-                optional_i64_field(ui, &mut mapping.timeout, "10");
-                ui.end_row();
-                ui.label("lifetime (s)");
-                optional_i64_field(ui, &mut mapping.lifetime, "600");
-                ui.end_row();
-            });
+            egui::Grid::new("realm_port_mapping_grid")
+                .num_columns(2)
+                .spacing([12.0, 4.0])
+                .show(ui, |ui| {
+                    ui.label("timeout (s)");
+                    optional_i64_field(ui, &mut mapping.timeout, "10");
+                    ui.end_row();
+                    ui.label("lifetime (s)");
+                    optional_i64_field(ui, &mut mapping.lifetime, "600");
+                    ui.end_row();
+                });
         });
     }
 }
 
 /// An optional nested JSON object (`realm.tlsConfig`): a checkbox adds / removes the key, the
 /// text keeps what is being typed until it is a JSON object.
-fn optional_json_object_edit(ui: &mut Ui, label: &str, value: &mut Option<serde_json::Value>, id: &str) {
+fn optional_json_object_edit(
+    ui: &mut Ui,
+    label: &str,
+    value: &mut Option<serde_json::Value>,
+    id: &str,
+) {
     ui.vertical(|ui| {
         let mut present = value.is_some();
         if ui.checkbox(&mut present, label).changed() {
@@ -1837,37 +2159,66 @@ fn optional_json_object_edit(ui: &mut Ui, label: &str, value: &mut Option<serde_
 /// `udphop` form (Roadmap §2.6 stage 1.1): `mode` as checkboxes, `interval` / `remotePorts` /
 /// `remoteIPs`, and an explicit removal of the legacy `sockopt` (kept verbatim otherwise). The
 /// core's `Build()` checks are shown under the layer.
-fn show_udphop_settings_edit(ui: &mut Ui, settings: &mut serde_json::Value, id_suffix: &str, idx: usize) -> bool {
-    let Some(mut form) = FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_udphop_settings) else {
+fn show_udphop_settings_edit(
+    ui: &mut Ui,
+    settings: &mut serde_json::Value,
+    id_suffix: &str,
+    idx: usize,
+) -> bool {
+    let Some(mut form) = FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_udphop_settings)
+    else {
         return show_finalmask_raw_json_edit(ui, settings, id_suffix, idx);
     };
     let draft = &mut form.draft;
     ui.push_id(("finalmask_udphop", id_suffix, idx), |ui| {
         let mut modes = lenient_udphop_modes(&draft.mode);
-        egui::Grid::new("grid").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-            super::field_label(ui, "mode", HELP_UDPHOP_MODE);
-            ui.horizontal(|ui| {
-                let mut toggled = ui.checkbox(&mut modes.interval_local, "intervalLocal").changed();
-                toggled |= ui.checkbox(&mut modes.interval_remote, "intervalRemote").changed();
-                toggled |= ui.checkbox(&mut modes.per_conn_remote, "perConnRemote").changed();
-                if toggled {
-                    draft.mode = modes.to_mode_text();
-                }
+        egui::Grid::new("grid")
+            .num_columns(2)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                super::field_label(ui, "mode", HELP_UDPHOP_MODE);
+                ui.horizontal(|ui| {
+                    let mut toggled = ui
+                        .checkbox(&mut modes.interval_local, "intervalLocal")
+                        .changed();
+                    toggled |= ui
+                        .checkbox(&mut modes.interval_remote, "intervalRemote")
+                        .changed();
+                    toggled |= ui
+                        .checkbox(&mut modes.per_conn_remote, "perConnRemote")
+                        .changed();
+                    if toggled {
+                        draft.mode = modes.to_mode_text();
+                    }
+                });
+                ui.end_row();
+                super::field_label(ui, "interval", HELP_UDPHOP_INTERVAL);
+                ui.add(
+                    egui::TextEdit::singleline(&mut draft.interval.text)
+                        .hint_text("30 · N or FROM-TO, ≥ 5"),
+                );
+                ui.end_row();
+                super::field_label(ui, "remotePorts", HELP_UDPHOP_REMOTE_PORTS);
+                ui.add(
+                    egui::TextEdit::singleline(&mut draft.remote_ports.text)
+                        .hint_text("20000-50000"),
+                );
+                ui.end_row();
             });
-            ui.end_row();
-            super::field_label(ui, "interval", HELP_UDPHOP_INTERVAL);
-            ui.add(egui::TextEdit::singleline(&mut draft.interval.text).hint_text("30 · N or FROM-TO, ≥ 5"));
-            ui.end_row();
-            super::field_label(ui, "remotePorts", HELP_UDPHOP_REMOTE_PORTS);
-            ui.add(egui::TextEdit::singleline(&mut draft.remote_ports.text).hint_text("20000-50000"));
-            ui.end_row();
-        });
         ui.horizontal(|ui| {
             super::help_button(ui, "remoteIPs", HELP_UDPHOP_REMOTE_IPS);
-            persistent_multiline_list_row(ui, "remoteIPs (one per line)", &mut draft.remote_ips, "remote_ips");
+            persistent_multiline_list_row(
+                ui,
+                "remoteIPs (one per line)",
+                &mut draft.remote_ips,
+                "remote_ips",
+            );
         });
 
-        if modes.picks_remote() && draft.remote_ports.text.trim().is_empty() && draft.remote_ips.is_empty() {
+        if modes.picks_remote()
+            && draft.remote_ports.text.trim().is_empty()
+            && draft.remote_ips.is_empty()
+        {
             ui.label(
                 RichText::new(
                     "intervalRemote / perConnRemote pick from remoteIPs / remotePorts — with both \
@@ -1905,17 +2256,35 @@ fn lenient_udphop_modes(text: &str) -> UdpHopModes {
         })
 }
 
-fn show_noise_mask_settings_edit(ui: &mut Ui, settings: &mut serde_json::Value, id_suffix: &str, idx: usize) -> bool {
-    let Some(mut form) = FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_noise_mask_settings) else {
+fn show_noise_mask_settings_edit(
+    ui: &mut Ui,
+    settings: &mut serde_json::Value,
+    id_suffix: &str,
+    idx: usize,
+) -> bool {
+    let Some(mut form) =
+        FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_noise_mask_settings)
+    else {
         return show_finalmask_raw_json_edit(ui, settings, id_suffix, idx);
     };
     let draft = &mut form.draft;
     ui.push_id(("finalmask_noise", id_suffix, idx), |ui| {
         ui.horizontal(|ui| {
             super::field_label(ui, "reset", HELP_NOISE_RESET);
-            ui.add(egui::TextEdit::singleline(&mut draft.reset.text).hint_text("s: empty = once per address"));
+            ui.add(
+                egui::TextEdit::singleline(&mut draft.reset.text)
+                    .hint_text("s: empty = once per address"),
+            );
         });
-        super::optional_text_row(ui, "script", HELP_NOISE_SCRIPT, &mut draft.script, "/usr/local/etc/xray/noise.lua", 320.0, "noise_script");
+        super::optional_text_row(
+            ui,
+            "script",
+            HELP_NOISE_SCRIPT,
+            &mut draft.script,
+            "/usr/local/etc/xray/noise.lua",
+            320.0,
+            "noise_script",
+        );
         if let Some(note) = noise_script_note(draft.script.as_deref(), draft.noise.is_empty()) {
             ui.label(RichText::new(note).size(11.0).color(HINT_COLOR));
         }
@@ -1958,30 +2327,43 @@ fn noise_script_note(script: Option<&str>, noise_empty: bool) -> Option<String> 
         note.push_str(" · the file must end in .lua");
     }
     if !script.starts_with('/') {
-        note.push_str(" · a relative path is resolved against XRAY_LOCATION_CONFDIR / the working directory");
+        note.push_str(
+            " · a relative path is resolved against XRAY_LOCATION_CONFDIR / the working directory",
+        );
     }
     Some(note)
 }
 
 fn noise_item_edit(ui: &mut Ui, item: &mut NoiseMaskItem) {
-    egui::Grid::new("grid").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-        super::field_label(ui, "packet", HELP_NOISE_PACKET);
-        ui.vertical(|ui| {
-            packet_kind_combo(ui, NOISE_PACKET_KINDS, &mut item.kind, &mut item.packet);
-            packet_text_edit(ui, &item.kind, &mut item.packet);
+    egui::Grid::new("grid")
+        .num_columns(2)
+        .spacing([12.0, 4.0])
+        .show(ui, |ui| {
+            super::field_label(ui, "packet", HELP_NOISE_PACKET);
+            ui.vertical(|ui| {
+                packet_kind_combo(ui, NOISE_PACKET_KINDS, &mut item.kind, &mut item.packet);
+                packet_text_edit(ui, &item.kind, &mut item.packet);
+            });
+            ui.end_row();
+            super::field_label(ui, "rand", HELP_NOISE_RAND);
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut item.rand.text)
+                        .hint_text("bytes: N or MIN-MAX")
+                        .desired_width(110.0),
+                );
+                ui.label("randRange");
+                ui.add(
+                    egui::TextEdit::singleline(&mut item.rand_range.text)
+                        .hint_text("0-255")
+                        .desired_width(80.0),
+                );
+            });
+            ui.end_row();
+            super::field_label(ui, "delay", HELP_NOISE_DELAY);
+            ui.add(egui::TextEdit::singleline(&mut item.delay.text).hint_text("ms: N or MIN-MAX"));
+            ui.end_row();
         });
-        ui.end_row();
-        super::field_label(ui, "rand", HELP_NOISE_RAND);
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut item.rand.text).hint_text("bytes: N or MIN-MAX").desired_width(110.0));
-            ui.label("randRange");
-            ui.add(egui::TextEdit::singleline(&mut item.rand_range.text).hint_text("0-255").desired_width(80.0));
-        });
-        ui.end_row();
-        super::field_label(ui, "delay", HELP_NOISE_DELAY);
-        ui.add(egui::TextEdit::singleline(&mut item.delay.text).hint_text("ms: N or MIN-MAX"));
-        ui.end_row();
-    });
 }
 
 /// What the item sends (`noise/conn.go` `buildPacket`); `None` when it sets both `packet` and
@@ -1992,8 +2374,13 @@ fn noise_item_note(item: &NoiseMaskItem) -> Option<String> {
         range => range,
     };
     let mut note = match item.payload()? {
-        NoiseItemPayload::Exp => "Sends the bytes the expression builds, fresh for every datagram".to_owned(),
-        NoiseItemPayload::Rand => format!("Sends {} random bytes, values {range}", item.rand.text.trim()),
+        NoiseItemPayload::Exp => {
+            "Sends the bytes the expression builds, fresh for every datagram".to_owned()
+        }
+        NoiseItemPayload::Rand => format!(
+            "Sends {} random bytes, values {range}",
+            item.rand.text.trim()
+        ),
         NoiseItemPayload::Packet => "Sends these bytes".to_owned(),
         NoiseItemPayload::Empty => "Sends an empty datagram (no packet, no rand)".to_owned(),
     };
@@ -2022,7 +2409,8 @@ fn show_xdns_settings_edit(
     if xdns_has_legacy_fields(settings) {
         return show_legacy_xdns_edit(ui, direction, settings, id_suffix, idx);
     }
-    let Some(mut form) = FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_xdns_settings) else {
+    let Some(mut form) = FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_xdns_settings)
+    else {
         return show_finalmask_raw_json_edit(ui, settings, id_suffix, idx);
     };
     let draft = &mut form.draft;
@@ -2130,13 +2518,21 @@ fn show_xdns_settings_edit(
 /// `quicConfig` unused unless `tlsConfig.alpn` is exactly h3. Errors come from validation.
 fn xdns_resolver_note(resolver: &XdnsResolver) -> Option<&'static str> {
     let doh = resolver.addrs.iter().any(|addr| xdns_addr_is_doh(addr));
-    let has_doh_keys = resolver.worker.is_some() || resolver.tls_config.is_some() || resolver.quic_config.is_some();
+    let has_doh_keys = resolver.worker.is_some()
+        || resolver.tls_config.is_some()
+        || resolver.quic_config.is_some();
     if !doh {
-        return has_doh_keys.then_some("worker / tlsConfig / quicConfig apply only to https:// (DoH) addresses.");
+        return has_doh_keys
+            .then_some("worker / tlsConfig / quicConfig apply only to https:// (DoH) addresses.");
     }
-    let h3 = resolver.tls_config.as_ref().is_some_and(xdns_tls_config_is_h3);
+    let h3 = resolver
+        .tls_config
+        .as_ref()
+        .is_some_and(xdns_tls_config_is_h3);
     match (resolver.quic_config.is_some(), h3) {
-        (true, false) => Some("quicConfig is used only when tlsConfig.alpn is exactly [\"h3\"] (DoH over QUIC)."),
+        (true, false) => {
+            Some("quicConfig is used only when tlsConfig.alpn is exactly [\"h3\"] (DoH over QUIC).")
+        }
         (_, true) => Some("DoH over h3 (QUIC); without alpn [\"h3\"] DoH goes over h2 / HTTP/1.1."),
         (false, false) => None,
     }
@@ -2148,7 +2544,9 @@ fn xdns_resolver_note(resolver: &XdnsResolver) -> Option<&'static str> {
 fn xdns_types_edit(ui: &mut Ui, direction: StreamDirection, types: &mut Vec<i64>) {
     ui.horizontal(|ui| {
         for &(code, name) in XDNS_RECORD_TYPES {
-            let mut on = types.iter().any(|kind| xdns_record_type_name(*kind) == Some(name));
+            let mut on = types
+                .iter()
+                .any(|kind| xdns_record_type_name(*kind) == Some(name));
             if ui.checkbox(&mut on, name).changed() {
                 if on {
                     types.push(code);
@@ -2198,7 +2596,9 @@ fn show_legacy_xdns_edit(
     match migrate_legacy_xdns_settings(settings) {
         Ok(migrated) => {
             let hover = match direction {
-                StreamDirection::Inbound => "Converts to domains[].names; review the result before Save.",
+                StreamDirection::Inbound => {
+                    "Converts to domains[].names; review the result before Save."
+                }
                 StreamDirection::Outbound => {
                     "Converts to domains[].names and resolvers[].addrs; review the result before Save."
                 }
@@ -2214,7 +2614,10 @@ fn show_legacy_xdns_edit(
             }
         }
         Err(error) => {
-            ui.colored_label(WARNING_COLOR, format!("Can't migrate automatically: {error}"));
+            ui.colored_label(
+                WARNING_COLOR,
+                format!("Can't migrate automatically: {error}"),
+            );
         }
     }
     changed | show_finalmask_raw_json_edit(ui, settings, id_suffix, idx)
@@ -2229,7 +2632,8 @@ fn show_xicmp_settings_edit(
     id_suffix: &str,
     idx: usize,
 ) -> bool {
-    let Some(mut form) = FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_xicmp_settings) else {
+    let Some(mut form) = FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_xicmp_settings)
+    else {
         return show_finalmask_raw_json_edit(ui, settings, id_suffix, idx);
     };
     let draft = &mut form.draft;
@@ -2238,7 +2642,10 @@ fn show_xicmp_settings_edit(
             super::help_button(ui, "dgram", HELP_XICMP_DGRAM);
             ui.checkbox(&mut draft.dgram, "dgram");
             if direction == StreamDirection::Inbound && draft.dgram {
-                ui.colored_label(WARNING_COLOR, "ignored on the inbound side (the server uses raw sockets) — kept as it is");
+                ui.colored_label(
+                    WARNING_COLOR,
+                    "ignored on the inbound side (the server uses raw sockets) — kept as it is",
+                );
             }
         });
         ui.horizontal(|ui| {
@@ -2248,7 +2655,9 @@ fn show_xicmp_settings_edit(
         let note = match (direction, draft.ips.is_empty()) {
             (StreamDirection::Inbound, true) => "Accepts pings from any address.",
             (StreamDirection::Inbound, false) => "Accepts pings only from these addresses.",
-            (StreamDirection::Outbound, true) => "Pings the outbound's address — it must be an IP, not a domain.",
+            (StreamDirection::Outbound, true) => {
+                "Pings the outbound's address — it must be an IP, not a domain."
+            }
             (StreamDirection::Outbound, false) => "Pings one of these addresses, picked at random.",
         };
         ui.label(RichText::new(note).size(11.0).color(HINT_COLOR));
@@ -2264,16 +2673,35 @@ fn show_filter_settings_edit(
     id_suffix: &str,
     idx: usize,
 ) -> bool {
-    let Some(mut form) = FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_filter_settings) else {
+    let Some(mut form) = FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_filter_settings)
+    else {
         return show_finalmask_raw_json_edit(ui, settings, id_suffix, idx);
     };
     let draft = &mut form.draft;
     ui.push_id(("finalmask_filter", id_suffix, idx), |ui| {
-        super::help_multiline_list_row(ui, "blockedSourceIPs (one per line)", HELP_FILTER_BLOCKED, &mut draft.blocked_source_ips, "blocked");
-        super::help_multiline_list_row(ui, "allowedSourceIPs (one per line)", HELP_FILTER_ALLOWED, &mut draft.allowed_source_ips, "allowed");
+        super::help_multiline_list_row(
+            ui,
+            "blockedSourceIPs (one per line)",
+            HELP_FILTER_BLOCKED,
+            &mut draft.blocked_source_ips,
+            "blocked",
+        );
+        super::help_multiline_list_row(
+            ui,
+            "allowedSourceIPs (one per line)",
+            HELP_FILTER_ALLOWED,
+            &mut draft.allowed_source_ips,
+            "allowed",
+        );
         let filled = |rules: &[String]| rules.iter().any(|rule| !rule.trim().is_empty());
-        let note = match (direction, filled(&draft.blocked_source_ips), filled(&draft.allowed_source_ips)) {
-            (StreamDirection::Outbound, ..) => "No effect in an outbound: only a listener filters by source IP.",
+        let note = match (
+            direction,
+            filled(&draft.blocked_source_ips),
+            filled(&draft.allowed_source_ips),
+        ) {
+            (StreamDirection::Outbound, ..) => {
+                "No effect in an outbound: only a listener filters by source IP."
+            }
             (_, false, false) => "Both lists empty: every source gets through.",
             (_, true, false) => "Drops the blocked sources, accepts the rest.",
             (_, false, true) => "Accepts only the allowed sources.",
@@ -2286,26 +2714,38 @@ fn show_filter_settings_edit(
 
 /// `mkcp-legacy` form (Roadmap §2.6 stage 2.1): `header` ComboBox + `value` whose hint follows
 /// what `MkcpLegacy.Build()` makes of the pair.
-fn show_mkcp_legacy_settings_edit(ui: &mut Ui, settings: &mut serde_json::Value, id_suffix: &str, idx: usize) -> bool {
-    let Some(mut form) = FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_mkcp_legacy_settings) else {
+fn show_mkcp_legacy_settings_edit(
+    ui: &mut Ui,
+    settings: &mut serde_json::Value,
+    id_suffix: &str,
+    idx: usize,
+) -> bool {
+    let Some(mut form) =
+        FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_mkcp_legacy_settings)
+    else {
         return show_finalmask_raw_json_edit(ui, settings, id_suffix, idx);
     };
     let draft = &mut form.draft;
     ui.push_id(("finalmask_mkcp_legacy", id_suffix, idx), |ui| {
         let mode = draft.mode();
-        egui::Grid::new("grid").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-            super::field_label(ui, "header", HELP_MKCP_LEGACY_HEADER);
-            mkcp_legacy_header_combo(ui, &mut draft.header);
-            ui.end_row();
-            super::field_label(ui, "value", HELP_MKCP_LEGACY_VALUE);
-            let value_hint = match &mode {
-                Some(MkcpLegacyMode::Original | MkcpLegacyMode::Aes128Gcm) => "AES-128-GCM password",
-                Some(MkcpLegacyMode::Dns { .. }) => MKCP_LEGACY_DEFAULT_DNS_DOMAIN,
-                Some(MkcpLegacyMode::Header(_)) | None => "(not used)",
-            };
-            ui.add(egui::TextEdit::singleline(&mut draft.value).hint_text(value_hint));
-            ui.end_row();
-        });
+        egui::Grid::new("grid")
+            .num_columns(2)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                super::field_label(ui, "header", HELP_MKCP_LEGACY_HEADER);
+                mkcp_legacy_header_combo(ui, &mut draft.header);
+                ui.end_row();
+                super::field_label(ui, "value", HELP_MKCP_LEGACY_VALUE);
+                let value_hint = match &mode {
+                    Some(MkcpLegacyMode::Original | MkcpLegacyMode::Aes128Gcm) => {
+                        "AES-128-GCM password"
+                    }
+                    Some(MkcpLegacyMode::Dns { .. }) => MKCP_LEGACY_DEFAULT_DNS_DOMAIN,
+                    Some(MkcpLegacyMode::Header(_)) | None => "(not used)",
+                };
+                ui.add(egui::TextEdit::singleline(&mut draft.value).hint_text(value_hint));
+                ui.end_row();
+            });
         let (note, color) = mkcp_legacy_mode_note(mode.as_ref(), !draft.value.is_empty());
         if !note.is_empty() {
             ui.label(RichText::new(note).size(11.0).color(color));
@@ -2317,7 +2757,11 @@ fn show_mkcp_legacy_settings_edit(ui: &mut Ui, settings: &mut serde_json::Value,
 /// `mkcp-legacy` `header` picker: "(none)" + the core's headers. A value from disk that is not
 /// one of them verbatim (`DNS`, an invalid `none`) is shown as it is until another one is picked.
 fn mkcp_legacy_header_combo(ui: &mut Ui, header: &mut String) {
-    let selected = if header.is_empty() { "(none)" } else { header.as_str() };
+    let selected = if header.is_empty() {
+        "(none)"
+    } else {
+        header.as_str()
+    };
     egui::ComboBox::from_id_salt("header")
         .selected_text(selected.to_owned())
         .show_ui(ui, |ui| {
@@ -2372,29 +2816,44 @@ fn show_xmc_settings_edit(
     id_suffix: &str,
     idx: usize,
 ) -> bool {
-    let Some(mut form) = FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_xmc_settings) else {
+    let Some(mut form) = FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_xmc_settings)
+    else {
         return show_finalmask_raw_json_edit(ui, settings, id_suffix, idx);
     };
     let draft = &mut form.draft;
     ui.push_id(("finalmask_xmc", id_suffix, idx), |ui| {
         xmc_legacy_usernames_edit(ui, draft);
-        egui::Grid::new("grid").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-            super::field_label(ui, "password", HELP_XMC_PASSWORD);
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut draft.password).hint_text("same on both sides"));
-                let len = draft.password.len();
-                let color = if len > XMC_MAX_PASSWORD_BYTES { WARNING_COLOR } else { HINT_COLOR };
-                ui.label(RichText::new(format!("{len}/{XMC_MAX_PASSWORD_BYTES} bytes")).size(11.0).color(color));
+        egui::Grid::new("grid")
+            .num_columns(2)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                super::field_label(ui, "password", HELP_XMC_PASSWORD);
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut draft.password)
+                            .hint_text("same on both sides"),
+                    );
+                    let len = draft.password.len();
+                    let color = if len > XMC_MAX_PASSWORD_BYTES {
+                        WARNING_COLOR
+                    } else {
+                        HINT_COLOR
+                    };
+                    ui.label(
+                        RichText::new(format!("{len}/{XMC_MAX_PASSWORD_BYTES} bytes"))
+                            .size(11.0)
+                            .color(color),
+                    );
+                });
+                ui.end_row();
+                super::field_label(ui, "hostname", HELP_XMC_HOSTNAME);
+                let hint = match direction {
+                    StreamDirection::Inbound => "(not used by the server)",
+                    StreamDirection::Outbound => "(the dialed IP)",
+                };
+                ui.add(egui::TextEdit::singleline(&mut draft.hostname).hint_text(hint));
+                ui.end_row();
             });
-            ui.end_row();
-            super::field_label(ui, "hostname", HELP_XMC_HOSTNAME);
-            let hint = match direction {
-                StreamDirection::Inbound => "(not used by the server)",
-                StreamDirection::Outbound => "(the dialed IP)",
-            };
-            ui.add(egui::TextEdit::singleline(&mut draft.hostname).hint_text(hint));
-            ui.end_row();
-        });
         if let Some(note) = xmc_hostname_note(direction, !draft.hostname.is_empty()) {
             ui.label(RichText::new(note).size(11.0).color(WARNING_COLOR));
         }
@@ -2404,7 +2863,11 @@ fn show_xmc_settings_edit(
             super::help_button(ui, "profiles", HELP_XMC_PROFILES);
             ui.strong("profiles");
         });
-        ui.label(RichText::new(xmc_profiles_note(direction)).size(11.0).color(HINT_COLOR));
+        ui.label(
+            RichText::new(xmc_profiles_note(direction))
+                .size(11.0)
+                .color(HINT_COLOR),
+        );
         let len = draft.profiles.len();
         let mut profile_edit = None;
         for (profile_idx, profile) in draft.profiles.iter_mut().enumerate() {
@@ -2427,29 +2890,36 @@ fn show_xmc_settings_edit(
 }
 
 fn xmc_profile_edit(ui: &mut Ui, profile: &mut XmcProfile) {
-    egui::Grid::new("profile").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-        super::field_label(ui, "username", HELP_XMC_USERNAME);
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut profile.username).hint_text("Steve").desired_width(160.0));
-            if !profile.username.is_empty() && !xmc_username_is_valid(&profile.username) {
-                ui.colored_label(WARNING_COLOR, "3–16 letters, digits, _");
-            }
+    egui::Grid::new("profile")
+        .num_columns(2)
+        .spacing([12.0, 4.0])
+        .show(ui, |ui| {
+            super::field_label(ui, "username", HELP_XMC_USERNAME);
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut profile.username)
+                        .hint_text("Steve")
+                        .desired_width(160.0),
+                );
+                if !profile.username.is_empty() && !xmc_username_is_valid(&profile.username) {
+                    ui.colored_label(WARNING_COLOR, "3–16 letters, digits, _");
+                }
+            });
+            ui.end_row();
+            super::field_label(ui, "uuid", HELP_XMC_UUID);
+            ui.add(
+                egui::TextEdit::singleline(&mut profile.uuid)
+                    .hint_text("8667ba71-b85a-4004-af54-457a9734eed7")
+                    .desired_width(320.0),
+            );
+            ui.end_row();
+            super::field_label(ui, "texturesValue", HELP_XMC_TEXTURES);
+            resizable_multiline(ui, &mut profile.textures_value, 2, "textures_value");
+            ui.end_row();
+            super::field_label(ui, "texturesSignature", HELP_XMC_TEXTURES);
+            resizable_multiline(ui, &mut profile.textures_signature, 2, "textures_signature");
+            ui.end_row();
         });
-        ui.end_row();
-        super::field_label(ui, "uuid", HELP_XMC_UUID);
-        ui.add(
-            egui::TextEdit::singleline(&mut profile.uuid)
-                .hint_text("8667ba71-b85a-4004-af54-457a9734eed7")
-                .desired_width(320.0),
-        );
-        ui.end_row();
-        super::field_label(ui, "texturesValue", HELP_XMC_TEXTURES);
-        resizable_multiline(ui, &mut profile.textures_value, 2, "textures_value");
-        ui.end_row();
-        super::field_label(ui, "texturesSignature", HELP_XMC_TEXTURES);
-        resizable_multiline(ui, &mut profile.textures_signature, 2, "textures_signature");
-        ui.end_row();
-    });
 }
 
 /// What this side does with `profiles`.
@@ -2468,8 +2938,9 @@ fn xmc_profiles_note(direction: StreamDirection) -> &'static str {
 
 /// Warning for a `hostname` the inbound side ignores; `None` when there is nothing to say.
 fn xmc_hostname_note(direction: StreamDirection, hostname_set: bool) -> Option<&'static str> {
-    (direction == StreamDirection::Inbound && hostname_set)
-        .then_some("hostname is ignored on the inbound side (only the client sends it) — kept as it is.")
+    (direction == StreamDirection::Inbound && hostname_set).then_some(
+        "hostname is ignored on the inbound side (only the client sends it) — kept as it is.",
+    )
 }
 
 /// Notice for the pre-v26.7.28 `usernames` key with the action that applies: start `profiles`
@@ -2510,7 +2981,10 @@ fn xmc_legacy_usernames_edit(ui: &mut Ui, draft: &mut XmcSettings) {
             }
         }
         Err(error) => {
-            ui.colored_label(WARNING_COLOR, format!("Cannot start profiles from usernames: {error}"));
+            ui.colored_label(
+                WARNING_COLOR,
+                format!("Cannot start profiles from usernames: {error}"),
+            );
         }
     }
 }
@@ -2524,7 +2998,13 @@ fn show_header_custom_tcp_settings_edit(
     id_suffix: &str,
     idx: usize,
 ) -> bool {
-    let Some(mut form) = FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_header_custom_tcp_settings) else {
+    let Some(mut form) = FinalMaskForm::begin(
+        ui,
+        settings,
+        id_suffix,
+        idx,
+        parse_header_custom_tcp_settings,
+    ) else {
         return show_finalmask_raw_json_edit(ui, settings, id_suffix, idx);
     };
     let draft = &mut form.draft;
@@ -2548,10 +3028,18 @@ enum ListEdit {
 
 /// Up / Down / Remove for entry `idx` of `len`; Up and Down are disabled at the ends.
 fn list_edit_buttons(ui: &mut Ui, idx: usize, len: usize, edit: &mut Option<ListEdit>) {
-    if ui.add_enabled(idx > 0, egui::Button::new("Up").small()).on_hover_text("Move up").clicked() {
+    if ui
+        .add_enabled(idx > 0, egui::Button::new("Up").small())
+        .on_hover_text("Move up")
+        .clicked()
+    {
         *edit = Some(ListEdit::Up(idx));
     }
-    if ui.add_enabled(idx + 1 < len, egui::Button::new("Down").small()).on_hover_text("Move down").clicked() {
+    if ui
+        .add_enabled(idx + 1 < len, egui::Button::new("Down").small())
+        .on_hover_text("Move down")
+        .clicked()
+    {
         *edit = Some(ListEdit::Down(idx));
     }
     if ui.small_button("Remove").clicked() {
@@ -2572,7 +3060,10 @@ fn apply_list_edit<T>(items: &mut Vec<T>, edit: Option<ListEdit>) {
 
 /// Whether this side writes (`true`) or receives and checks (`false`) the sequences of `group`;
 /// `None` when it does not use them at all (`errors` on the client).
-fn header_custom_group_writes(group: HeaderCustomTcpGroup, direction: StreamDirection) -> Option<bool> {
+fn header_custom_group_writes(
+    group: HeaderCustomTcpGroup,
+    direction: StreamDirection,
+) -> Option<bool> {
     match (group, direction) {
         (HeaderCustomTcpGroup::Clients, StreamDirection::Inbound) => Some(false),
         (HeaderCustomTcpGroup::Clients, StreamDirection::Outbound) => Some(true),
@@ -2584,17 +3075,28 @@ fn header_custom_group_writes(group: HeaderCustomTcpGroup, direction: StreamDire
 }
 
 /// One line on what this side does with `group`; warning colour when it is set but unused.
-fn header_custom_group_note(group: HeaderCustomTcpGroup, direction: StreamDirection, used: bool) -> (String, Color32) {
+fn header_custom_group_note(
+    group: HeaderCustomTcpGroup,
+    direction: StreamDirection,
+    used: bool,
+) -> (String, Color32) {
     let side = direction.as_str();
     match header_custom_group_writes(group, direction) {
         None if used => (
-            format!("errors is ignored on the {side} side (only the server sends it) — kept as it is."),
+            format!(
+                "errors is ignored on the {side} side (only the server sends it) — kept as it is."
+            ),
             WARNING_COLOR,
         ),
-        None => (format!("Not used on the {side} side — only the server sends errors."), HINT_COLOR),
+        None => (
+            format!("Not used on the {side} side — only the server sends errors."),
+            HINT_COLOR,
+        ),
         Some(true) => (format!("This {side} sends these sequences."), HINT_COLOR),
         Some(false) => (
-            format!("This {side} receives these sequences and refuses the connection on a mismatch."),
+            format!(
+                "This {side} receives these sequences and refuses the connection on a mismatch."
+            ),
             HINT_COLOR,
         ),
     }
@@ -2630,7 +3132,13 @@ fn header_custom_group_edit(
                     ui.label(RichText::new(format!("{key}[{sequence_idx}]")).strong());
                     list_edit_buttons(ui, sequence_idx, len, &mut sequence_edit);
                 });
-                header_custom_items_edit(ui, &format!("{key}[{sequence_idx}]"), sequence, writes, true);
+                header_custom_items_edit(
+                    ui,
+                    &format!("{key}[{sequence_idx}]"),
+                    sequence,
+                    writes,
+                    true,
+                );
             });
         });
     }
@@ -2675,32 +3183,50 @@ fn header_custom_items_edit(
 }
 
 fn header_custom_item_edit(ui: &mut Ui, item: &mut HeaderCustomItem, with_delay: bool) {
-    egui::Grid::new("grid").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-        if with_delay {
-            super::field_label(ui, "delay", HELP_HC_DELAY);
-            ui.add(egui::TextEdit::singleline(&mut item.delay.text).hint_text("ms: N or FROM-TO"));
+    egui::Grid::new("grid")
+        .num_columns(2)
+        .spacing([12.0, 4.0])
+        .show(ui, |ui| {
+            if with_delay {
+                super::field_label(ui, "delay", HELP_HC_DELAY);
+                ui.add(
+                    egui::TextEdit::singleline(&mut item.delay.text).hint_text("ms: N or FROM-TO"),
+                );
+                ui.end_row();
+            }
+            super::field_label(ui, "packet", HELP_HC_PACKET);
+            ui.vertical(|ui| {
+                packet_kind_combo(
+                    ui,
+                    HEADER_CUSTOM_PACKET_KINDS,
+                    &mut item.kind,
+                    &mut item.packet,
+                );
+                packet_text_edit(ui, &item.kind, &mut item.packet);
+            });
             ui.end_row();
-        }
-        super::field_label(ui, "packet", HELP_HC_PACKET);
-        ui.vertical(|ui| {
-            packet_kind_combo(ui, HEADER_CUSTOM_PACKET_KINDS, &mut item.kind, &mut item.packet);
-            packet_text_edit(ui, &item.kind, &mut item.packet);
+            super::field_label(ui, "rand", HELP_HC_RAND);
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut item.rand)
+                        .hint_text("bytes")
+                        .desired_width(60.0),
+                );
+                ui.label("randRange");
+                ui.add(
+                    egui::TextEdit::singleline(&mut item.rand_range.text)
+                        .hint_text("0-255")
+                        .desired_width(80.0),
+                );
+            });
+            ui.end_row();
+            super::field_label(ui, "reuse", HELP_HC_REUSE);
+            ui.add(egui::TextEdit::singleline(&mut item.reuse).hint_text("variable name"));
+            ui.end_row();
+            super::field_label(ui, "capture", HELP_HC_CAPTURE);
+            ui.add(egui::TextEdit::singleline(&mut item.capture).hint_text("save as variable"));
+            ui.end_row();
         });
-        ui.end_row();
-        super::field_label(ui, "rand", HELP_HC_RAND);
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut item.rand).hint_text("bytes").desired_width(60.0));
-            ui.label("randRange");
-            ui.add(egui::TextEdit::singleline(&mut item.rand_range.text).hint_text("0-255").desired_width(80.0));
-        });
-        ui.end_row();
-        super::field_label(ui, "reuse", HELP_HC_REUSE);
-        ui.add(egui::TextEdit::singleline(&mut item.reuse).hint_text("variable name"));
-        ui.end_row();
-        super::field_label(ui, "capture", HELP_HC_CAPTURE);
-        ui.add(egui::TextEdit::singleline(&mut item.capture).hint_text("save as variable"));
-        ui.end_row();
-    });
     ui.horizontal(|ui| {
         super::help_button(ui, "transform", HELP_HC_TRANSFORM);
         optional_json_object_edit(ui, "transform", &mut item.transform, "transform");
@@ -2713,7 +3239,11 @@ fn header_custom_item_edit(ui: &mut Ui, item: &mut HeaderCustomItem, with_delay:
 /// a list).
 fn packet_kind_combo(ui: &mut Ui, kinds: &[&str], kind: &mut String, packet: &mut PacketValue) {
     let before = kind.clone();
-    let selected = if kind.is_empty() { "(array)" } else { kind.as_str() };
+    let selected = if kind.is_empty() {
+        "(array)"
+    } else {
+        kind.as_str()
+    };
     egui::ComboBox::from_id_salt("packet_type")
         .selected_text(format!("type: {selected}"))
         .show_ui(ui, |ui| {
@@ -2747,7 +3277,9 @@ fn packet_text_edit(ui: &mut Ui, kind: &str, packet: &mut PacketValue) {
         return;
     }
     let buffer_id = ui.make_persistent_id("packet_str");
-    let mut text = load_text_buffer(ui, buffer_id, &packet.text, || escape_packet_text(&packet.text));
+    let mut text = load_text_buffer(ui, buffer_id, &packet.text, || {
+        escape_packet_text(&packet.text)
+    });
     let edited = ui
         .add(egui::TextEdit::singleline(&mut text).hint_text("GET / HTTP/1.1\\r\\n\\r\\n"))
         .changed();
@@ -2779,8 +3311,12 @@ fn header_custom_item_note(item: &HeaderCustomItem, writes: bool) -> Option<Stri
         (HeaderCustomItemKind::Packet, false) => "Expects exactly these bytes".to_owned(),
         (HeaderCustomItemKind::Rand, true) => format!("Sends {rand} random bytes, values {range}"),
         (HeaderCustomItemKind::Rand, false) => format!("Accepts any {rand} bytes"),
-        (HeaderCustomItemKind::Reuse, true) => format!("Sends the bytes saved as {}", var(&item.reuse)),
-        (HeaderCustomItemKind::Reuse, false) => format!("Expects the bytes saved as {}", var(&item.reuse)),
+        (HeaderCustomItemKind::Reuse, true) => {
+            format!("Sends the bytes saved as {}", var(&item.reuse))
+        }
+        (HeaderCustomItemKind::Reuse, false) => {
+            format!("Expects the bytes saved as {}", var(&item.reuse))
+        }
         (HeaderCustomItemKind::Transform, true) => "Sends the transform result".to_owned(),
         (HeaderCustomItemKind::Transform, false) => "Expects the transform result".to_owned(),
     };
@@ -2804,7 +3340,13 @@ fn show_header_custom_udp_settings_edit(
     id_suffix: &str,
     idx: usize,
 ) -> bool {
-    let Some(mut form) = FinalMaskForm::begin(ui, settings, id_suffix, idx, parse_header_custom_udp_settings) else {
+    let Some(mut form) = FinalMaskForm::begin(
+        ui,
+        settings,
+        id_suffix,
+        idx,
+        parse_header_custom_udp_settings,
+    ) else {
         return show_finalmask_raw_json_edit(ui, settings, id_suffix, idx);
     };
     let draft = &mut form.draft;
@@ -2832,7 +3374,13 @@ fn show_header_custom_udp_settings_edit(
                 });
                 let note = header_custom_udp_group_note(group, direction, standalone);
                 ui.label(RichText::new(note).size(11.0).color(HINT_COLOR));
-                header_custom_items_edit(ui, key, &mut draft.group_mut(group).items, Some(writes), false);
+                header_custom_items_edit(
+                    ui,
+                    key,
+                    &mut draft.group_mut(group).items,
+                    Some(writes),
+                    false,
+                );
             });
         }
     });
@@ -2843,25 +3391,35 @@ fn show_header_custom_udp_settings_edit(
 /// verbatim (`Prefix` — the core is case-sensitive) is shown as it is until another one is picked.
 fn header_custom_udp_mode_combo(ui: &mut Ui, mode: &mut String) {
     let default = format!("({HEADER_CUSTOM_UDP_DEFAULT_MODE})");
-    let selected = if mode.is_empty() { default.clone() } else { mode.clone() };
-    egui::ComboBox::from_id_salt("mode").selected_text(selected).show_ui(ui, |ui| {
-        if ui.selectable_label(mode.is_empty(), default).clicked() {
-            mode.clear();
-        }
-        for &preset in HEADER_CUSTOM_UDP_MODES {
-            if ui.selectable_label(mode == preset, preset).clicked() {
-                *mode = preset.to_owned();
+    let selected = if mode.is_empty() {
+        default.clone()
+    } else {
+        mode.clone()
+    };
+    egui::ComboBox::from_id_salt("mode")
+        .selected_text(selected)
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(mode.is_empty(), default).clicked() {
+                mode.clear();
             }
-        }
-    });
+            for &preset in HEADER_CUSTOM_UDP_MODES {
+                if ui.selectable_label(mode == preset, preset).clicked() {
+                    *mode = preset.to_owned();
+                }
+            }
+        });
 }
 
 /// What `HeaderCustomUDP.Build()` makes of `mode`; `None` for an unknown one (the error under the
 /// layer says it).
 fn header_custom_udp_mode_note(mode: &str) -> Option<&'static str> {
     match mode {
-        "" | "prefix" => Some("Every packet carries the header in front of its payload; headers have a fixed size."),
-        "standalone" => Some("One handshake packet per destination, then data packets travel unchanged."),
+        "" | "prefix" => Some(
+            "Every packet carries the header in front of its payload; headers have a fixed size.",
+        ),
+        "standalone" => {
+            Some("One handshake packet per destination, then data packets travel unchanged.")
+        }
         _ => None,
     }
 }
@@ -2870,21 +3428,30 @@ fn header_custom_udp_mode_note(mode: &str) -> Option<&'static str> {
 fn header_custom_udp_group_writes(group: HeaderCustomUdpGroup, direction: StreamDirection) -> bool {
     matches!(
         (group, direction),
-        (HeaderCustomUdpGroup::Client, StreamDirection::Outbound) | (HeaderCustomUdpGroup::Server, StreamDirection::Inbound)
+        (HeaderCustomUdpGroup::Client, StreamDirection::Outbound)
+            | (HeaderCustomUdpGroup::Server, StreamDirection::Inbound)
     )
 }
 
 /// One line on what this side does with `group` in the current mode (`udp.go`).
-fn header_custom_udp_group_note(group: HeaderCustomUdpGroup, direction: StreamDirection, standalone: bool) -> String {
+fn header_custom_udp_group_note(
+    group: HeaderCustomUdpGroup,
+    direction: StreamDirection,
+    standalone: bool,
+) -> String {
     let side = direction.as_str();
     let writes = header_custom_udp_group_writes(group, direction);
     match (standalone, group, writes) {
         (false, _, true) => format!("Put in front of every packet this {side} sends."),
         (false, _, false) => {
-            format!("Expected in front of every packet this {side} receives; a packet without it is dropped.")
+            format!(
+                "Expected in front of every packet this {side} receives; a packet without it is dropped."
+            )
         }
         (true, HeaderCustomUdpGroup::Client, true) => {
-            format!("Sent once per destination as a separate packet; this {side} waits for the server reply before data.")
+            format!(
+                "Sent once per destination as a separate packet; this {side} waits for the server reply before data."
+            )
         }
         (true, HeaderCustomUdpGroup::Client, false) => format!(
             "The client handshake: a packet of exactly this size that matches is answered with server; \
@@ -2902,7 +3469,10 @@ fn header_custom_udp_group_note(group: HeaderCustomUdpGroup, direction: StreamDi
 /// `Option<i64>` field as a text box (empty = `None`); non-numeric text is ignored.
 fn optional_i64_field(ui: &mut Ui, value: &mut Option<i64>, hint: &str) {
     let mut text = value.map(|v| v.to_string()).unwrap_or_default();
-    if ui.add(egui::TextEdit::singleline(&mut text).hint_text(hint)).changed() {
+    if ui
+        .add(egui::TextEdit::singleline(&mut text).hint_text(hint))
+        .changed()
+    {
         let trimmed = text.trim();
         *value = if trimmed.is_empty() {
             None
@@ -2925,7 +3495,6 @@ fn optional_u32_field(ui: &mut Ui, value: &mut Option<u32>) {
     }
 }
 
-
 #[cfg(test)]
 mod finalmask_form_tests {
     //! Roadmap §2.6 stage 0.2: FinalMask editors must not rewrite `settings` on their own, and
@@ -2934,9 +3503,8 @@ mod finalmask_form_tests {
     use super::*;
     use crate::gui::pages::SourcedTextBuffer;
     use crate::xray::{
-        HeaderCustomTcpSettings, HeaderCustomUdpSettings, NoiseMaskSettings, noise_mask_settings_to_value,
-        parse_quic_params,
-        parse_noise_mask_settings,
+        HeaderCustomTcpSettings, HeaderCustomUdpSettings, NoiseMaskSettings,
+        noise_mask_settings_to_value, parse_noise_mask_settings, parse_quic_params,
     };
     use serde_json::json;
 
@@ -2946,21 +3514,38 @@ mod finalmask_form_tests {
     }
 
     /// [`frame`] for layer `0` of `chain`.
-    fn frame_on(ctx: &egui::Context, chain: FinalMaskChain, layer_type: &str, settings: &mut serde_json::Value) -> bool {
+    fn frame_on(
+        ctx: &egui::Context,
+        chain: FinalMaskChain,
+        layer_type: &str,
+        settings: &mut serde_json::Value,
+    ) -> bool {
         let mut changed = false;
         ctx.run_ui(egui::RawInput::default(), |ui| {
-            changed =
-                show_finalmask_settings_edit(ui, StreamDirection::Inbound, chain, layer_type, settings, chain.key(), 0);
+            changed = show_finalmask_settings_edit(
+                ui,
+                StreamDirection::Inbound,
+                chain,
+                layer_type,
+                settings,
+                chain.key(),
+                0,
+            );
         })
         .drop_without_applying_deltas();
         changed
     }
 
     /// The persistent id an editor derives from the root `Ui` via `make_persistent_id(salt)`.
-    fn root_id(ctx: &egui::Context, salt: impl std::hash::Hash + std::fmt::Debug + Copy) -> egui::Id {
+    fn root_id(
+        ctx: &egui::Context,
+        salt: impl std::hash::Hash + std::fmt::Debug + Copy,
+    ) -> egui::Id {
         let mut id = egui::Id::NULL;
-        ctx.run_ui(egui::RawInput::default(), |ui| id = ui.make_persistent_id(salt))
-            .drop_without_applying_deltas();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            id = ui.make_persistent_id(salt)
+        })
+        .drop_without_applying_deltas();
         id
     }
 
@@ -2973,33 +3558,60 @@ mod finalmask_form_tests {
             ("xicmp", json!({"dgram": false, "ips": ["1.1.1.1"]})),
             ("fragment", json!({"packets": " tlshello ", "maxSplit": 3})),
             ("xdns", json!({"domains": ["t.example.com", ""]})),
-            ("xdns", json!({"domains": [{"name": "t.example.com", "types": [16, 65552], "edns0": 1232}],
-                            "resolvers": [{"type": "UDP", "settings": {"addr": "1.1.1.1:53"}}]})),
-            ("xdns", json!({"domains": [{"names": [" t.example.com ", ""], "types": [16, 65552]}],
-                            "resolvers": [{"addrs": ["UDP://1.1.1.1:53", ""]}]})),
+            (
+                "xdns",
+                json!({"domains": [{"name": "t.example.com", "types": [16, 65552], "edns0": 1232}],
+                            "resolvers": [{"type": "UDP", "settings": {"addr": "1.1.1.1:53"}}]}),
+            ),
+            (
+                "xdns",
+                json!({"domains": [{"names": [" t.example.com ", ""], "types": [16, 65552]}],
+                            "resolvers": [{"addrs": ["UDP://1.1.1.1:53", ""]}]}),
+            ),
             ("noise", json!({"reset": 0, "noise": [{"packet": [1, 2]}]})),
-            ("salamander", json!({"password": "p", "packetSize": "512-1200"})),
+            (
+                "salamander",
+                json!({"password": "p", "packetSize": "512-1200"}),
+            ),
             ("header-custom", json!({"client": [{"rand": 4}]})),
             // Stage 2.1: non-canonical case, a padded value, an empty header, an invalid header.
-            ("mkcp-legacy", json!({"header": "DNS", "value": " a.example ", "x": 1})),
+            (
+                "mkcp-legacy",
+                json!({"header": "DNS", "value": " a.example ", "x": 1}),
+            ),
             ("mkcp-legacy", json!({"header": "", "value": null})),
             ("mkcp-legacy", json!({"header": "none"})),
             ("mkcp-legacy", json!({"header": 1})),
             // Stage 1.1: invalid mode text and the legacy `sockopt` are shown, not "fixed".
-            ("udphop", json!({"mode": "intervalLocal, perConnRemote", "interval": 30, "sockopt": {"mark": 1}})),
+            (
+                "udphop",
+                json!({"mode": "intervalLocal, perConnRemote", "interval": 30, "sockopt": {"mark": 1}}),
+            ),
             // Stage 1.2: a non-canonical URL (unescaped `:` token, upper-case scheme) and an
             // invalid one are shown as they are.
-            ("realm", json!({"url": "REALM://a:b@h/id", "stunServers": ["s:1"], "portMapping": {"enabled": false},
-                             "tlsConfig": {"serverName": "h"}, "ipMode": "V4"})),
+            (
+                "realm",
+                json!({"url": "REALM://a:b@h/id", "stunServers": ["s:1"], "portMapping": {"enabled": false},
+                             "tlsConfig": {"serverName": "h"}, "ipMode": "V4"}),
+            ),
             ("realm", json!({"url": "https://nope", "portMapping": {}})),
             // Stage 2.5: non-canonical `packets` / `type` / `ascii`, fields the core does not read
             // (`delay` beside `delays`, `randRange` with `exp`, tables in the ascii layout), a
             // short salamander password — shown and flagged, never "fixed".
-            ("fragment", json!({"packets": "TLSHello", "delay": 0, "delays": [5]})),
+            (
+                "fragment",
+                json!({"packets": "TLSHello", "delay": 0, "delays": [5]}),
+            ),
             ("fragment", json!({"packets": "3-1", "length": "5"})),
-            ("noise", json!({"noise": [{"type": "EXP", "packet": "<b 0x01> <r 4>", "randRange": "1-2", "delay": 5},
-                                       {"type": "str", "packet": "hi\r\n"}, {}]})),
-            ("sudoku", json!({"ascii": "Prefer_ASCII", "customTables": ["bad", ""], "paddingMin": 200})),
+            (
+                "noise",
+                json!({"noise": [{"type": "EXP", "packet": "<b 0x01> <r 4>", "randRange": "1-2", "delay": 5},
+                                       {"type": "str", "packet": "hi\r\n"}, {}]}),
+            ),
+            (
+                "sudoku",
+                json!({"ascii": "Prefer_ASCII", "customTables": ["bad", ""], "paddingMin": 200}),
+            ),
             ("xicmp", json!({"dgram": true})),
             ("salamander", json!({"password": "p"})),
         ];
@@ -3007,7 +3619,10 @@ mod finalmask_form_tests {
             let ctx = egui::Context::default();
             let mut settings = original.clone();
             for _ in 0..3 {
-                assert!(!frame(&ctx, layer_type, &mut settings), "{layer_type} reported a change");
+                assert!(
+                    !frame(&ctx, layer_type, &mut settings),
+                    "{layer_type} reported a change"
+                );
             }
             assert_eq!(settings, original, "{layer_type} settings were rewritten");
         }
@@ -3018,8 +3633,15 @@ mod finalmask_form_tests {
     fn every_documented_type_has_type_help() {
         for chain in [FinalMaskChain::Tcp, FinalMaskChain::Udp] {
             for &kind in chain.types() {
-                assert!(finalmask_type_help(chain, kind).is_some(), "{kind} in {}", chain.key());
-                assert!(finalmask_type_help(chain, &kind.to_ascii_uppercase()).is_some(), "{kind}");
+                assert!(
+                    finalmask_type_help(chain, kind).is_some(),
+                    "{kind} in {}",
+                    chain.key()
+                );
+                assert!(
+                    finalmask_type_help(chain, &kind.to_ascii_uppercase()).is_some(),
+                    "{kind}"
+                );
             }
         }
         assert_eq!(finalmask_type_help(FinalMaskChain::Udp, "fragment"), None);
@@ -3036,18 +3658,34 @@ mod finalmask_form_tests {
     fn fragment_notes_follow_packets_and_the_lists() {
         let notes = |settings: serde_json::Value| -> Vec<String> {
             let draft = parse_fragment_mask_settings(&settings).expect("parsed");
-            fragment_notes(&draft, StreamDirection::Inbound).into_iter().map(|(note, _)| note).collect()
+            fragment_notes(&draft, StreamDirection::Inbound)
+                .into_iter()
+                .map(|(note, _)| note)
+                .collect()
         };
         assert!(notes(json!({"length": 5}))[0].contains("every write of this inbound"));
         assert!(notes(json!({"packets": "tlshello"}))[0].contains("together in one write"));
-        assert!(notes(json!({"packets": "tlshello", "delays": ["5-10"]}))[0].contains("each its own write"));
+        assert!(
+            notes(json!({"packets": "tlshello", "delays": ["5-10"]}))[0]
+                .contains("each its own write")
+        );
         assert!(notes(json!({"packets": "2"}))[0].contains("write 2 "));
         assert!(notes(json!({"packets": "1-3"}))[0].contains("writes 1–3"));
         assert!(notes(json!({"packets": "3-1"}))[0].contains("no write matches"));
         assert!(notes(json!({"packets": "tls"})).is_empty());
         let hidden = notes(json!({"length": 5, "lengths": [6], "delay": 1, "delays": [2]}));
-        assert!(hidden.iter().any(|note| note.starts_with("length is not used")), "{hidden:?}");
-        assert!(hidden.iter().any(|note| note.starts_with("delay is not used")), "{hidden:?}");
+        assert!(
+            hidden
+                .iter()
+                .any(|note| note.starts_with("length is not used")),
+            "{hidden:?}"
+        );
+        assert!(
+            hidden
+                .iter()
+                .any(|note| note.starts_with("delay is not used")),
+            "{hidden:?}"
+        );
     }
 
     /// Stage 2.5: the `noise` item line follows `buildPacket`.
@@ -3057,11 +3695,19 @@ mod finalmask_form_tests {
             let settings = json!({"noise": [item]});
             noise_item_note(&parse_noise_mask_settings(&settings).expect("parsed").noise[0])
         };
-        assert_eq!(note(json!({"rand": "8-16"})).as_deref(), Some("Sends 8-16 random bytes, values 0-255"));
-        assert_eq!(note(json!({"packet": [1], "delay": "5-10"})).as_deref(), Some("Sends these bytes · then waits 5-10 ms"));
+        assert_eq!(
+            note(json!({"rand": "8-16"})).as_deref(),
+            Some("Sends 8-16 random bytes, values 0-255")
+        );
+        assert_eq!(
+            note(json!({"packet": [1], "delay": "5-10"})).as_deref(),
+            Some("Sends these bytes · then waits 5-10 ms")
+        );
         assert!(note(json!({})).is_some_and(|note| note.contains("empty datagram")));
-        assert!(note(json!({"type": "exp", "packet": "<t>", "randRange": "1-2"}))
-            .is_some_and(|note| note.contains("not used with exp")));
+        assert!(
+            note(json!({"type": "exp", "packet": "<t>", "randRange": "1-2"}))
+                .is_some_and(|note| note.contains("not used with exp"))
+        );
         assert_eq!(note(json!({"packet": [1], "rand": 2})), None);
     }
 
@@ -3069,11 +3715,19 @@ mod finalmask_form_tests {
     #[test]
     fn sudoku_notes_name_unused_and_adjusted_fields() {
         let notes = |settings: serde_json::Value| -> Vec<String> {
-            sudoku_notes(&parse_sudoku_settings(&settings).expect("parsed")).into_iter().map(|(note, _)| note).collect()
+            sudoku_notes(&parse_sudoku_settings(&settings).expect("parsed"))
+                .into_iter()
+                .map(|(note, _)| note)
+                .collect()
         };
         assert!(notes(json!({})).is_empty());
-        assert!(notes(json!({"ascii": "ascii", "customTable": "xpxvvpvv"}))[0].contains("ascii layout"));
-        assert!(notes(json!({"customTable": "xpxvvpvv", "customTables": ["xpxvvpvv"]}))[0].contains("customTable is not used"));
+        assert!(
+            notes(json!({"ascii": "ascii", "customTable": "xpxvvpvv"}))[0].contains("ascii layout")
+        );
+        assert!(
+            notes(json!({"customTable": "xpxvvpvv", "customTables": ["xpxvvpvv"]}))[0]
+                .contains("customTable is not used")
+        );
         assert!(notes(json!({"paddingMin": 50, "paddingMax": 10}))[0].contains("50–50%"));
         assert!(notes(json!({"paddingMax": 150}))[0].contains("0–100%"));
     }
@@ -3086,10 +3740,16 @@ mod finalmask_form_tests {
         let profile = json!({"username": "Steve", "uuid": "069a79f4-44e9-4726-a5be-fca90e38aaf5",
                              "texturesValue": "dmFsdWU=", "texturesSignature": "c2ln", "x": 1});
         for (original, is_typed) in [
-            (json!({"password": " p ", "hostname": "mc.example.com", "profiles": [profile], "future": true}), true),
+            (
+                json!({"password": " p ", "hostname": "mc.example.com", "profiles": [profile], "future": true}),
+                true,
+            ),
             (json!({"password": "", "profiles": [{}]}), true),
             (json!({"password": "p", "usernames": ["Notch"]}), true),
-            (json!({"password": "p", "usernames": "Notch", "profiles": [{"username": "ab"}]}), true),
+            (
+                json!({"password": "p", "usernames": "Notch", "profiles": [{"username": "ab"}]}),
+                true,
+            ),
             // Not representable losslessly: raw JSON.
             (json!({"password": 1}), false),
             (json!({"profiles": [null]}), false),
@@ -3100,7 +3760,15 @@ mod finalmask_form_tests {
                 for _ in 0..3 {
                     let mut changed = false;
                     ctx.run_ui(egui::RawInput::default(), |ui| {
-                        changed = show_finalmask_settings_edit(ui, direction, FinalMaskChain::Tcp, "xmc", &mut settings, "tcp", 0);
+                        changed = show_finalmask_settings_edit(
+                            ui,
+                            direction,
+                            FinalMaskChain::Tcp,
+                            "xmc",
+                            &mut settings,
+                            "tcp",
+                            0,
+                        );
                     })
                     .drop_without_applying_deltas();
                     assert!(!changed, "{original}");
@@ -3116,7 +3784,10 @@ mod finalmask_form_tests {
         let mut settings = json!({"password": "p"});
         assert!(!frame(&ctx, "xmc", &mut settings));
         let state_id = root_id(&ctx, ("finalmask_form", "udp", 0usize));
-        assert!(ctx.data(|d| d.get_temp::<FinalMaskFormState<XmcSettings>>(state_id)).is_none());
+        assert!(
+            ctx.data(|d| d.get_temp::<FinalMaskFormState<XmcSettings>>(state_id))
+                .is_none()
+        );
     }
 
     /// Stage 2.4: a real edit of the `xmc` draft is written; the per-side notes.
@@ -3127,7 +3798,8 @@ mod finalmask_form_tests {
         assert!(!frame_on(&ctx, FinalMaskChain::Tcp, "xmc", &mut settings));
         let mut changed = false;
         ctx.run_ui(egui::RawInput::default(), |ui| {
-            let mut form = FinalMaskForm::begin(ui, &settings, "tcp", 0, parse_xmc_settings).expect("typed");
+            let mut form =
+                FinalMaskForm::begin(ui, &settings, "tcp", 0, parse_xmc_settings).expect("typed");
             // What "Start profiles from usernames" does, then the user fills in the UUID.
             migrate_legacy_xmc_usernames(&mut form.draft).expect("migrated");
             form.draft.profiles[0].uuid = "069a79f444e94726a5befca90e38aaf5".to_owned();
@@ -3140,7 +3812,10 @@ mod finalmask_form_tests {
             json!({"password": "p", "profiles": [{"username": "Notch", "uuid": "069a79f444e94726a5befca90e38aaf5"}]})
         );
 
-        assert!(xmc_hostname_note(StreamDirection::Inbound, true).is_some_and(|note| note.contains("ignored")));
+        assert!(
+            xmc_hostname_note(StreamDirection::Inbound, true)
+                .is_some_and(|note| note.contains("ignored"))
+        );
         assert_eq!(xmc_hostname_note(StreamDirection::Inbound, false), None);
         assert_eq!(xmc_hostname_note(StreamDirection::Outbound, true), None);
         assert!(xmc_profiles_note(StreamDirection::Inbound).contains("accepts only"));
@@ -3159,7 +3834,10 @@ mod finalmask_form_tests {
         });
         for (original, is_typed) in [
             (typed, true),
-            (json!({"clients": [[{"type": "STR", "packet": "\u{1}"}]]}), true),
+            (
+                json!({"clients": [[{"type": "STR", "packet": "\u{1}"}]]}),
+                true,
+            ),
             // Shown as they are, Save reports them.
             (json!({"servers": [[{"packet": [1], "rand": 2}]]}), true),
             // Not representable losslessly: raw JSON.
@@ -3169,11 +3847,15 @@ mod finalmask_form_tests {
             let ctx = egui::Context::default();
             let mut settings = original.clone();
             for _ in 0..3 {
-                assert!(!frame_on(&ctx, FinalMaskChain::Tcp, "header-custom", &mut settings), "{original}");
+                assert!(
+                    !frame_on(&ctx, FinalMaskChain::Tcp, "header-custom", &mut settings),
+                    "{original}"
+                );
             }
             assert_eq!(settings, original);
             let state_id = root_id(&ctx, ("finalmask_form", "tcp", 0usize));
-            let stored = ctx.data(|d| d.get_temp::<FinalMaskFormState<HeaderCustomTcpSettings>>(state_id));
+            let stored =
+                ctx.data(|d| d.get_temp::<FinalMaskFormState<HeaderCustomTcpSettings>>(state_id));
             assert_eq!(stored.is_some(), is_typed, "{original}");
         }
         // `header-custom` in `udp[]` has another schema: the UDP form, never the TCP one.
@@ -3181,8 +3863,14 @@ mod finalmask_form_tests {
         let mut settings = json!({"client": [{"rand": 4}]});
         assert!(!frame(&ctx, "header-custom", &mut settings));
         let state_id = root_id(&ctx, ("finalmask_form", "udp", 0usize));
-        assert!(ctx.data(|d| d.get_temp::<FinalMaskFormState<HeaderCustomTcpSettings>>(state_id)).is_none());
-        assert!(ctx.data(|d| d.get_temp::<FinalMaskFormState<HeaderCustomUdpSettings>>(state_id)).is_some());
+        assert!(
+            ctx.data(|d| d.get_temp::<FinalMaskFormState<HeaderCustomTcpSettings>>(state_id))
+                .is_none()
+        );
+        assert!(
+            ctx.data(|d| d.get_temp::<FinalMaskFormState<HeaderCustomUdpSettings>>(state_id))
+                .is_some()
+        );
     }
 
     /// Stage 2.3: the UDP form shows settings as they are — a non-canonical `mode`, a `delay`
@@ -3191,9 +3879,15 @@ mod finalmask_form_tests {
     #[test]
     fn header_custom_udp_form_never_rewrites_settings() {
         for (original, is_typed) in [
-            (json!({"mode": "standalone", "client": [{"type": "str", "packet": "hi\r\n", "capture": "h"}],
-                    "server": [{"reuse": "h"}], "x": 1}), true),
-            (json!({"mode": "Prefix", "client": [{"rand": 2, "delay": 5}], "server": []}), true),
+            (
+                json!({"mode": "standalone", "client": [{"type": "str", "packet": "hi\r\n", "capture": "h"}],
+                    "server": [{"reuse": "h"}], "x": 1}),
+                true,
+            ),
+            (
+                json!({"mode": "Prefix", "client": [{"rand": 2, "delay": 5}], "server": []}),
+                true,
+            ),
             (json!({"server": [{"reuse": "unknown"}]}), true),
             (json!({"mode": 1}), false),
             (json!({"client": [{"packet": null}]}), false),
@@ -3205,7 +3899,8 @@ mod finalmask_form_tests {
             }
             assert_eq!(settings, original);
             let state_id = root_id(&ctx, ("finalmask_form", "udp", 0usize));
-            let stored = ctx.data(|d| d.get_temp::<FinalMaskFormState<HeaderCustomUdpSettings>>(state_id));
+            let stored =
+                ctx.data(|d| d.get_temp::<FinalMaskFormState<HeaderCustomUdpSettings>>(state_id));
             assert_eq!(stored.is_some(), is_typed, "{original}");
         }
     }
@@ -3217,7 +3912,8 @@ mod finalmask_form_tests {
         let mut changed = false;
         ctx.run_ui(egui::RawInput::default(), |ui| {
             let mut form =
-                FinalMaskForm::begin(ui, &settings, "udp", 0, parse_header_custom_udp_settings).expect("typed");
+                FinalMaskForm::begin(ui, &settings, "udp", 0, parse_header_custom_udp_settings)
+                    .expect("typed");
             form.draft.mode = "standalone".to_owned();
             changed = form.finish(ui, &mut settings, header_custom_udp_settings_to_value);
         })
@@ -3233,14 +3929,23 @@ mod finalmask_form_tests {
     fn header_custom_udp_notes_follow_mode_and_side() {
         use HeaderCustomUdpGroup::{Client, Server};
         use StreamDirection::{Inbound, Outbound};
-        assert!(header_custom_udp_group_writes(Server, Inbound) && header_custom_udp_group_writes(Client, Outbound));
-        assert!(!header_custom_udp_group_writes(Client, Inbound) && !header_custom_udp_group_writes(Server, Outbound));
+        assert!(
+            header_custom_udp_group_writes(Server, Inbound)
+                && header_custom_udp_group_writes(Client, Outbound)
+        );
+        assert!(
+            !header_custom_udp_group_writes(Client, Inbound)
+                && !header_custom_udp_group_writes(Server, Outbound)
+        );
         assert!(header_custom_udp_group_note(Client, Inbound, false).contains("dropped"));
         assert!(header_custom_udp_group_note(Server, Inbound, false).starts_with("Put in front"));
         assert!(header_custom_udp_group_note(Client, Inbound, true).contains("exactly this size"));
         assert!(header_custom_udp_group_note(Server, Outbound, true).contains("waits for"));
         assert!(header_custom_udp_mode_note("").is_some_and(|note| note.contains("Every packet")));
-        assert!(header_custom_udp_mode_note("standalone").is_some_and(|note| note.contains("handshake")));
+        assert!(
+            header_custom_udp_mode_note("standalone")
+                .is_some_and(|note| note.contains("handshake"))
+        );
         // Case-sensitive like the core: the `Build()` error under the layer says it.
         assert_eq!(header_custom_udp_mode_note("Prefix"), None);
     }
@@ -3252,7 +3957,8 @@ mod finalmask_form_tests {
         let mut changed = false;
         ctx.run_ui(egui::RawInput::default(), |ui| {
             let mut form =
-                FinalMaskForm::begin(ui, &settings, "tcp", 0, parse_header_custom_tcp_settings).expect("typed");
+                FinalMaskForm::begin(ui, &settings, "tcp", 0, parse_header_custom_tcp_settings)
+                    .expect("typed");
             form.draft.clients.sequences[0][1].rand = "8".to_owned();
             form.draft.clients.sequences[0].swap(0, 1);
             changed = form.finish(ui, &mut settings, header_custom_tcp_settings_to_value);
@@ -3270,9 +3976,16 @@ mod finalmask_form_tests {
         use HeaderCustomTcpGroup::{Clients, Errors, Servers};
         use StreamDirection::{Inbound, Outbound};
         let item = |value: serde_json::Value| {
-            parse_header_custom_tcp_settings(&json!({"clients": [[value]]})).expect("typed").clients.sequences[0][0].clone()
+            parse_header_custom_tcp_settings(&json!({"clients": [[value]]}))
+                .expect("typed")
+                .clients
+                .sequences[0][0]
+                .clone()
         };
-        assert_eq!(header_custom_item_note(&item(json!({"rand": 8})), true).as_deref(), Some("Sends 8 random bytes, values 0-255"));
+        assert_eq!(
+            header_custom_item_note(&item(json!({"rand": 8})), true).as_deref(),
+            Some("Sends 8 random bytes, values 0-255")
+        );
         assert_eq!(
             header_custom_item_note(&item(json!({"rand": 8, "delay": 5})), false).as_deref(),
             Some("Accepts any 8 bytes · delay is not used when receiving")
@@ -3281,18 +3994,34 @@ mod finalmask_form_tests {
             header_custom_item_note(&item(json!({"reuse": "n", "delay": "5-10"})), true).as_deref(),
             Some("Sends the bytes saved as `n` · after a 5-10 ms pause")
         );
-        assert!(header_custom_item_note(&item(json!({"packet": [1], "capture": "h"})), false).unwrap().ends_with("saved as `h`"));
+        assert!(
+            header_custom_item_note(&item(json!({"packet": [1], "capture": "h"})), false)
+                .unwrap()
+                .ends_with("saved as `h`")
+        );
         // Several kinds: the `Build()` error under the layer says it.
-        assert_eq!(header_custom_item_note(&item(json!({"packet": [1], "rand": 1})), true), None);
+        assert_eq!(
+            header_custom_item_note(&item(json!({"packet": [1], "rand": 1})), true),
+            None
+        );
 
         // `tcp.go`: the server reads clients and writes servers / errors; the client never uses errors.
         assert_eq!(header_custom_group_writes(Clients, Inbound), Some(false));
         assert_eq!(header_custom_group_writes(Servers, Inbound), Some(true));
         assert_eq!(header_custom_group_writes(Clients, Outbound), Some(true));
         assert_eq!(header_custom_group_writes(Errors, Outbound), None);
-        assert_eq!(header_custom_group_note(Errors, Outbound, true).1, WARNING_COLOR);
-        assert_eq!(header_custom_group_note(Errors, Outbound, false).1, HINT_COLOR);
-        assert_eq!(header_custom_group_note(Errors, Inbound, true).1, HINT_COLOR);
+        assert_eq!(
+            header_custom_group_note(Errors, Outbound, true).1,
+            WARNING_COLOR
+        );
+        assert_eq!(
+            header_custom_group_note(Errors, Outbound, false).1,
+            HINT_COLOR
+        );
+        assert_eq!(
+            header_custom_group_note(Errors, Inbound, true).1,
+            HINT_COLOR
+        );
     }
 
     #[test]
@@ -3315,7 +4044,11 @@ mod finalmask_form_tests {
         let modes = lenient_udphop_modes("intervalLocal, PerConnRemote,bogus");
         assert_eq!(
             modes,
-            UdpHopModes { interval_local: true, interval_remote: false, per_conn_remote: true }
+            UdpHopModes {
+                interval_local: true,
+                interval_remote: false,
+                per_conn_remote: true
+            }
         );
         // Toggling rewrites it in the core's form.
         assert_eq!(modes.to_mode_text(), "intervalLocal,perConnRemote");
@@ -3340,7 +4073,12 @@ mod finalmask_form_tests {
         assert!(changed);
         // The token keeps its meaning; `:` is now percent-encoded.
         assert_eq!(settings["url"], "realm://a%3Ab@realm.example.com:8443/room");
-        assert_eq!(parse_realm_url(settings["url"].as_str().unwrap()).unwrap().token, "a:b");
+        assert_eq!(
+            parse_realm_url(settings["url"].as_str().unwrap())
+                .unwrap()
+                .token,
+            "a:b"
+        );
     }
 
     /// Stage 2.1: picking a header rewrites only `header`; `value` and unknown keys stay as typed.
@@ -3351,13 +4089,17 @@ mod finalmask_form_tests {
         let mut changed = false;
         ctx.run_ui(egui::RawInput::default(), |ui| {
             let mut form =
-                FinalMaskForm::begin(ui, &settings, "udp", 0, parse_mkcp_legacy_settings).expect("typed");
+                FinalMaskForm::begin(ui, &settings, "udp", 0, parse_mkcp_legacy_settings)
+                    .expect("typed");
             form.draft.header = "dns".to_owned();
             changed = form.finish(ui, &mut settings, mkcp_legacy_settings_to_value);
         })
         .drop_without_applying_deltas();
         assert!(changed);
-        assert_eq!(settings, json!({"header": "dns", "value": " pw ", "future": true}));
+        assert_eq!(
+            settings,
+            json!({"header": "dns", "value": " pw ", "future": true})
+        );
     }
 
     #[test]
@@ -3366,9 +4108,19 @@ mod finalmask_form_tests {
         assert!(note.contains("ignored") && color == WARNING_COLOR, "{note}");
         let (note, color) = mkcp_legacy_mode_note(Some(&MkcpLegacyMode::Header("utp")), false);
         assert!(!note.contains("ignored") && color == HINT_COLOR, "{note}");
-        let dns = MkcpLegacyMode::Dns { domain: MKCP_LEGACY_DEFAULT_DNS_DOMAIN.to_owned() };
-        assert!(mkcp_legacy_mode_note(Some(&dns), false).0.contains("www.baidu.com"));
-        assert!(mkcp_legacy_mode_note(Some(&MkcpLegacyMode::Aes128Gcm), true).0.contains("password"));
+        let dns = MkcpLegacyMode::Dns {
+            domain: MKCP_LEGACY_DEFAULT_DNS_DOMAIN.to_owned(),
+        };
+        assert!(
+            mkcp_legacy_mode_note(Some(&dns), false)
+                .0
+                .contains("www.baidu.com")
+        );
+        assert!(
+            mkcp_legacy_mode_note(Some(&MkcpLegacyMode::Aes128Gcm), true)
+                .0
+                .contains("password")
+        );
         // An invalid header: the `Build()` error under the layer says it, no second line.
         assert!(mkcp_legacy_mode_note(None, true).0.is_empty());
     }
@@ -3381,8 +4133,8 @@ mod finalmask_form_tests {
         // A real edit is written.
         let mut changed = false;
         ctx.run_ui(egui::RawInput::default(), |ui| {
-            let mut form =
-                FinalMaskForm::begin(ui, &settings, "udp", 0, parse_noise_mask_settings).expect("typed");
+            let mut form = FinalMaskForm::begin(ui, &settings, "udp", 0, parse_noise_mask_settings)
+                .expect("typed");
             form.draft.reset.text = "5".to_owned();
             changed = form.finish(ui, &mut settings, noise_mask_settings_to_value);
         })
@@ -3394,8 +4146,8 @@ mod finalmask_form_tests {
         // typed text is kept for the next keystroke instead of collapsing back to "1".
         let written = settings.clone();
         ctx.run_ui(egui::RawInput::default(), |ui| {
-            let mut form =
-                FinalMaskForm::begin(ui, &settings, "udp", 0, parse_noise_mask_settings).expect("typed");
+            let mut form = FinalMaskForm::begin(ui, &settings, "udp", 0, parse_noise_mask_settings)
+                .expect("typed");
             form.draft.noise[0].packet.text = "1,".to_owned();
             changed = form.finish(ui, &mut settings, noise_mask_settings_to_value);
         })
@@ -3453,7 +4205,11 @@ mod finalmask_form_tests {
     }
 
     /// One egui frame of the `quicParams` editor; returns its "changed".
-    fn quic_frame(ctx: &egui::Context, direction: StreamDirection, draft: &mut QuicParamsDraft) -> bool {
+    fn quic_frame(
+        ctx: &egui::Context,
+        direction: StreamDirection,
+        draft: &mut QuicParamsDraft,
+    ) -> bool {
         quic_frame_on(ctx, direction, QuicTransport::Hysteria, draft)
     }
 
@@ -3494,8 +4250,16 @@ mod finalmask_form_tests {
                     let ctx = egui::Context::default();
                     let original = parse_quic_params(value.as_object().expect("object"));
                     let mut draft = original.clone();
-                    for _ in 0..3 {
-                        assert!(!quic_frame_on(&ctx, direction, transport, &mut draft), "{value} reported a change");
+                    for language in [
+                        crate::storage::HelpLanguage::English,
+                        crate::storage::HelpLanguage::Russian,
+                        crate::storage::HelpLanguage::English,
+                    ] {
+                        crate::gui::pages::set_help_language(&ctx, language);
+                        assert!(
+                            !quic_frame_on(&ctx, direction, transport, &mut draft),
+                            "{value} reported a change"
+                        );
                     }
                     assert_eq!(draft, original, "{value} was rewritten");
                 }
@@ -3514,11 +4278,18 @@ mod finalmask_form_tests {
         assert!(!quic_frame(&ctx, StreamDirection::Inbound, &mut draft));
         let id = root_id(&ctx, "quic_params_number").with("maxIdleTimeout");
         assert!(
-            ctx.data(|d| d.get_temp::<SourcedTextBuffer<Option<i64>>>(id)).is_some(),
+            ctx.data(|d| d.get_temp::<SourcedTextBuffer<Option<i64>>>(id))
+                .is_some(),
             "the field stores its buffer under the editor's root id"
         );
         ctx.data_mut(|d| {
-            d.insert_temp(id, SourcedTextBuffer { source: Some(30_i64), text: "-".to_owned() });
+            d.insert_temp(
+                id,
+                SourcedTextBuffer {
+                    source: Some(30_i64),
+                    text: "-".to_owned(),
+                },
+            );
         });
         assert!(!quic_frame(&ctx, StreamDirection::Inbound, &mut draft));
         assert_eq!(draft.max_idle_timeout, Some(30));
@@ -3528,4 +4299,3 @@ mod finalmask_form_tests {
         assert_eq!(stored.text, "-");
     }
 }
-

@@ -102,10 +102,7 @@ impl InboundClientProtocol {
         } else {
             Err(ConfigModifyError::new(
                 ConfigModifyErrorKind::UnsupportedInbound,
-                format!(
-                    "client editing for {} is not enabled yet",
-                    self.as_wire()
-                ),
+                format!("client editing for {} is not enabled yet", self.as_wire()),
             ))
         }
     }

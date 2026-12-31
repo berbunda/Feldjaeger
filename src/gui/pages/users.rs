@@ -7,11 +7,10 @@
 use egui::{Color32, ComboBox, RichText, Sense, Ui};
 
 use crate::app::{
-    ApplicationService, AddUserRequest, DeleteUserRequest, InboundClientSummary, MISSING_FIELD,
+    AddUserRequest, ApplicationService, DeleteUserRequest, InboundClientSummary, MISSING_FIELD,
     SecretFieldDraft, SecretString, TrojanClientSummary, UpdateUserRequest, UsersPageModel,
     UsersPageState, UsersProtocolUi, UsersSortColumn, generate_client_auth, generate_client_uuid,
-    hysteria_row_display, selected_users_protocol,
-    trojan_row_display, user_row_display,
+    hysteria_row_display, selected_users_protocol, trojan_row_display, user_row_display,
 };
 use crate::xray::{
     AddInboundClientRequest, HysteriaClientSummary, UpdateInboundClientRequest, UserSummary,
@@ -184,8 +183,7 @@ enum SelectedClientRow<'a> {
 /// Renders the Users tab for the currently selected inbound.
 pub fn show(ui: &mut Ui, service: &mut ApplicationService) {
     let model = service.users_page_model();
-    let protocol =
-        selected_users_protocol(&model.inbound_choices, model.selected_inbound_index);
+    let protocol = selected_users_protocol(&model.inbound_choices, model.selected_inbound_index);
 
     match model.state {
         UsersPageState::NoSshConnection
@@ -324,17 +322,19 @@ fn show_protocol_users_body(
                 .and_then(|index| service.hy2_share_blocked_reason(index))
             {
                 // The client can still be set up by hand (Roadmap §2.6 stage 6.1).
-                let by_hand = model
-                    .selected_inbound_index
-                    .is_some_and(|index| matches!(service.client_share_finalmask(index), Ok(Some(_))));
+                let by_hand = model.selected_inbound_index.is_some_and(|index| {
+                    matches!(service.client_share_finalmask(index), Ok(Some(_)))
+                });
                 let hint = if by_hand {
                     " — use \"Copy client finalmask JSON\" in a user's context menu to set up the client by hand"
                 } else {
                     ""
                 };
                 ui.label(
-                    RichText::new(format!("Share links are disabled for this inbound: {reason}{hint}"))
-                        .color(SHARE_WARNING_COLOR),
+                    RichText::new(format!(
+                        "Share links are disabled for this inbound: {reason}{hint}"
+                    ))
+                    .color(SHARE_WARNING_COLOR),
                 );
                 ui.add_space(6.0);
             }
@@ -514,11 +514,7 @@ fn selected_trojan_row_key(ui: &Ui) -> Option<(usize, usize)> {
     selected_summary_row_key(ui)
 }
 
-fn show_trojan_table(
-    ui: &mut Ui,
-    service: &mut ApplicationService,
-    rows: &[TrojanClientSummary],
-) {
+fn show_trojan_table(ui: &mut Ui, service: &mut ApplicationService, rows: &[TrojanClientSummary]) {
     let busy = service.is_user_mutation_busy();
     let selected_key = selected_trojan_row_key(ui);
 
@@ -536,15 +532,13 @@ fn show_trojan_table(
 
             for row in rows {
                 let display = trojan_row_display(row);
-                let is_selected =
-                    selected_key == Some((row.inbound_index, row.client_index));
+                let is_selected = selected_key == Some((row.inbound_index, row.client_index));
                 let email_text = if is_selected {
                     format!("› {}", display.email)
                 } else {
                     display.email.clone()
                 };
-                let response =
-                    ui.add(egui::Label::new(&email_text).sense(Sense::click()));
+                let response = ui.add(egui::Label::new(&email_text).sense(Sense::click()));
                 if response.clicked() {
                     set_selected_summary_row(ui, row.inbound_index, row.client_index);
                 }
@@ -566,7 +560,9 @@ fn show_trojan_context_menu(
     response.context_menu(|ui| {
         if ui.button("Copy email").clicked() {
             ui.ctx().copy_text(
-                row.email.clone().unwrap_or_else(|| MISSING_FIELD.to_owned()),
+                row.email
+                    .clone()
+                    .unwrap_or_else(|| MISSING_FIELD.to_owned()),
             );
             ui.close();
         }
@@ -640,15 +636,13 @@ fn show_hysteria_table(
 
             for row in rows {
                 let display = hysteria_row_display(row);
-                let is_selected =
-                    selected_key == Some((row.inbound_index, row.client_index));
+                let is_selected = selected_key == Some((row.inbound_index, row.client_index));
                 let email_text = if is_selected {
                     format!("› {}", display.email)
                 } else {
                     display.email.clone()
                 };
-                let response =
-                    ui.add(egui::Label::new(&email_text).sense(Sense::click()));
+                let response = ui.add(egui::Label::new(&email_text).sense(Sense::click()));
                 if response.clicked() {
                     set_selected_summary_row(ui, row.inbound_index, row.client_index);
                 }
@@ -671,7 +665,9 @@ fn show_hysteria_context_menu(
     response.context_menu(|ui| {
         if ui.button("Copy email").clicked() {
             ui.ctx().copy_text(
-                row.email.clone().unwrap_or_else(|| MISSING_FIELD.to_owned()),
+                row.email
+                    .clone()
+                    .unwrap_or_else(|| MISSING_FIELD.to_owned()),
             );
             ui.close();
         }
@@ -1136,10 +1132,7 @@ fn show_delete_trojan_dialog(ui: &mut Ui, service: &mut ApplicationService) {
 
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(!busy, egui::Button::new("Delete"))
-                    .clicked()
-                {
+                if ui.add_enabled(!busy, egui::Button::new("Delete")).clicked() {
                     use crate::app::DeleteUserRequest;
                     let result = service.start_delete_trojan_client(DeleteUserRequest {
                         inbound_index,
@@ -1370,14 +1363,14 @@ fn show_edit_hysteria_dialog(ui: &mut Ui, service: &mut ApplicationService) {
 
                     ui.label("Level:");
                     let mut level_text = level.to_string();
-                    if ui.text_edit_singleline(&mut level_text).changed() {
-                        if let Ok(parsed) = level_text.trim().parse::<u32>() {
-                            with_dialog_draft(ui, |d| {
-                                if let ClientDialogDraft::EditHysteria { level, .. } = d {
-                                    *level = parsed;
-                                }
-                            });
-                        }
+                    if ui.text_edit_singleline(&mut level_text).changed()
+                        && let Ok(parsed) = level_text.trim().parse::<u32>()
+                    {
+                        with_dialog_draft(ui, |d| {
+                            if let ClientDialogDraft::EditHysteria { level, .. } = d {
+                                *level = parsed;
+                            }
+                        });
                     }
                     ui.end_row();
                 });
@@ -1487,10 +1480,7 @@ fn show_delete_hysteria_dialog(ui: &mut Ui, service: &mut ApplicationService) {
 
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(!busy, egui::Button::new("Delete"))
-                    .clicked()
-                {
+                if ui.add_enabled(!busy, egui::Button::new("Delete")).clicked() {
                     let result = service.start_delete_hysteria_client(DeleteUserRequest {
                         inbound_index,
                         client_index,
@@ -1569,11 +1559,12 @@ pub(crate) fn open_add_dialog_prefilled(
 }
 
 fn open_edit_dialog(ui: &Ui, service: &ApplicationService, row: &UserSummary) {
-    let (flow, unsupported_flow_hint) = match row.flow.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-        None => (VlessFlowChoice::None, None),
-        Some("xtls-rprx-vision") => (VlessFlowChoice::XtlsRprxVision, None),
-        Some(other) => (VlessFlowChoice::None, Some(other.to_owned())),
-    };
+    let (flow, unsupported_flow_hint) =
+        match row.flow.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            None => (VlessFlowChoice::None, None),
+            Some("xtls-rprx-vision") => (VlessFlowChoice::XtlsRprxVision, None),
+            Some(other) => (VlessFlowChoice::None, Some(other.to_owned())),
+        };
     let reverse = ReverseDraftFields {
         enabled: row.reverse_tag.is_some(),
         tag: row.reverse_tag.clone().unwrap_or_default(),
@@ -1671,7 +1662,12 @@ fn open_add_trojan_dialog(ui: &Ui, inbound_index: usize) {
 }
 
 /// Opens Add Trojan pre-filled from an imported share URI (Roadmap §3:133).
-pub(crate) fn open_add_trojan_dialog_prefilled(ui: &Ui, inbound_index: usize, email: String, password: String) {
+pub(crate) fn open_add_trojan_dialog_prefilled(
+    ui: &Ui,
+    inbound_index: usize,
+    email: String,
+    password: String,
+) {
     with_dialog_draft(ui, |draft| {
         *draft = ClientDialogDraft::AddTrojan {
             inbound_index,
@@ -1717,11 +1713,7 @@ fn open_edit_trojan_dialog(ui: &Ui, service: &ApplicationService, row: &TrojanCl
     });
 }
 
-fn open_delete_trojan_dialog(
-    ui: &Ui,
-    service: &ApplicationService,
-    row: &TrojanClientSummary,
-) {
+fn open_delete_trojan_dialog(ui: &Ui, service: &ApplicationService, row: &TrojanClientSummary) {
     let fingerprint = match service.client_fingerprint(row.inbound_index, row.client_index) {
         Ok(v) => v,
         Err(message) => {
@@ -1729,7 +1721,10 @@ fn open_delete_trojan_dialog(
                 *draft = ClientDialogDraft::DeleteTrojan {
                     inbound_index: row.inbound_index,
                     client_index: row.client_index,
-                    email_label: row.email.clone().unwrap_or_else(|| MISSING_FIELD.to_owned()),
+                    email_label: row
+                        .email
+                        .clone()
+                        .unwrap_or_else(|| MISSING_FIELD.to_owned()),
                     expected_fingerprint: String::new(),
                     error: Some(message),
                 };
@@ -1741,7 +1736,10 @@ fn open_delete_trojan_dialog(
         *draft = ClientDialogDraft::DeleteTrojan {
             inbound_index: row.inbound_index,
             client_index: row.client_index,
-            email_label: row.email.clone().unwrap_or_else(|| MISSING_FIELD.to_owned()),
+            email_label: row
+                .email
+                .clone()
+                .unwrap_or_else(|| MISSING_FIELD.to_owned()),
             expected_fingerprint: fingerprint,
             error: None,
         };
@@ -1749,7 +1747,12 @@ fn open_delete_trojan_dialog(
 }
 
 /// Opens Add Hysteria pre-filled from an imported share URI (Roadmap §3:133).
-pub(crate) fn open_add_hysteria_dialog_prefilled(ui: &Ui, inbound_index: usize, email: String, auth: String) {
+pub(crate) fn open_add_hysteria_dialog_prefilled(
+    ui: &Ui,
+    inbound_index: usize,
+    email: String,
+    auth: String,
+) {
     with_dialog_draft(ui, |draft| {
         *draft = ClientDialogDraft::AddHysteria {
             inbound_index,
@@ -1808,11 +1811,7 @@ fn open_edit_hysteria_dialog(ui: &Ui, service: &ApplicationService, row: &Hyster
     });
 }
 
-fn open_delete_hysteria_dialog(
-    ui: &Ui,
-    service: &ApplicationService,
-    row: &HysteriaClientSummary,
-) {
+fn open_delete_hysteria_dialog(ui: &Ui, service: &ApplicationService, row: &HysteriaClientSummary) {
     let fingerprint = match service.client_fingerprint(row.inbound_index, row.client_index) {
         Ok(v) => v,
         Err(message) => {
@@ -1820,7 +1819,10 @@ fn open_delete_hysteria_dialog(
                 *draft = ClientDialogDraft::DeleteHysteria {
                     inbound_index: row.inbound_index,
                     client_index: row.client_index,
-                    email_label: row.email.clone().unwrap_or_else(|| MISSING_FIELD.to_owned()),
+                    email_label: row
+                        .email
+                        .clone()
+                        .unwrap_or_else(|| MISSING_FIELD.to_owned()),
                     expected_fingerprint: String::new(),
                     error: Some(message),
                 };
@@ -1832,7 +1834,10 @@ fn open_delete_hysteria_dialog(
         *draft = ClientDialogDraft::DeleteHysteria {
             inbound_index: row.inbound_index,
             client_index: row.client_index,
-            email_label: row.email.clone().unwrap_or_else(|| MISSING_FIELD.to_owned()),
+            email_label: row
+                .email
+                .clone()
+                .unwrap_or_else(|| MISSING_FIELD.to_owned()),
             expected_fingerprint: fingerprint,
             error: None,
         };
@@ -1840,19 +1845,17 @@ fn open_delete_hysteria_dialog(
 }
 
 fn show_dialogs(ui: &mut Ui, service: &mut ApplicationService) {
-    let kind = with_dialog_draft(ui, |draft| {
-        match draft {
-            ClientDialogDraft::None => 0,
-            ClientDialogDraft::AddVless { .. } => 1,
-            ClientDialogDraft::EditVless { .. } => 2,
-            ClientDialogDraft::DeleteVless { .. } => 3,
-            ClientDialogDraft::AddTrojan { .. } => 4,
-            ClientDialogDraft::EditTrojan { .. } => 5,
-            ClientDialogDraft::DeleteTrojan { .. } => 6,
-            ClientDialogDraft::AddHysteria { .. } => 7,
-            ClientDialogDraft::EditHysteria { .. } => 8,
-            ClientDialogDraft::DeleteHysteria { .. } => 9,
-        }
+    let kind = with_dialog_draft(ui, |draft| match draft {
+        ClientDialogDraft::None => 0,
+        ClientDialogDraft::AddVless { .. } => 1,
+        ClientDialogDraft::EditVless { .. } => 2,
+        ClientDialogDraft::DeleteVless { .. } => 3,
+        ClientDialogDraft::AddTrojan { .. } => 4,
+        ClientDialogDraft::EditTrojan { .. } => 5,
+        ClientDialogDraft::DeleteTrojan { .. } => 6,
+        ClientDialogDraft::AddHysteria { .. } => 7,
+        ClientDialogDraft::EditHysteria { .. } => 8,
+        ClientDialogDraft::DeleteHysteria { .. } => 9,
     });
     match kind {
         1 => show_add_dialog(ui, service),
@@ -1941,9 +1944,15 @@ fn show_client_finalmask_items(ui: &mut Ui, service: &ApplicationService, inboun
              connect without these masks and fail — give them the JSON."
         )
     } else {
-        format!("Clients need FinalMask layers ({layers}); hy2 links carry only a plain salamander obfs.")
+        format!(
+            "Clients need FinalMask layers ({layers}); hy2 links carry only a plain salamander obfs."
+        )
     };
-    ui.label(RichText::new(about).size(12.0).color(Color32::from_rgb(140, 140, 140)));
+    ui.label(
+        RichText::new(about)
+            .size(12.0)
+            .color(Color32::from_rgb(140, 140, 140)),
+    );
     for note in &finalmask.notes {
         ui.label(RichText::new(note).size(12.0).color(SHARE_WARNING_COLOR));
     }
@@ -1951,11 +1960,13 @@ fn show_client_finalmask_items(ui: &mut Ui, service: &ApplicationService, inboun
 
 /// Opens the QR dialog for a freshly built share URI (Roadmap §3:122).
 fn open_qr_dialog(ui: &Ui, uri: String) {
-    ui.ctx().data_mut(|data| data.insert_temp(qr_dialog_id(), uri));
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(qr_dialog_id(), uri));
 }
 
 fn close_qr_dialog(ui: &Ui) {
-    ui.ctx().data_mut(|data| data.remove::<String>(qr_dialog_id()));
+    ui.ctx()
+        .data_mut(|data| data.remove::<String>(qr_dialog_id()));
 }
 
 fn show_qr_dialog(ui: &mut Ui) {
@@ -2387,9 +2398,7 @@ fn show_delete_dialog(ui: &mut Ui, service: &mut ApplicationService) {
         .show(ui.ctx(), |ui| {
             let (email, error) = with_dialog_draft(ui, |draft| {
                 if let ClientDialogDraft::DeleteVless {
-                    email_label,
-                    error,
-                    ..
+                    email_label, error, ..
                 } = draft
                 {
                     (email_label.clone(), error.clone())
@@ -2427,8 +2436,7 @@ fn show_delete_dialog(ui: &mut Ui, service: &mut ApplicationService) {
                                 (None, None, String::new())
                             }
                         });
-                    if let (Some(inbound_index), Some(client_index)) =
-                        (inbound_index, client_index)
+                    if let (Some(inbound_index), Some(client_index)) = (inbound_index, client_index)
                     {
                         match service.start_delete_user(DeleteUserRequest {
                             inbound_index,

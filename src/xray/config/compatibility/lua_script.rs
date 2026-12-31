@@ -34,7 +34,9 @@ use crate::xray::config::routing_settings::{DomainStrategy, RoutingSettings};
 const INLINE_SCRIPT_PREFIXES: &[&str] = &["base64:", "base64+gzip:"];
 
 fn is_inline(path: &str) -> bool {
-    INLINE_SCRIPT_PREFIXES.iter().any(|prefix| path.starts_with(prefix))
+    INLINE_SCRIPT_PREFIXES
+        .iter()
+        .any(|prefix| path.starts_with(prefix))
 }
 
 /// Path notes: inline form, extension, relative path.
@@ -87,7 +89,10 @@ pub fn routing_script_conflicts(settings: &RoutingSettings) -> Vec<String> {
     }
     let mut conflicts = Vec::new();
     if settings.domain_strategy != DomainStrategy::AsIs {
-        conflicts.push(format!("domainStrategy \"{}\"", settings.domain_strategy.as_str()));
+        conflicts.push(format!(
+            "domainStrategy \"{}\"",
+            settings.domain_strategy.as_str()
+        ));
     }
     if !settings.rules.is_empty() {
         conflicts.push(format!("rules ({})", settings.rules.len()));
@@ -142,7 +147,10 @@ fn conflict_message(key: &str, conflicts: &[String], core: Option<XrayCoreVersio
 
 /// Why the Routing Save must stop: a script next to keys the installed core refuses.
 /// `None` on a core before v26.10.17 — there the conflict is only a note.
-pub fn routing_script_save_error(settings: &RoutingSettings, core: Option<XrayCoreVersion>) -> Option<String> {
+pub fn routing_script_save_error(
+    settings: &RoutingSettings,
+    core: Option<XrayCoreVersion>,
+) -> Option<String> {
     let conflicts = routing_script_conflicts(settings);
     (!conflicts.is_empty() && CoreFeature::LuaScriptExclusive.available_in(core))
         .then(|| conflict_message("routing.script", &conflicts, core))
@@ -150,7 +158,10 @@ pub fn routing_script_save_error(settings: &RoutingSettings, core: Option<XrayCo
 
 /// Why the DNS Save must stop: a script next to keys the installed core refuses.
 /// `None` on a core before v26.10.17 — there the conflict is only a note.
-pub fn dns_script_save_error(settings: &DnsSettings, core: Option<XrayCoreVersion>) -> Option<String> {
+pub fn dns_script_save_error(
+    settings: &DnsSettings,
+    core: Option<XrayCoreVersion>,
+) -> Option<String> {
     let conflicts = dns_script_conflicts(settings);
     (!conflicts.is_empty() && CoreFeature::LuaScriptExclusive.available_in(core))
         .then(|| conflict_message("dns.script", &conflicts, core))
@@ -166,7 +177,10 @@ fn upgrade_note(key: &str, conflicts: &[String]) -> String {
 }
 
 /// Notes for the Routing page: what `routing.script` does, conflicts by core version, the path.
-pub fn routing_script_notes(settings: &RoutingSettings, core: Option<XrayCoreVersion>) -> Vec<String> {
+pub fn routing_script_notes(
+    settings: &RoutingSettings,
+    core: Option<XrayCoreVersion>,
+) -> Vec<String> {
     let Some(path) = settings.script.as_deref() else {
         return Vec::new();
     };
@@ -185,7 +199,9 @@ pub fn routing_script_notes(settings: &RoutingSettings, core: Option<XrayCoreVer
         notes.push(error);
     } else if !conflicts.is_empty() {
         if !settings.rules.is_empty() {
-            notes.push("This core does not apply the rules below while the script is set.".to_owned());
+            notes.push(
+                "This core does not apply the rules below while the script is set.".to_owned(),
+            );
         }
         notes.push(upgrade_note("routing.script", &conflicts));
     }
@@ -236,7 +252,10 @@ mod tests {
     const OLD: Option<XrayCoreVersion> = Some(XrayCoreVersion::new(26, 9, 30));
 
     fn routing(script: Option<&str>) -> RoutingSettings {
-        RoutingSettings { script: script.map(str::to_owned), ..RoutingSettings::defaults() }
+        RoutingSettings {
+            script: script.map(str::to_owned),
+            ..RoutingSettings::defaults()
+        }
     }
 
     #[test]
@@ -246,10 +265,16 @@ mod tests {
         assert_eq!(notes.len(), 1);
         assert!(notes[0].contains("HandleRoute"), "{notes:?}");
         // Unknown core = current core.
-        assert_eq!(routing_script_notes(&routing(Some("/etc/xray/route.lua")), None), notes);
+        assert_eq!(
+            routing_script_notes(&routing(Some("/etc/xray/route.lua")), None),
+            notes
+        );
         let notes = routing_script_notes(&routing(Some("route.lua")), OLD);
         assert_eq!(notes.len(), 1);
-        assert!(notes[0].contains("needs Xray-core v26.10.10") && notes[0].contains("applied as usual"), "{notes:?}");
+        assert!(
+            notes[0].contains("needs Xray-core v26.10.10") && notes[0].contains("applied as usual"),
+            "{notes:?}"
+        );
         let notes = routing_script_notes(&routing(Some("route.lua")), MID);
         assert!(notes[1].contains("not an absolute path"), "{notes:?}");
     }
@@ -261,15 +286,36 @@ mod tests {
         let mut settings = routing(Some("/etc/xray/route.lua"));
         assert!(routing_script_save_error(&settings, NEW).is_none());
         settings.domain_strategy = DomainStrategy::IpIfNonMatch;
-        settings.rules.push(RoutingRuleEntry { outbound_tag: Some("direct".to_owned()), ..RoutingRuleEntry::blank() });
-        assert_eq!(routing_script_conflicts(&settings), vec!["domainStrategy \"IPIfNonMatch\"", "rules (1)"]);
+        settings.rules.push(RoutingRuleEntry {
+            outbound_tag: Some("direct".to_owned()),
+            ..RoutingRuleEntry::blank()
+        });
+        assert_eq!(
+            routing_script_conflicts(&settings),
+            vec!["domainStrategy \"IPIfNonMatch\"", "rules (1)"]
+        );
         let error = routing_script_save_error(&settings, NEW).expect("v26.10.21 refuses");
-        assert!(error.starts_with("Xray-core v26.10.21 refuses routing.script together with"), "{error}");
-        assert!(routing_script_save_error(&settings, None).expect("unknown = current").contains("v26.10.17+"));
+        assert!(
+            error.starts_with("Xray-core v26.10.21 refuses routing.script together with"),
+            "{error}"
+        );
+        assert!(
+            routing_script_save_error(&settings, None)
+                .expect("unknown = current")
+                .contains("v26.10.17+")
+        );
         assert!(routing_script_save_error(&settings, MID).is_none());
         let notes = routing_script_notes(&settings, MID);
-        assert!(notes.iter().any(|n| n.contains("does not apply the rules")), "{notes:?}");
-        assert!(notes.iter().any(|n| n.contains("remove them before upgrading")), "{notes:?}");
+        assert!(
+            notes.iter().any(|n| n.contains("does not apply the rules")),
+            "{notes:?}"
+        );
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.contains("remove them before upgrading")),
+            "{notes:?}"
+        );
         assert!(routing_script_notes(&settings, NEW).contains(&error));
         settings.script = None;
         assert!(routing_script_conflicts(&settings).is_empty());
@@ -278,15 +324,31 @@ mod tests {
     #[test]
     fn path_notes_cover_extension_and_inline_form() {
         let notes = routing_script_notes(&routing(Some("/etc/xray/route.txt")), NEW);
-        assert!(notes.iter().any(|n| n.contains("does not end in .lua")), "{notes:?}");
+        assert!(
+            notes.iter().any(|n| n.contains("does not end in .lua")),
+            "{notes:?}"
+        );
         assert!(!notes.iter().any(|n| n.contains("unless")), "{notes:?}");
         // v26.10.29+: the extension is matched in any case (`xray run -test` 26.10.31).
         assert!(routing_script_notes(&routing(Some("/etc/xray/route.LUA")), NEW).len() == 1);
-        assert!(!routing_script_notes(&routing(Some("/etc/xray/route.txt")), MID).iter().any(|n| n.contains(".lua")));
+        assert!(
+            !routing_script_notes(&routing(Some("/etc/xray/route.txt")), MID)
+                .iter()
+                .any(|n| n.contains(".lua"))
+        );
         let notes = routing_script_notes(&routing(Some("base64:ZW5k")), NEW);
         assert_eq!(notes.len(), 2, "{notes:?}");
-        assert!(notes[1].contains("inline scripts (base64:) are disabled"), "{notes:?}");
-        let notes = dns_script_notes(&DnsSettings { script: Some("base64+gzip:x".to_owned()), ..DnsSettings::defaults() }, MID);
+        assert!(
+            notes[1].contains("inline scripts (base64:) are disabled"),
+            "{notes:?}"
+        );
+        let notes = dns_script_notes(
+            &DnsSettings {
+                script: Some("base64+gzip:x".to_owned()),
+                ..DnsSettings::defaults()
+            },
+            MID,
+        );
         assert!(notes[1].contains("as a file name"), "{notes:?}");
     }
 
@@ -294,9 +356,16 @@ mod tests {
     fn dns_notes_cover_script_and_server_ids() {
         let mut settings = DnsSettings::defaults();
         assert!(dns_script_notes(&settings, OLD).is_empty());
-        settings.servers.push(DnsServerEntry { address: "1.1.1.1".to_owned(), id: Some("cf".to_owned()), ..DnsServerEntry::blank() });
+        settings.servers.push(DnsServerEntry {
+            address: "1.1.1.1".to_owned(),
+            id: Some("cf".to_owned()),
+            ..DnsServerEntry::blank()
+        });
         let notes = dns_script_notes(&settings, NEW);
-        assert_eq!(notes, vec!["servers[].id takes effect only with dns.script (a Lua DNS script).".to_owned()]);
+        assert_eq!(
+            notes,
+            vec!["servers[].id takes effect only with dns.script (a Lua DNS script).".to_owned()]
+        );
         assert_eq!(dns_script_notes(&settings, OLD).len(), 2);
 
         settings.script = Some("/etc/xray/dns.lua".to_owned());
@@ -305,13 +374,19 @@ mod tests {
         assert!(notes[0].contains("HandleDNSQuery"), "{notes:?}");
         let notes = dns_script_notes(&settings, OLD);
         assert_eq!(notes.len(), 2);
-        assert!(notes[0].starts_with("dns.script needs") && notes[1].starts_with("servers[].id needs"), "{notes:?}");
+        assert!(
+            notes[0].starts_with("dns.script needs") && notes[1].starts_with("servers[].id needs"),
+            "{notes:?}"
+        );
     }
 
     /// Audit v26.10.21 A: the `DNSConfig.Build()` checks, `false` flags and `expectIPs` allowed.
     #[test]
     fn dns_conflicts_match_core_build() {
-        let mut settings = DnsSettings { script: Some("/etc/xray/dns.lua".to_owned()), ..DnsSettings::defaults() };
+        let mut settings = DnsSettings {
+            script: Some("/etc/xray/dns.lua".to_owned()),
+            ..DnsSettings::defaults()
+        };
         settings.servers.push(DnsServerEntry {
             address: "1.1.1.1".to_owned(),
             expected_ips: vec!["1.0.0.0/8".to_owned()],
@@ -325,9 +400,16 @@ mod tests {
             final_query: true,
             ..DnsServerEntry::blank()
         });
-        assert_eq!(dns_script_conflicts(&settings), vec!["enableParallelQuery", "servers[1] domains / finalQuery"]);
+        assert_eq!(
+            dns_script_conflicts(&settings),
+            vec!["enableParallelQuery", "servers[1] domains / finalQuery"]
+        );
         assert!(dns_script_save_error(&settings, NEW).is_some());
         assert!(dns_script_save_error(&settings, MID).is_none());
-        assert!(dns_script_notes(&settings, MID).iter().any(|n| n.contains("remove them before upgrading")));
+        assert!(
+            dns_script_notes(&settings, MID)
+                .iter()
+                .any(|n| n.contains("remove them before upgrading"))
+        );
     }
 }

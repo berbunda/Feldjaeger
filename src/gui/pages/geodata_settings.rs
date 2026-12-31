@@ -116,7 +116,12 @@ pub fn show(ui: &mut Ui, service: &mut ApplicationService) {
 
 /// What the current Xray-core refuses (Save is blocked), with "Fix config" for a too short
 /// `@every` interval.
-fn show_core_problems(ui: &mut Ui, service: &mut ApplicationService, problems: &[String], cron_fix: bool) {
+fn show_core_problems(
+    ui: &mut Ui,
+    service: &mut ApplicationService,
+    problems: &[String],
+    cron_fix: bool,
+) {
     for problem in problems {
         ui.label(
             RichText::new(problem.clone())
@@ -126,7 +131,10 @@ fn show_core_problems(ui: &mut Ui, service: &mut ApplicationService, problems: &
     }
     if cron_fix
         && ui
-            .add_enabled(!service.is_geodata_settings_mutation_busy(), egui::Button::new("Fix config"))
+            .add_enabled(
+                !service.is_geodata_settings_mutation_busy(),
+                egui::Button::new("Fix config"),
+            )
             .on_hover_text("Set cron to @every 1m — review, then Save")
             .clicked()
     {

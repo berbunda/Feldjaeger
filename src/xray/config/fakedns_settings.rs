@@ -198,7 +198,10 @@ fn u64_from_value(value: &Value) -> Option<u64> {
 /// Replaces `target` wholesale with the JSON form of `settings.pools`: a single object when there
 /// is exactly one pool, an array otherwise (0 or 2+) — the simplest shape equivalent to what the
 /// user configured, matching how a hand-written config typically looks.
-pub fn apply_fakedns_settings_to_value(target: &mut Value, settings: &FakeDnsSettings) -> ConfigModifyResult<()> {
+pub fn apply_fakedns_settings_to_value(
+    target: &mut Value,
+    settings: &FakeDnsSettings,
+) -> ConfigModifyResult<()> {
     *target = match settings.pools.as_slice() {
         [only] => only.to_value(),
         many => Value::Array(many.iter().map(FakeDnsPoolEntry::to_value).collect()),
@@ -214,7 +217,10 @@ pub fn fakedns_settings_to_new_value(settings: &FakeDnsSettings) -> Value {
 }
 
 /// Human-readable change lines for the save confirmation summary.
-pub fn fakedns_settings_change_summary(before: &FakeDnsSettings, after: &FakeDnsSettings) -> Vec<String> {
+pub fn fakedns_settings_change_summary(
+    before: &FakeDnsSettings,
+    after: &FakeDnsSettings,
+) -> Vec<String> {
     if before.pools == after.pools {
         return Vec::new();
     }

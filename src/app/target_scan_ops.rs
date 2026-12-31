@@ -64,7 +64,17 @@ pub fn run_target_scan(
             let tls_config = Arc::clone(&tls_config);
             let cancel = Arc::clone(&cancel);
             let tx = tx.clone();
-            thread::spawn(move || scan_worker(&hosts, &next_index, &checked, &tls_config, &cancel, &tx, pause))
+            thread::spawn(move || {
+                scan_worker(
+                    &hosts,
+                    &next_index,
+                    &checked,
+                    &tls_config,
+                    &cancel,
+                    &tx,
+                    pause,
+                )
+            })
         })
         .collect();
 

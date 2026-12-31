@@ -10,6 +10,7 @@
 
 use egui::{Color32, RichText, Sense, Ui};
 
+use super::{HelpText, field_label, help_button, help_checkbox};
 use crate::app::{
     ApplicationService, MISSING_FIELD, PolicyPageState, PolicySortColumn, display_enabled_flag,
     format_timeout_values, policy_general_display, system_policy_display, user_policy_row_display,
@@ -17,7 +18,6 @@ use crate::app::{
 use crate::xray::{
     PolicyLevelEntry, PolicySummary, SystemPolicyEntry, SystemPolicySummary, UserPolicySummary,
 };
-use super::{HelpText, field_label, help_button, help_checkbox};
 
 const MUTED_COLOR: Color32 = Color32::from_rgb(140, 140, 140);
 const ERROR_COLOR: Color32 = Color32::from_rgb(200, 60, 60);
@@ -634,9 +634,24 @@ fn show_level_edit_form(
 
             ui.add_space(4.0);
             ui.label(RichText::new("Statistics").strong());
-            help_checkbox(ui, "statsUserUplink", HELP_STATS_USER_UPLINK, &mut level.stats_user_uplink);
-            help_checkbox(ui, "statsUserDownlink", HELP_STATS_USER_DOWNLINK, &mut level.stats_user_downlink);
-            help_checkbox(ui, "statsUserOnline", HELP_STATS_USER_ONLINE, &mut level.stats_user_online);
+            help_checkbox(
+                ui,
+                "statsUserUplink",
+                HELP_STATS_USER_UPLINK,
+                &mut level.stats_user_uplink,
+            );
+            help_checkbox(
+                ui,
+                "statsUserDownlink",
+                HELP_STATS_USER_DOWNLINK,
+                &mut level.stats_user_downlink,
+            );
+            help_checkbox(
+                ui,
+                "statsUserOnline",
+                HELP_STATS_USER_ONLINE,
+                &mut level.stats_user_online,
+            );
         });
 }
 
@@ -655,10 +670,30 @@ fn show_system_policy_edit(ui: &mut Ui, draft: &mut crate::xray::PolicySettings)
     egui::CollapsingHeader::new("System policy settings")
         .default_open(true)
         .show(ui, |ui| {
-            help_checkbox(ui, "statsInboundUplink", HELP_STATS_INBOUND, &mut system.stats_inbound_uplink);
-            help_checkbox(ui, "statsInboundDownlink", HELP_STATS_INBOUND, &mut system.stats_inbound_downlink);
-            help_checkbox(ui, "statsOutboundUplink", HELP_STATS_OUTBOUND, &mut system.stats_outbound_uplink);
-            help_checkbox(ui, "statsOutboundDownlink", HELP_STATS_OUTBOUND, &mut system.stats_outbound_downlink);
+            help_checkbox(
+                ui,
+                "statsInboundUplink",
+                HELP_STATS_INBOUND,
+                &mut system.stats_inbound_uplink,
+            );
+            help_checkbox(
+                ui,
+                "statsInboundDownlink",
+                HELP_STATS_INBOUND,
+                &mut system.stats_inbound_downlink,
+            );
+            help_checkbox(
+                ui,
+                "statsOutboundUplink",
+                HELP_STATS_OUTBOUND,
+                &mut system.stats_outbound_uplink,
+            );
+            help_checkbox(
+                ui,
+                "statsOutboundDownlink",
+                HELP_STATS_OUTBOUND,
+                &mut system.stats_outbound_downlink,
+            );
         });
 }
 

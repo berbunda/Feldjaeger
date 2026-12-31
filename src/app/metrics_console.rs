@@ -37,7 +37,8 @@ use std::time::Instant;
 
 use super::inbounds::LoadedConfigSnapshot;
 use super::stats_console::{
-    StatDirection, TrafficCategory, TrafficSeriesDisplay, build_traffic_series, format_duration_nanos,
+    StatDirection, TrafficCategory, TrafficSeriesDisplay, build_traffic_series,
+    format_duration_nanos,
 };
 use super::status::SshStatus;
 use crate::xray::{
@@ -165,9 +166,9 @@ fn format_unix_seconds(unix: i64) -> String {
     if unix <= 0 {
         return "—".to_owned();
     }
-    chrono::DateTime::from_timestamp(unix, 0)
-        .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string())
-        .unwrap_or_else(|| unix.to_string())
+    time::OffsetDateTime::from_unix_timestamp(unix)
+        .map(|dt| crate::timestamps::date_time(dt).to_string())
+        .unwrap_or_else(|_| unix.to_string())
 }
 
 fn health_ping_display(ping: &HealthPingMeasurement) -> String {
@@ -295,7 +296,13 @@ pub fn build_metrics_page_model(
             for direction in [StatDirection::Uplink, StatDirection::Downlink] {
                 let name = super::stats_console::traffic_counter_name(category, tag, direction);
                 known_names.insert(name.clone());
-                traffic.push(build_traffic_series(category, tag, direction, &name, scrape.history));
+                traffic.push(build_traffic_series(
+                    category,
+                    tag,
+                    direction,
+                    &name,
+                    scrape.history,
+                ));
             }
         }
     }
@@ -308,7 +315,10 @@ pub fn build_metrics_page_model(
                 .filter(|counter| !known_names.contains(&counter.name))
                 .cloned()
                 .collect(),
-            vars.observatory.iter().map(observatory_row_display).collect(),
+            vars.observatory
+                .iter()
+                .map(observatory_row_display)
+                .collect(),
             vars.memstats.as_ref().map(memstats_display),
             if vars.cmdline.is_empty() {
                 None
@@ -337,6 +347,14 @@ pub fn build_metrics_page_model(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metrics_timestamps_use_utc_and_preserve_fallbacks() {
+        assert_eq!(format_unix_seconds(1_704_067_200), "2024-01-01 00:00:00");
+        assert_eq!(format_unix_seconds(i64::MAX), i64::MAX.to_string());
+        assert_eq!(format_unix_seconds(0), "—");
+        assert_eq!(format_unix_seconds(-1), "—");
+    }
     use crate::xray::{
         ConfigSource, EditableXrayConfig, InboundSummary, InitSystemKind, OutboundSummary,
         RemoteCliError, RemoteCliErrorKind, XrayConfigParser, XrayInstallation,
@@ -453,10 +471,7 @@ mod tests {
 
     #[test]
     fn blank_listen_is_treated_as_absent() {
-        let editable = editable_from(
-            "/etc/xray/config.json",
-            r#"{"metrics":{"listen":"   "}}"#,
-        );
+        let editable = editable_from("/etc/xray/config.json", r#"{"metrics":{"listen":"   "}}"#);
         assert_eq!(resolve_metrics_listen(editable.sections()), None);
     }
 
@@ -523,7 +538,9 @@ mod tests {
         let inbound_uplink = model
             .traffic
             .iter()
-            .find(|s| s.category == TrafficCategory::Inbound && s.direction == StatDirection::Uplink)
+            .find(|s| {
+                s.category == TrafficCategory::Inbound && s.direction == StatDirection::Uplink
+            })
             .unwrap();
         assert_eq!(inbound_uplink.current_display, "1000 B");
         assert_eq!(model.other_counters.len(), 1);
@@ -545,8 +562,10 @@ mod tests {
         );
         let config = loaded(Some(editable), Vec::new(), Vec::new());
         let history = HashMap::new();
-        let error: RemoteCliResult<DebugVars> =
-            Err(RemoteCliError::new(RemoteCliErrorKind::NonZeroExit, "boom".to_owned()));
+        let error: RemoteCliResult<DebugVars> = Err(RemoteCliError::new(
+            RemoteCliErrorKind::NonZeroExit,
+            "boom".to_owned(),
+        ));
 
         let model = build_metrics_page_model(
             SshStatus::Connected,

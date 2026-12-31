@@ -49,7 +49,10 @@ pub async fn run_mldsa65<S: SshSession + Sync>(
         ));
     }
     let command = RemoteCommand::new(binary, vec!["mldsa65".to_owned()]).map_err(|error| {
-        RemoteCliError::new(RemoteCliErrorKind::CommandFailed, error.message().to_owned())
+        RemoteCliError::new(
+            RemoteCliErrorKind::CommandFailed,
+            error.message().to_owned(),
+        )
     })?;
     let result = session.exec(&command).await.map_err(classify_exec_error)?;
     if result.exit_code != 0 {
@@ -59,7 +62,10 @@ pub async fn run_mldsa65<S: SshSession + Sync>(
         ));
     }
     let stdout = String::from_utf8_lossy(&result.stdout);
-    debug!(stdout_len = stdout.len(), "parsed remote xray mldsa65 stdout");
+    debug!(
+        stdout_len = stdout.len(),
+        "parsed remote xray mldsa65 stdout"
+    );
     parse_mldsa65_stdout(&stdout)
 }
 
@@ -82,9 +88,13 @@ mod tests {
     /// prints for the same seed (skipped without a local Xray).
     #[test]
     fn parses_local_xray_output() {
-        let Some(stdout) = crate::xray::local_xray::local_xray_stdout(&["mldsa65", "-i", SEED]) else {
+        let Some(stdout) = crate::xray::local_xray::local_xray_stdout(&["mldsa65", "-i", SEED])
+        else {
             return;
         };
-        assert_eq!(parse_mldsa65_stdout(&stdout).unwrap(), parse_mldsa65_stdout(FIXTURE).unwrap());
+        assert_eq!(
+            parse_mldsa65_stdout(&stdout).unwrap(),
+            parse_mldsa65_stdout(FIXTURE).unwrap()
+        );
     }
 }

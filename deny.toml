@@ -1,0 +1,24 @@
+[licenses]
+include-dev = true
+allow = [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "GPL-3.0-or-later",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+# Reviewed for MPL 2.0 section 3.3: this release has no Exhibit B notice.
+[[licenses.exceptions]]
+crate = "option-ext@0.2.0"
+allow = ["MPL-2.0"]
+
+# The crate embeds font files as assets. Keep their original licenses and
+# include accessible copyright notices and license texts with distributions.
+[[licenses.exceptions]]
+crate = "epaint_default_fonts@0.37.0"
+allow = ["OFL-1.1", "Ubuntu-font-1.0"]

@@ -120,11 +120,20 @@ fn parse_reverse_sniffing(object: &Map<String, Value>) -> ReverseSniffingDraft {
     }
 
     ReverseSniffingDraft {
-        enabled: object.get("enabled").and_then(Value::as_bool).unwrap_or(false),
+        enabled: object
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         dest_override,
         unknown_dest_override: unknown_dest,
-        metadata_only: object.get("metadataOnly").and_then(Value::as_bool).unwrap_or(false),
-        route_only: object.get("routeOnly").and_then(Value::as_bool).unwrap_or(false),
+        metadata_only: object
+            .get("metadataOnly")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        route_only: object
+            .get("routeOnly")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         extras,
     }
 }
@@ -222,8 +231,14 @@ mod tests {
         let draft = parse_reverse(Some(&value)).expect("parsed");
         let sniffing = draft.sniffing.expect("sniffing");
         assert!(sniffing.enabled);
-        assert_eq!(sniffing.dest_override, vec!["http".to_owned(), "tls".to_owned()]);
-        assert_eq!(sniffing.unknown_dest_override, vec!["futureproto".to_owned()]);
+        assert_eq!(
+            sniffing.dest_override,
+            vec!["http".to_owned(), "tls".to_owned()]
+        );
+        assert_eq!(
+            sniffing.unknown_dest_override,
+            vec!["futureproto".to_owned()]
+        );
     }
 
     #[test]

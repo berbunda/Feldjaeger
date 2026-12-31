@@ -6,13 +6,29 @@
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use super::compatibility::{XrayCoreVersion, check_inbound_compatibility, check_outbound_compatibility};
-use super::stream::validate_stream_quic_params;
+use super::api_settings::{
+    ApiSettings, apply_api_settings_to_value, validate_api_settings_against_config,
+};
+use super::burst_observatory_settings::{
+    BurstObservatorySettings, apply_burst_observatory_settings_to_value,
+    validate_burst_observatory_settings,
+};
+use super::compatibility::{
+    XrayCoreVersion, check_inbound_compatibility, check_outbound_compatibility,
+};
+use super::dns_settings::{DnsSettings, apply_dns_settings_to_value, validate_dns_settings};
 use super::editable::EditableXrayConfig;
+use super::env_settings::{EnvSettings, apply_env_settings_to_value, validate_env_settings};
+use super::fakedns_settings::{
+    FakeDnsSettings, apply_fakedns_settings_to_value, validate_fakedns_settings,
+};
+use super::geodata_settings::{
+    GeodataSettings, apply_geodata_settings_to_value, validate_geodata_settings,
+};
 use super::inbound_clients::{
-    HysteriaClient, InboundClient, InboundClientProtocol, SecretFieldDraft,
-    TrojanClient, VlessClient, apply_secret_draft, parse_inbound_client,
-    verify_client_fingerprint, write_inbound_client,
+    HysteriaClient, InboundClient, InboundClientProtocol, SecretFieldDraft, TrojanClient,
+    VlessClient, apply_secret_draft, parse_inbound_client, verify_client_fingerprint,
+    write_inbound_client,
 };
 use super::inbound_edit::{
     InboundGeneral, InboundRef, SniffingSettings, SniffingWriteOutcome, apply_inbound_general,
@@ -20,50 +36,35 @@ use super::inbound_edit::{
 };
 use super::inbound_fallbacks::reconcile_inbound_fallbacks;
 use super::inbound_protocol::{InboundProtocolDraft, apply_inbound_protocol};
-use super::inbound_security::{
-    InboundSecurityDraft, InboundSecurityMode, apply_inbound_security,
-};
+use super::inbound_security::{InboundSecurityDraft, InboundSecurityMode, apply_inbound_security};
 use super::inbound_stream::{InboundStreamDraft, apply_inbound_stream, apply_tunnel_stream};
-use super::api_settings::{
-    ApiSettings, apply_api_settings_to_value, validate_api_settings_against_config,
-};
-use super::dns_settings::{DnsSettings, apply_dns_settings_to_value, validate_dns_settings};
-use super::fakedns_settings::{
-    FakeDnsSettings, apply_fakedns_settings_to_value, validate_fakedns_settings,
-};
-use super::log_settings::{apply_log_settings_to_value, validate_log_settings, LogSettings};
-use super::burst_observatory_settings::{
-    BurstObservatorySettings, apply_burst_observatory_settings_to_value,
-    validate_burst_observatory_settings,
-};
-use super::env_settings::{EnvSettings, apply_env_settings_to_value, validate_env_settings};
-use super::version_settings::{
-    VersionSettings, apply_version_settings_to_value, validate_version_settings,
-};
-use super::geodata_settings::{
-    GeodataSettings, apply_geodata_settings_to_value, validate_geodata_settings,
-};
+use super::log_settings::{LogSettings, apply_log_settings_to_value, validate_log_settings};
 use super::metrics_settings::{
     MetricsSettings, apply_metrics_settings_to_value, validate_metrics_settings,
 };
 use super::modify_error::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
-use super::stats_settings::{StatsSettings, stats_settings_to_value, validate_stats_settings};
 use super::observatory_settings::{
     ObservatorySettings, apply_observatory_settings_to_value, validate_observatory_settings,
 };
+use super::outbound_edit::{OutboundGeneral, OutboundRef, apply_outbound_general};
+use super::outbound_protocol::{
+    OutboundSettingsDraft, SHELL_EDITABLE_PROTOCOLS, apply_outbound_settings,
+    is_shell_editable_protocol,
+};
+use super::outbound_stream::{OutboundStreamDraft, apply_outbound_stream};
 use super::policy_settings::{
     PolicySettings, apply_policy_settings_to_value, validate_policy_settings,
 };
+use super::reverse_proxy::{ReverseTagDraft, validate_reverse};
 use super::routing_settings::{
     RoutingSettings, apply_routing_settings_to_value, validate_routing_settings,
 };
-use super::outbound_edit::{OutboundGeneral, OutboundRef, apply_outbound_general};
-use super::outbound_protocol::{
-    OutboundSettingsDraft, SHELL_EDITABLE_PROTOCOLS, apply_outbound_settings, is_shell_editable_protocol,
-};
-use super::outbound_stream::{OutboundStreamDraft, apply_outbound_stream};
-use super::reverse_proxy::{ReverseTagDraft, validate_reverse};
 use super::serialize::validate_serialized_json;
+use super::stats_settings::{StatsSettings, stats_settings_to_value, validate_stats_settings};
+use super::stream::validate_stream_quic_params;
+use super::version_settings::{
+    VersionSettings, apply_version_settings_to_value, validate_version_settings,
+};
 use crate::xray::secret::SecretString;
 
 /// Request to add a VLESS client to a supported inbound.
@@ -644,7 +645,6 @@ fn add_hysteria_client(
     finish_modification(config, &location.source_file, &original_by_file)
 }
 
-
 /// Updates email/flow/level of an existing VLESS client while preserving unknown fields.
 pub fn update_user(
     config: &mut EditableXrayConfig,
@@ -846,18 +846,13 @@ fn update_hysteria_client(
     finish_modification(config, &location.source_file, &original_by_file)
 }
 
-
 /// Updates inbound General fields while preserving opaque settings/streamSettings.
 pub fn update_inbound_general(
     config: &mut EditableXrayConfig,
     request: UpdateInboundGeneralRequest,
 ) -> ConfigModifyResult<ModifyConfigOutcome> {
     let inbound_index = request.inbound_ref.location.inbound_index;
-    validate_no_duplicate_inbound_tag(
-        config,
-        inbound_index,
-        request.general.tag.as_deref(),
-    )?;
+    validate_no_duplicate_inbound_tag(config, inbound_index, request.general.tag.as_deref())?;
 
     let original_by_file = snapshot_all_roots(config)?;
     let (location, _) = config.with_inbound_mut(
@@ -913,11 +908,7 @@ pub fn update_inbound_shell(
     request: UpdateInboundShellRequest,
 ) -> ConfigModifyResult<(ModifyConfigOutcome, SniffingWriteOutcome)> {
     let inbound_index = request.inbound_ref.location.inbound_index;
-    validate_no_duplicate_inbound_tag(
-        config,
-        inbound_index,
-        request.general.tag.as_deref(),
-    )?;
+    validate_no_duplicate_inbound_tag(config, inbound_index, request.general.tag.as_deref())?;
 
     let protocol = request.inbound_ref.protocol;
     if protocol == InboundClientProtocol::Trojan {
@@ -955,14 +946,10 @@ pub fn update_inbound_shell(
                 &request.sniffing,
             )?;
             check_inbound_compatibility(inbound)?;
-            check_inbound_quic_params(inbound)?;
+            check_inbound_quic_params(inbound, request.stream.quic_params.decimal_units)?;
 
             let clients_after = clients_users_snapshot(inbound);
-            if !clients_users_equivalent_for_shell(
-                &clients_before,
-                &clients_after,
-                protocol,
-            ) {
+            if !clients_users_equivalent_for_shell(&clients_before, &clients_after, protocol) {
                 return Err(ConfigModifyError::new(
                     ConfigModifyErrorKind::ValidationFailed,
                     "shell save must not modify clients/users arrays".to_owned(),
@@ -979,10 +966,15 @@ pub fn update_inbound_shell(
 /// Transport-specific `finalmask.quicParams` rules on the composed inbound (Roadmap §2.6 stage
 /// 3.3): stream method and TLS ALPN live in different drafts, so this runs after composition.
 /// Shell Save and Add only — client mutations never touch `streamSettings`.
-fn check_inbound_quic_params(inbound: &Value) -> ConfigModifyResult<()> {
+fn check_inbound_quic_params(inbound: &Value, modern: bool) -> ConfigModifyResult<()> {
+    if modern {
+        super::stream::release::check_stream(&inbound["streamSettings"])
+            .map_err(|e| ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed, e))?;
+    }
     match inbound.get("streamSettings") {
-        Some(stream) => validate_stream_quic_params(stream)
-            .map_err(|message| ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed, message)),
+        Some(stream) => validate_stream_quic_params(stream).map_err(|message| {
+            ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed, message)
+        }),
         None => Ok(()),
     }
 }
@@ -1011,14 +1003,28 @@ pub fn compose_inbound_shell(
         apply_tunnel_stream(inbound, stream)?;
     } else {
         apply_inbound_stream(inbound, stream)?;
-        if stream.method != Some(super::inbound_stream::StreamMethod::Xdrive) && let Some(security) = security {
-            let stored_tls=inbound.pointer("/streamSettings/tlsSettings").cloned();
-            let stored_reality=inbound.pointer("/streamSettings/realitySettings").cloned();
-            let retains_storage=inbound.pointer("/streamSettings/xdriveSettings").is_some();
+        if stream.method != Some(super::inbound_stream::StreamMethod::Xdrive)
+            && let Some(security) = security
+        {
+            let stored_tls = inbound.pointer("/streamSettings/tlsSettings").cloned();
+            let stored_reality = inbound.pointer("/streamSettings/realitySettings").cloned();
+            let retains_storage = inbound.pointer("/streamSettings/xdriveSettings").is_some();
             apply_inbound_security(inbound, security)?;
-            if retains_storage && let Some(settings)=inbound.get_mut("streamSettings").and_then(Value::as_object_mut){
-                if !settings.contains_key("tlsSettings") && let Some(value)=stored_tls{settings.insert("tlsSettings".to_owned(),value);}
-                if !settings.contains_key("realitySettings") && let Some(value)=stored_reality{settings.insert("realitySettings".to_owned(),value);}
+            if retains_storage
+                && let Some(settings) = inbound
+                    .get_mut("streamSettings")
+                    .and_then(Value::as_object_mut)
+            {
+                if !settings.contains_key("tlsSettings")
+                    && let Some(value) = stored_tls
+                {
+                    settings.insert("tlsSettings".to_owned(), value);
+                }
+                if !settings.contains_key("realitySettings")
+                    && let Some(value) = stored_reality
+                {
+                    settings.insert("realitySettings".to_owned(), value);
+                }
             }
         }
         // Wave C2: strip fallbacks when not TCP+TLS/Reality; else patch ALPN.
@@ -1052,7 +1058,6 @@ pub fn add_inbound(
     config: &mut EditableXrayConfig,
     request: AddInboundRequest,
 ) -> ConfigModifyResult<ModifyConfigOutcome> {
-
     let tag = request
         .general
         .tag
@@ -1069,13 +1074,10 @@ pub fn add_inbound(
 
     let inbound = build_add_inbound_value(&request)?;
     check_inbound_compatibility(&inbound)?;
-    check_inbound_quic_params(&inbound)?;
+    check_inbound_quic_params(&inbound, request.stream.quic_params.decimal_units)?;
 
     let original_by_file = snapshot_all_roots(config)?;
-    let location = config.add_inbound_value(
-        inbound,
-        request.preferred_source_file.as_deref(),
-    )?;
+    let location = config.add_inbound_value(inbound, request.preferred_source_file.as_deref())?;
     finish_modification(config, &location.source_file, &original_by_file)
 }
 
@@ -1244,9 +1246,8 @@ pub fn duplicate_inbound(
 
 fn unique_inbound_copy_tag(config: &EditableXrayConfig, base: Option<&str>) -> String {
     let base = base.unwrap_or("inbound");
-    let candidates = std::iter::once(format!("{base}-copy")).chain((2u32..).map(|n| {
-        format!("{base}-copy-{n}")
-    }));
+    let candidates =
+        std::iter::once(format!("{base}-copy")).chain((2u32..).map(|n| format!("{base}-copy-{n}")));
     for candidate in candidates {
         let taken = config.sections().inbounds().iter().any(|entry| {
             entry
@@ -1570,8 +1571,9 @@ pub fn update_observatory_settings(
 
     let original_by_file = snapshot_all_roots(config)?;
 
-    let (source_file, _) = config
-        .with_observatory_mut(|value| apply_observatory_settings_to_value(value, &request.settings))?;
+    let (source_file, _) = config.with_observatory_mut(|value| {
+        apply_observatory_settings_to_value(value, &request.settings)
+    })?;
 
     let serialized = config.serialize_source_file(&source_file)?;
     validate_serialized_json(&serialized)?;
@@ -1819,9 +1821,8 @@ pub fn duplicate_outbound(
 
 fn unique_outbound_copy_tag(config: &EditableXrayConfig, base: Option<&str>) -> String {
     let base = base.unwrap_or("outbound");
-    let candidates = std::iter::once(format!("{base}-copy")).chain((2u32..).map(|n| {
-        format!("{base}-copy-{n}")
-    }));
+    let candidates =
+        std::iter::once(format!("{base}-copy")).chain((2u32..).map(|n| format!("{base}-copy-{n}")));
     for candidate in candidates {
         if !config.outbound_tag_taken(&candidate) {
             return candidate;
@@ -1837,10 +1838,8 @@ pub fn add_outbound(
 ) -> ConfigModifyResult<ModifyConfigOutcome> {
     validate_outbound_object(&request.outbound)?;
     let original_by_file = snapshot_all_roots(config)?;
-    let location = config.add_outbound_value(
-        request.outbound,
-        request.preferred_source_file.as_deref(),
-    )?;
+    let location =
+        config.add_outbound_value(request.outbound, request.preferred_source_file.as_deref())?;
     finish_outbound_modification(config, &location.source_file, &original_by_file)
 }
 
@@ -2562,7 +2561,9 @@ fn validate_outbound_object(outbound: &Value) -> ConfigModifyResult<()> {
     if !protocol.eq_ignore_ascii_case("wireguard") && !is_shell_editable_protocol(protocol) {
         return Err(ConfigModifyError::new(
             ConfigModifyErrorKind::ValidationFailed,
-            format!("only WireGuard, {SHELL_EDITABLE_PROTOCOLS} outbounds may be written by this path"),
+            format!(
+                "only WireGuard, {SHELL_EDITABLE_PROTOCOLS} outbounds may be written by this path"
+            ),
         ));
     }
     let tag = object
@@ -2775,8 +2776,7 @@ fn validate_confdir_filename(filename: &str) -> ConfigModifyResult<String> {
     if !trimmed.ends_with(".json") {
         return Err(ConfigModifyError::new(
             ConfigModifyErrorKind::ValidationFailed,
-            "file name must end in .json (Xray only merges .json files from a confdir)"
-                .to_owned(),
+            "file name must end in .json (Xray only merges .json files from a confdir)".to_owned(),
         ));
     }
     Ok(trimmed.to_owned())
@@ -2808,4 +2808,3 @@ pub fn remove_confdir_file(
     }
     config.remove_file_root(&request.path)
 }
-

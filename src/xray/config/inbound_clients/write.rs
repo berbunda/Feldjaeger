@@ -3,7 +3,7 @@
 use serde_json::{Map, Value};
 
 use crate::xray::config::inbound_clients::{
-    HysteriaClient, InboundClient, TrojanClient, VlessClient, SecretFieldDraft,
+    HysteriaClient, InboundClient, SecretFieldDraft, TrojanClient, VlessClient,
 };
 use crate::xray::config::reverse_proxy::reverse_to_value;
 use crate::xray::secret::SecretString;
@@ -23,10 +23,10 @@ fn write_vless(client: &VlessClient) -> Value {
     if let Some(email) = &client.email {
         object.insert("email".to_owned(), Value::String(email.clone()));
     }
-    if let Some(flow) = &client.flow {
-        if !flow.trim().is_empty() {
-            object.insert("flow".to_owned(), Value::String(flow.clone()));
-        }
+    if let Some(flow) = &client.flow
+        && !flow.trim().is_empty()
+    {
+        object.insert("flow".to_owned(), Value::String(flow.clone()));
     }
     if client.level != 0 {
         object.insert("level".to_owned(), Value::Number(client.level.into()));

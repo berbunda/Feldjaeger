@@ -1,19 +1,10 @@
 //! VLESS outbound Protocol tab — bridge side of VLESS-native reverse proxy (Roadmap §2.1:58),
 //! plus a plain forward VLESS outbound.
 //!
-//! <https://xtls.github.io/en/document/level-2/vless_reverse.html> documents this outbound with a
-//! **flat** `settings` object — `address`/`port`/`id`/`encryption`/`flow` sit directly on
-//! `settings`, not nested under `vnext[]`/`users[]` as the general VLESS outbound schema allows.
-//! Feldjäger only writes this flat form.
-//!
-//! The legacy `vnext[]` form is not edited in place. `VLessOutboundConfig.Build()`
-//! (`infra/conf/vless.go`) turns the flat keys into a one-element `vnext` internally and accepts
-//! exactly one server with exactly one user, so a `vnext[0]`/`users[0]` outbound whose keys all
-//! have flat equivalents ([`VNEXT_SERVER_KEYS`], [`VNEXT_USER_KEYS`]) loads into the same draft
-//! with [`VlessOutboundSettings::legacy_vnext`] set, and Save rewrites it into the flat form
-//! (Roadmap §4.2). Every other `vnext[]` shape — several servers/users (refused by the core, see
-//! `CompatibilityWarningId::VlessVnextNotSingle`), keys without a flat equivalent, a mix with flat
-//! keys — stays Raw JSON only; [`legacy_vnext_blocker`] says why.
+//! See <https://xtls.github.io/en/config/outbounds/vless.html>. From 26.12.22 the
+//! core rejects the presence of `vnext`, including null and mixed forms. Older
+//! configurations with a single endpoint and user remain convertible when every
+//! nested key has a flat equivalent. See [`legacy_vnext_blocker`] for exceptions.
 //!
 //! Flat `seed` is declared by the core but never applied (`//account.Seed = c.Seed`), and
 //! `testpre`/`testseed` are experimental Vision knobs: none of them is edited, all are preserved.
@@ -23,13 +14,27 @@
 
 use serde_json::{Map, Value};
 
-use crate::xray::config::modify_error::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
-use crate::xray::config::reverse_proxy::{ReverseTagDraft, parse_reverse, reverse_to_value, validate_reverse};
+use crate::xray::config::modify_error::{
+    ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult,
+};
+use crate::xray::config::reverse_proxy::{
+    ReverseTagDraft, parse_reverse, reverse_to_value, validate_reverse,
+};
 
 /// Keys of the flat form — the fields of `VLessOutboundConfig` besides `vnext`.
 const FLAT_KEYS: &[&str] = &[
-    "address", "port", "level", "email", "id", "flow", "seed", "encryption", "reverse", "testpre",
+    "address",
+    "port",
+    "level",
+    "email",
+    "id",
+    "flow",
+    "seed",
+    "encryption",
+    "reverse",
+    "testpre",
     "testseed",
+    "multiplex",
 ];
 
 /// `vnext[0]` keys a conversion to the flat form carries over.
@@ -39,13 +44,13 @@ pub const VNEXT_SERVER_KEYS: &[&str] = &["address", "port", "users"];
 /// read there (e.g. `testpre`) are not converted — the outbound stays Raw JSON only.
 pub const VNEXT_USER_KEYS: &[&str] = &["id", "flow", "encryption", "level", "email"];
 
-/// `true` when `settings.vnext` is an array — the legacy VLESS outbound form (see the module
+/// `true` when `settings.vnext` exists, even when null or malformed — the legacy VLESS outbound form (see the module
 /// docs for which of these the editor can still open).
 pub fn is_legacy_vnext_form(outbound: &Value) -> bool {
     outbound
         .get("settings")
         .and_then(|s| s.get("vnext"))
-        .is_some_and(Value::is_array)
+        .is_some()
 }
 
 /// Why a legacy `vnext[]` outbound cannot be converted to the flat form (and so is Raw JSON only);
@@ -78,7 +83,11 @@ fn legacy_vnext_entry(outbound: &Value) -> Result<LegacyVnextEntry<'_>, String> 
              two forms"
         ));
     }
-    let servers = settings.get("vnext").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    let servers = settings
+        .get("vnext")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "settings.vnext is not a JSON array".to_owned())?
+        .as_slice();
     let [server] = servers else {
         return Err(format!(
             "Xray-core requires exactly one vnext[] server (found {}) — use one outbound per \
@@ -89,10 +98,16 @@ fn legacy_vnext_entry(outbound: &Value) -> Result<LegacyVnextEntry<'_>, String> 
     let server = server
         .as_object()
         .ok_or_else(|| "vnext[0] is not a JSON object".to_owned())?;
-    if let Some(key) = server.keys().find(|key| !VNEXT_SERVER_KEYS.contains(&key.as_str())) {
+    if let Some(key) = server
+        .keys()
+        .find(|key| !VNEXT_SERVER_KEYS.contains(&key.as_str()))
+    {
         return Err(format!("vnext[0].{key} has no flat-form equivalent"));
     }
-    let users = server.get("users").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    let users = server
+        .get("users")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
     let [user] = users else {
         return Err(format!(
             "Xray-core requires exactly one vnext[0].users[] entry (found {}) — use one outbound \
@@ -103,8 +118,13 @@ fn legacy_vnext_entry(outbound: &Value) -> Result<LegacyVnextEntry<'_>, String> 
     let user = user
         .as_object()
         .ok_or_else(|| "vnext[0].users[0] is not a JSON object".to_owned())?;
-    if let Some(key) = user.keys().find(|key| !VNEXT_USER_KEYS.contains(&key.as_str())) {
-        return Err(format!("vnext[0].users[0].{key} has no flat-form equivalent"));
+    if let Some(key) = user
+        .keys()
+        .find(|key| !VNEXT_USER_KEYS.contains(&key.as_str()))
+    {
+        return Err(format!(
+            "vnext[0].users[0].{key} has no flat-form equivalent"
+        ));
     }
     // A non-string value would read as empty and be lost on Save.
     if let Some(key) = ["id", "flow", "encryption", "email"]
@@ -119,6 +139,10 @@ fn legacy_vnext_entry(outbound: &Value) -> Result<LegacyVnextEntry<'_>, String> 
 /// VLESS outbound Protocol-tab draft (flat `settings` form).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VlessOutboundSettings {
+    /// Protocol-level Multiplex, independent of transport XMUX.
+    pub multiplex: crate::xray::config::MultiplexDraft,
+    /// Explicitly staged removal after reviewing legacy mux.
+    pub remove_legacy_mux: bool,
     /// `settings.address` — the server this outbound dials. Required.
     pub address: String,
     /// `settings.port`, kept as free text and validated as 1-65535 on apply. Required.
@@ -157,6 +181,8 @@ impl VlessOutboundSettings {
             level: String::new(),
             email: String::new(),
             reverse: None,
+            multiplex: Default::default(),
+            remove_legacy_mux: false,
             legacy_vnext: false,
         }
     }
@@ -176,6 +202,8 @@ pub fn parse_vless_outbound_settings(outbound: &Value) -> Option<VlessOutboundSe
             level: numeric_or_string_field(user.get("level")),
             email: string_field(user.get("email")),
             reverse: None,
+            multiplex: Default::default(),
+            remove_legacy_mux: false,
             legacy_vnext: true,
         });
     }
@@ -189,6 +217,10 @@ pub fn parse_vless_outbound_settings(outbound: &Value) -> Option<VlessOutboundSe
         level: numeric_or_string_field(settings.and_then(|s| s.get("level"))),
         email: string_field(settings.and_then(|s| s.get("email"))),
         reverse: parse_reverse(settings.and_then(|s| s.get("reverse"))),
+        multiplex: crate::xray::config::MultiplexDraft::parse(
+            settings.and_then(|s| s.get("multiplex")),
+        ),
+        remove_legacy_mux: false,
         legacy_vnext: false,
     })
 }
@@ -285,6 +317,9 @@ pub fn apply_vless_outbound_settings(
         }
     }
     apply_optional_string(settings, "email", &draft.email);
+    draft.multiplex.apply(settings).map_err(|message| {
+        ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed, message)
+    })?;
     if draft.legacy_vnext {
         // Every `vnext[0]`/`users[0]` key was carried into the flat keys above
         // (`legacy_vnext_entry` refuses any other), so nothing is lost.
@@ -299,6 +334,9 @@ pub fn apply_vless_outbound_settings(
         }
     }
 
+    if draft.remove_legacy_mux {
+        object.remove("mux");
+    }
     Ok(())
 }
 
@@ -312,7 +350,11 @@ fn apply_optional_string(settings: &mut Map<String, Value>, key: &str, value: &s
 }
 
 fn string_field(value: Option<&Value>) -> String {
-    value.and_then(Value::as_str).unwrap_or("").trim().to_owned()
+    value
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned()
 }
 
 fn numeric_or_string_field(value: Option<&Value>) -> String {
@@ -460,7 +502,11 @@ mod tests {
             "settings": {"address": null, "vnext": [{"address": "a", "port": 1, "users": [{"id": "u"}]}]}
         });
         assert_eq!(legacy_vnext_blocker(&outbound), None);
-        assert!(parse_vless_outbound_settings(&outbound).expect("convertible").legacy_vnext);
+        assert!(
+            parse_vless_outbound_settings(&outbound)
+                .expect("convertible")
+                .legacy_vnext
+        );
     }
 
     #[test]
@@ -525,12 +571,17 @@ mod tests {
             level: String::new(),
             email: String::new(),
             reverse: None,
+            multiplex: Default::default(),
+            remove_legacy_mux: false,
             legacy_vnext: false,
         };
         apply_vless_outbound_settings(&mut outbound, &draft).expect("apply");
         assert_eq!(outbound["settings"]["address"], "host.example");
         assert_eq!(outbound["settings"]["port"], 443);
-        assert_eq!(outbound["settings"]["id"], "11111111-1111-1111-1111-111111111111");
+        assert_eq!(
+            outbound["settings"]["id"],
+            "11111111-1111-1111-1111-111111111111"
+        );
         assert_eq!(outbound["settings"]["encryption"], "none");
         assert!(outbound["settings"].get("flow").is_none());
         assert!(outbound["settings"].get("reverse").is_none());
@@ -555,6 +606,8 @@ mod tests {
                 sniffing: None,
                 extras: Map::new(),
             }),
+            multiplex: Default::default(),
+            remove_legacy_mux: false,
             legacy_vnext: false,
         };
         apply_vless_outbound_settings(&mut outbound, &draft).expect("apply");
@@ -574,7 +627,11 @@ mod tests {
         draft.encryption = "  ".to_owned();
         let err = apply_vless_outbound_settings(&mut outbound, &draft).unwrap_err();
         assert!(err.to_string().contains("encryption"), "{err}");
-        assert_eq!(outbound, json!({"protocol": "vless", "settings": {}}), "nothing written");
+        assert_eq!(
+            outbound,
+            json!({"protocol": "vless", "settings": {}}),
+            "nothing written"
+        );
     }
 
     #[test]

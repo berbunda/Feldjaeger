@@ -77,10 +77,7 @@ impl BurstPingConfigEntry {
             object.insert("timeout".to_owned(), Value::String(timeout.clone()));
         }
         if let Some(http_method) = &self.http_method {
-            object.insert(
-                "httpMethod".to_owned(),
-                Value::String(http_method.clone()),
-            );
+            object.insert("httpMethod".to_owned(), Value::String(http_method.clone()));
         }
         Value::Object(object)
     }
@@ -118,7 +115,8 @@ impl BurstObservatorySettings {
     /// existing section without it is left as is — Save explains what is missing.
     pub fn into_edit_draft(mut self) -> Self {
         if !self.section_present {
-            self.ping_config.get_or_insert_with(BurstPingConfigEntry::blank);
+            self.ping_config
+                .get_or_insert_with(BurstPingConfigEntry::blank);
         }
         self
     }
@@ -296,7 +294,9 @@ fn display_ping_presence(ping_config: &Option<BurstPingConfigEntry>) -> &'static
 /// required `pingConfig` (see module docs) only control characters are rejected; an empty
 /// `subjectSelector` is allowed, and duration/URL grammars are not re-validated here
 /// (`xray run -test` already runs after every save).
-pub fn validate_burst_observatory_settings(settings: &BurstObservatorySettings) -> ConfigModifyResult<()> {
+pub fn validate_burst_observatory_settings(
+    settings: &BurstObservatorySettings,
+) -> ConfigModifyResult<()> {
     for (index, selector) in settings.subject_selectors.iter().enumerate() {
         validate_control_chars(selector, &format!("subjectSelector entry {}", index + 1))?;
     }
@@ -459,12 +459,7 @@ mod tests {
             "pingConfig": "not-an-object"
         }))));
         assert!(settings.ping_config.is_none());
-        assert!(
-            settings
-                .warnings
-                .iter()
-                .any(|w| w.contains("`pingConfig`"))
-        );
+        assert!(settings.warnings.iter().any(|w| w.contains("`pingConfig`")));
     }
 
     #[test]
@@ -543,9 +538,14 @@ mod tests {
             ..BurstObservatorySettings::defaults()
         };
         let error = validate_burst_observatory_settings(&without_ping).unwrap_err();
-        assert!(error.message().contains("pingConfig is required"), "{}", error.message());
-        assert!(validate_burst_observatory_settings(&BurstObservatorySettings::defaults()).is_err());
-
+        assert!(
+            error.message().contains("pingConfig is required"),
+            "{}",
+            error.message()
+        );
+        assert!(
+            validate_burst_observatory_settings(&BurstObservatorySettings::defaults()).is_err()
+        );
     }
 
     #[test]
@@ -583,7 +583,11 @@ mod tests {
             ..BurstObservatorySettings::defaults()
         };
         let error = validate_burst_observatory_settings(&settings).unwrap_err();
-        assert!(error.message().contains("subjectSelector"), "{}", error.message());
+        assert!(
+            error.message().contains("subjectSelector"),
+            "{}",
+            error.message()
+        );
     }
 
     #[test]

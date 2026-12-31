@@ -23,8 +23,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::xray::local_xray::local_xray_bin;
 use super::{FinalMaskChain, client_finalmask, hy2_share_obfs, parse_finalmask_layers};
+use crate::xray::local_xray::local_xray_bin;
 
 /// How long the client's `tunnel` inbound may take to start listening.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -55,7 +55,11 @@ fn run_xray(xray: &Path, args: &[&str]) -> String {
         .args(args)
         .output()
         .unwrap_or_else(|error| panic!("cannot run {}: {error}", xray.display()));
-    assert!(output.status.success(), "xray {args:?} failed: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "xray {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
@@ -73,7 +77,15 @@ fn generate_tls(xray: &Path, dir: &Path) -> Tls {
         .join("\n");
     let pem_path = dir.join("hy.crt");
     std::fs::write(&pem_path, format!("{pem}\n")).expect("write certificate");
-    let hash = run_xray(xray, &["tls", "hash", "--cert", pem_path.to_str().expect("UTF-8 temp path")]);
+    let hash = run_xray(
+        xray,
+        &[
+            "tls",
+            "hash",
+            "--cert",
+            pem_path.to_str().expect("UTF-8 temp path"),
+        ],
+    );
     let pin = hash
         .lines()
         .find_map(|line| line.trim().strip_prefix("Leaf SHA256:"))
@@ -84,7 +96,11 @@ fn generate_tls(xray: &Path, dir: &Path) -> Tls {
         pin,
         "cert_pin_sha256 disagrees with `xray tls hash`"
     );
-    Tls { certificate: cert["certificate"].clone(), key: cert["key"].clone(), pin }
+    Tls {
+        certificate: cert["certificate"].clone(),
+        key: cert["key"].clone(),
+        pin,
+    }
 }
 
 /// A TCP echo server on a free loopback port, for the lifetime of the test process.
@@ -107,11 +123,17 @@ fn spawn_echo_server() -> u16 {
 }
 
 fn free_udp_port() -> u16 {
-    UdpSocket::bind("127.0.0.1:0").and_then(|socket| socket.local_addr()).expect("free UDP port").port()
+    UdpSocket::bind("127.0.0.1:0")
+        .and_then(|socket| socket.local_addr())
+        .expect("free UDP port")
+        .port()
 }
 
 fn free_tcp_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").and_then(|listener| listener.local_addr()).expect("free TCP port").port()
+    TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("free TCP port")
+        .port()
 }
 
 fn server_config(port: u16, tls: &Tls, udp: &Value) -> Value {
@@ -135,7 +157,13 @@ fn server_config(port: u16, tls: &Tls, udp: &Value) -> Value {
     })
 }
 
-fn client_config(tunnel_port: u16, echo_port: u16, server_port: u16, tls: &Tls, udp: &Value) -> Value {
+fn client_config(
+    tunnel_port: u16,
+    echo_port: u16,
+    server_port: u16,
+    tls: &Tls,
+    udp: &Value,
+) -> Value {
     json!({
         "log": {"loglevel": "warning", "access": "none"},
         "inbounds": [{
@@ -159,7 +187,11 @@ fn client_config(tunnel_port: u16, echo_port: u16, server_port: u16, tls: &Tls, 
 }
 
 fn start(xray: &Path, config_path: &Path, config: &Value) -> Peer {
-    std::fs::write(config_path, serde_json::to_string_pretty(config).expect("serialize config")).expect("write config");
+    std::fs::write(
+        config_path,
+        serde_json::to_string_pretty(config).expect("serialize config"),
+    )
+    .expect("write config");
     let child = Command::new(xray)
         .arg("run")
         .arg("-c")
@@ -185,7 +217,15 @@ fn assert_running(peer: &mut Peer, role: &str, label: &str) {
 
 /// Starts a server with `server_udp` and a client with `client_udp`; true when a payload sent
 /// through the client comes back from the echo server.
-fn echoes(xray: &Path, dir: &Path, tls: &Tls, echo_port: u16, label: &str, server_udp: &Value, client_udp: &Value) -> bool {
+fn echoes(
+    xray: &Path,
+    dir: &Path,
+    tls: &Tls,
+    echo_port: u16,
+    label: &str,
+    server_udp: &Value,
+    client_udp: &Value,
+) -> bool {
     let (server_port, tunnel_port) = (free_udp_port(), free_tcp_port());
     let server = server_config(server_port, tls, server_udp);
     let client = client_config(tunnel_port, echo_port, server_port, tls, client_udp);
@@ -194,23 +234,45 @@ fn echoes(xray: &Path, dir: &Path, tls: &Tls, echo_port: u16, label: &str, serve
 
 /// Starts both peers; true when a payload sent into the client's `tunnel` inbound on
 /// `tunnel_port` comes back from the echo server.
-fn run_echo(xray: &Path, dir: &Path, label: &str, server_config: &Value, client_config: &Value, tunnel_port: u16) -> bool {
-    let slug: String = label.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-    let mut server = start(xray, &dir.join(format!("{slug}-server.json")), server_config);
-    let mut client = start(xray, &dir.join(format!("{slug}-client.json")), client_config);
+fn run_echo(
+    xray: &Path,
+    dir: &Path,
+    label: &str,
+    server_config: &Value,
+    client_config: &Value,
+    tunnel_port: u16,
+) -> bool {
+    let slug: String = label
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let mut server = start(
+        xray,
+        &dir.join(format!("{slug}-server.json")),
+        server_config,
+    );
+    let mut client = start(
+        xray,
+        &dir.join(format!("{slug}-client.json")),
+        client_config,
+    );
 
     let started = Instant::now();
     let mut stream = loop {
         match TcpStream::connect(("127.0.0.1", tunnel_port)) {
             Ok(stream) => break stream,
-            Err(_) if started.elapsed() < STARTUP_TIMEOUT => std::thread::sleep(Duration::from_millis(100)),
+            Err(_) if started.elapsed() < STARTUP_TIMEOUT => {
+                std::thread::sleep(Duration::from_millis(100))
+            }
             Err(error) => {
                 assert_running(&mut client, "client", label);
                 panic!("{label}: the client's tunnel inbound never came up: {error}");
             }
         }
     };
-    stream.set_read_timeout(Some(ECHO_TIMEOUT)).expect("read timeout");
+    stream
+        .set_read_timeout(Some(ECHO_TIMEOUT))
+        .expect("read timeout");
     stream.write_all(PAYLOAD).expect("send payload");
     let mut reply = vec![0u8; PAYLOAD.len()];
     let echoed = stream.read_exact(&mut reply).is_ok() && reply == PAYLOAD;
@@ -235,24 +297,38 @@ fn noise() -> Value {
 /// The client chain a hy2 link implies: `obfs=salamander&obfs-password=…` imports as one plain
 /// salamander layer (`inbounds.rs` hy2 import), no `obfs` as no layer.
 fn chain_from_link(obfs: Option<&str>) -> Value {
-    json!(obfs.map(|password| vec![json!({"type": "salamander", "settings": {"password": password}})]).unwrap_or_default())
+    json!(
+        obfs.map(|password| vec![
+            json!({"type": "salamander", "settings": {"password": password}})
+        ])
+        .unwrap_or_default()
+    )
 }
 
 /// What the pre-4.1 detector put into the link: the first salamander's password, any mode.
 fn pre_4_1_link_chain(server_udp: &Value) -> Value {
-    let password = server_udp.as_array().into_iter().flatten().find_map(|layer| {
-        (layer["type"] == "salamander").then(|| layer["settings"]["password"].as_str()).flatten()
-    });
+    let password = server_udp
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|layer| {
+            (layer["type"] == "salamander")
+                .then(|| layer["settings"]["password"].as_str())
+                .flatten()
+        });
     chain_from_link(password)
 }
 
 #[test]
 fn hy2_share_obfs_matches_the_core() {
     let Some(xray) = local_xray_bin() else {
-        eprintln!("no local Xray (XRAY_BIN / xray-bin) — skipping the Hysteria FinalMask interop check");
+        eprintln!(
+            "no local Xray (XRAY_BIN / xray-bin) — skipping the Hysteria FinalMask interop check"
+        );
         return;
     };
-    let dir: PathBuf = std::env::temp_dir().join(format!("feldjaeger-hy2-interop-{}", std::process::id()));
+    let dir: PathBuf =
+        std::env::temp_dir().join(format!("feldjaeger-hy2-interop-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("interop temp dir");
     let tls = generate_tls(&xray, &dir);
     let echo_port = spawn_echo_server();
@@ -261,18 +337,33 @@ fn hy2_share_obfs_matches_the_core() {
     let server_chains: Vec<(&str, Value)> = vec![
         ("no masks", json!([])),
         ("salamander", json!([salamander(json!({}))])),
-        ("noise then salamander", json!([noise(), salamander(json!({}))])),
-        ("salamander then noise", json!([salamander(json!({})), noise()])),
+        (
+            "noise then salamander",
+            json!([noise(), salamander(json!({}))]),
+        ),
+        (
+            "salamander then noise",
+            json!([salamander(json!({})), noise()]),
+        ),
         ("Gecko salamander", json!([gecko.clone()])),
-        ("sudoku then salamander", json!([{"type": "sudoku", "settings": {"password": "interop-sudoku"}}, salamander(json!({}))])),
+        (
+            "sudoku then salamander",
+            json!([sudoku_for(&xray), salamander(json!({}))]),
+        ),
     ];
     // (label, server chain, client chain, should echo)
     let mut runs: Vec<(String, Value, Value, bool)> = server_chains
         .into_iter()
         .map(|(label, server_udp)| {
-            let layers = parse_finalmask_layers(server_udp.as_array().expect("chain")).expect("typed layers");
+            let layers = parse_finalmask_layers(server_udp.as_array().expect("chain"))
+                .expect("typed layers");
             match hy2_share_obfs(&layers) {
-                Ok(obfs) => (format!("{label}: link"), server_udp, chain_from_link(obfs.as_deref()), true),
+                Ok(obfs) => (
+                    format!("{label}: link"),
+                    server_udp,
+                    chain_from_link(obfs.as_deref()),
+                    true,
+                ),
                 Err(_) => {
                     let client = pre_4_1_link_chain(&server_udp);
                     (format!("{label}: refused link"), server_udp, client, false)
@@ -280,8 +371,18 @@ fn hy2_share_obfs_matches_the_core() {
             }
         })
         .collect();
-    runs.push(("control: Gecko on both sides".to_owned(), json!([gecko.clone()]), json!([gecko]), true));
-    runs.push(("control: salamander, client unmasked".to_owned(), json!([salamander(json!({}))]), json!([]), false));
+    runs.push((
+        "control: Gecko on both sides".to_owned(),
+        json!([gecko.clone()]),
+        json!([gecko]),
+        true,
+    ));
+    runs.push((
+        "control: salamander, client unmasked".to_owned(),
+        json!([salamander(json!({}))]),
+        json!([]),
+        false,
+    ));
 
     // Each run has its own ports, so they go in parallel: a refused case costs ECHO_TIMEOUT.
     let failures: Vec<String> = std::thread::scope(|scope| {
@@ -301,10 +402,17 @@ fn hy2_share_obfs_matches_the_core() {
                 })
             })
             .collect();
-        handles.into_iter().filter_map(|handle| handle.join().expect("interop run panicked")).collect()
+        handles
+            .into_iter()
+            .filter_map(|handle| handle.join().expect("interop run panicked"))
+            .collect()
     });
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(failures.is_empty(), "hy2 obfs mapping disagrees with Xray-core:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "hy2 obfs mapping disagrees with Xray-core:\n{}",
+        failures.join("\n")
+    );
 }
 
 const VLESS_ID: &str = "4a0b6a2c-7f61-4c2b-9d43-3c1c2f5e8a10";
@@ -326,7 +434,13 @@ fn vless_server_config(port: u16, network: &str, finalmask: &Value) -> Value {
 
 /// The client a `vless://` link builds: `fm` becomes the outbound's `streamSettings.finalmask`
 /// as it is (v2rayN `BaseFmt` / `V2rayOutboundService`); no `fm`, no finalmask.
-fn vless_client_config(tunnel_port: u16, echo_port: u16, server_port: u16, network: &str, fm: Option<&Value>) -> Value {
+fn vless_client_config(
+    tunnel_port: u16,
+    echo_port: u16,
+    server_port: u16,
+    network: &str,
+    fm: Option<&Value>,
+) -> Value {
     let mut stream = json!({"network": network, "security": "none"});
     if let Some(fm) = fm {
         stream["finalmask"] = fm.clone();
@@ -357,12 +471,14 @@ fn vless_share_fm_matches_the_core() {
         eprintln!("no local Xray (XRAY_BIN / xray-bin) — skipping the VLESS fm interop check");
         return;
     };
-    let dir: PathBuf = std::env::temp_dir().join(format!("feldjaeger-fm-interop-{}", std::process::id()));
+    let dir: PathBuf =
+        std::env::temp_dir().join(format!("feldjaeger-fm-interop-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("interop temp dir");
     let echo_port = spawn_echo_server();
 
-    let fragment = json!({"type": "fragment", "settings": {"packets": "1-1", "length": "3-6", "delay": "0"}});
-    let sudoku = json!({"type": "sudoku", "settings": {"password": "interop-sudoku"}});
+    let fragment =
+        json!({"type": "fragment", "settings": {"packets": "1-1", "length": "3-6", "delay": "0"}});
+    let sudoku = sudoku_for(&xray);
     let header = json!({"type": "header-custom", "settings": {
         "clients": [[{"rand": 8}]], "servers": [[{"rand": 8}]]
     }});
@@ -371,13 +487,41 @@ fn vless_share_fm_matches_the_core() {
 
     // (label, network, the client dials through, server finalmask, client gets `fm`)
     let cases: Vec<(&str, &str, FinalMaskChain, Value, bool)> = vec![
-        ("raw: fragment then sudoku", "raw", FinalMaskChain::Tcp,
-            json!({"tcp": [fragment.clone(), sudoku.clone()], "udp": [salamander.clone()]}), true),
-        ("raw: header-custom", "raw", FinalMaskChain::Tcp, json!({"tcp": [header]}), true),
-        ("kcp: mkcp-legacy then noise", "kcp", FinalMaskChain::Udp,
-            json!({"udp": [mkcp.clone(), noise()], "tcp": [sudoku.clone()]}), true),
-        ("control: raw sudoku, client without fm", "raw", FinalMaskChain::Tcp, json!({"tcp": [sudoku]}), false),
-        ("control: kcp mkcp-legacy, client without fm", "kcp", FinalMaskChain::Udp, json!({"udp": [mkcp]}), false),
+        (
+            "raw: fragment then sudoku",
+            "raw",
+            FinalMaskChain::Tcp,
+            json!({"tcp": [fragment.clone(), sudoku.clone()], "udp": [salamander.clone()]}),
+            true,
+        ),
+        (
+            "raw: header-custom",
+            "raw",
+            FinalMaskChain::Tcp,
+            json!({"tcp": [header]}),
+            true,
+        ),
+        (
+            "kcp: mkcp-legacy then noise",
+            "kcp",
+            FinalMaskChain::Udp,
+            json!({"udp": [mkcp.clone(), noise()], "tcp": [sudoku.clone()]}),
+            true,
+        ),
+        (
+            "control: raw sudoku, client without fm",
+            "raw",
+            FinalMaskChain::Tcp,
+            json!({"tcp": [sudoku]}),
+            false,
+        ),
+        (
+            "control: kcp mkcp-legacy, client without fm",
+            "kcp",
+            FinalMaskChain::Udp,
+            json!({"udp": [mkcp]}),
+            false,
+        ),
     ];
 
     let failures: Vec<String> = std::thread::scope(|scope| {
@@ -410,8 +554,26 @@ fn vless_share_fm_matches_the_core() {
                 })
             })
             .collect();
-        handles.into_iter().filter_map(|handle| handle.join().expect("interop run panicked")).collect()
+        handles
+            .into_iter()
+            .filter_map(|handle| handle.join().expect("interop run panicked"))
+            .collect()
     });
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(failures.is_empty(), "client finalmask disagrees with Xray-core:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "client finalmask disagrees with Xray-core:\n{}",
+        failures.join("\n")
+    );
+}
+
+fn sudoku_for(xray: &Path) -> Value {
+    use crate::xray::XrayCoreVersion;
+    if XrayCoreVersion::parse(&run_xray(xray, &["version"]))
+        .is_some_and(|v| v >= XrayCoreVersion::YEAR_END)
+    {
+        json!({"type":"tsudoku","settings":{"password":"00000000-0000-0000-0000-000000000000"}})
+    } else {
+        json!({"type":"sudoku","settings":{"password":"interop-sudoku"}})
+    }
 }

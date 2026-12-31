@@ -17,8 +17,8 @@ use super::helper::{WarpHelperInfo, WarpHelperManager};
 use super::parse::proposed_change_from_credentials;
 use super::registration::WarpRegistrationService;
 use super::types::{
-    suggest_unique_outbound_tag, WarpConnectivityResult, WarpCredentials, WarpIntegrationState,
-    WarpOutboundClassification, WarpOwnershipRecord, WarpProposedChange, WarpSummary,
+    WarpConnectivityResult, WarpCredentials, WarpIntegrationState, WarpOutboundClassification,
+    WarpOwnershipRecord, WarpProposedChange, WarpSummary, suggest_unique_outbound_tag,
 };
 use crate::xray::config::XrayConfigSections;
 
@@ -126,8 +126,11 @@ impl WarpManager {
             }
         }
 
-        summary.state =
-            derive_state(helper_info.installed, registration_present, summary.outbound_classification);
+        summary.state = derive_state(
+            helper_info.installed,
+            registration_present,
+            summary.outbound_classification,
+        );
 
         if let Some(version) = xray_version
             && let Some(parsed) = parse_loose_semver(version)
@@ -311,10 +314,7 @@ impl WarpManager {
     ) -> WarpResult<(WarpCredentials, WarpProposedChange, Option<RemotePath>)> {
         let helper_info = self.helper.discover_helper(session).await?;
         let helper_path = helper_info.path.ok_or_else(|| {
-            WarpError::new(
-                WarpErrorKind::HelperMissing,
-                "WARP helper is not installed",
-            )
+            WarpError::new(WarpErrorKind::HelperMissing, "WARP helper is not installed")
         })?;
 
         let backup = self.registration.backup_registration(session).await?;
@@ -420,9 +420,9 @@ fn primary_outbound(
         .iter()
         .find(|outbound| outbound.classification == WarpOutboundClassification::Managed)
         .or_else(|| {
-            detected
-                .iter()
-                .find(|outbound| outbound.classification == WarpOutboundClassification::PossibleWarp)
+            detected.iter().find(|outbound| {
+                outbound.classification == WarpOutboundClassification::PossibleWarp
+            })
         })
         .or_else(|| {
             detected

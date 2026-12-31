@@ -27,7 +27,10 @@ pub fn validate_listen_address(listen: &str) -> ConfigModifyResult<()> {
 }
 
 fn strip_ip_brackets(value: &str) -> &str {
-    if let Some(inner) = value.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+    if let Some(inner) = value
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+    {
         inner
     } else {
         value

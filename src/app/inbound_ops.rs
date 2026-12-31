@@ -380,8 +380,7 @@ where
         }
     };
 
-    let write_result =
-        write_modified_file(remote, &session, &outcome, &validate_hint).await;
+    let write_result = write_modified_file(remote, &session, &outcome, &validate_hint).await;
 
     if let Err(error) = session.disconnect().await {
         warn!(
@@ -468,24 +467,23 @@ where
         }
     };
 
-    if let Some(inbound) = editable.sections().inbounds().get(inbound_index) {
-        if let Err(error) = verify_remote_tls_cert_paths(&session, inbound.value()).await {
-            if let Err(disconnect_error) = session.disconnect().await {
-                warn!(
-                    target: "app",
-                    detail = %crate::logging::redact::sanitize_detail(disconnect_error.message()),
-                    "inbound shell save disconnect warning"
-                );
-            }
-            return InboundMutationOutcome {
-                kind: InboundMutationKind::Shell,
-                result: Err(error),
-            };
+    if let Some(inbound) = editable.sections().inbounds().get(inbound_index)
+        && let Err(error) = verify_remote_tls_cert_paths(&session, inbound.value()).await
+    {
+        if let Err(disconnect_error) = session.disconnect().await {
+            warn!(
+                target: "app",
+                detail = %crate::logging::redact::sanitize_detail(disconnect_error.message()),
+                "inbound shell save disconnect warning"
+            );
         }
+        return InboundMutationOutcome {
+            kind: InboundMutationKind::Shell,
+            result: Err(error),
+        };
     }
 
-    let write_result =
-        write_modified_file(remote, &session, &outcome, &validate_hint).await;
+    let write_result = write_modified_file(remote, &session, &outcome, &validate_hint).await;
 
     if let Err(error) = session.disconnect().await {
         warn!(
@@ -497,7 +495,8 @@ where
 
     match write_result {
         Ok(()) => {
-            let stale_references = inbound_stale_tag_references(&editable, inbound_index, old_tag.as_deref());
+            let stale_references =
+                inbound_stale_tag_references(&editable, inbound_index, old_tag.as_deref());
             InboundMutationOutcome {
                 kind: InboundMutationKind::Shell,
                 result: Ok(InboundMutationSuccess::Shell {
@@ -584,24 +583,23 @@ where
         }
     };
 
-    if let Some(inbound) = editable.sections().inbounds().get(inbound_index) {
-        if let Err(error) = verify_remote_tls_cert_paths(&session, inbound.value()).await {
-            if let Err(disconnect_error) = session.disconnect().await {
-                warn!(
-                    target: "app",
-                    detail = %crate::logging::redact::sanitize_detail(disconnect_error.message()),
-                    "add inbound disconnect warning"
-                );
-            }
-            return InboundMutationOutcome {
-                kind: InboundMutationKind::Add,
-                result: Err(error),
-            };
+    if let Some(inbound) = editable.sections().inbounds().get(inbound_index)
+        && let Err(error) = verify_remote_tls_cert_paths(&session, inbound.value()).await
+    {
+        if let Err(disconnect_error) = session.disconnect().await {
+            warn!(
+                target: "app",
+                detail = %crate::logging::redact::sanitize_detail(disconnect_error.message()),
+                "add inbound disconnect warning"
+            );
         }
+        return InboundMutationOutcome {
+            kind: InboundMutationKind::Add,
+            result: Err(error),
+        };
     }
 
-    let write_result =
-        write_modified_file(remote, &session, &outcome, &validate_hint).await;
+    let write_result = write_modified_file(remote, &session, &outcome, &validate_hint).await;
 
     if let Err(error) = session.disconnect().await {
         warn!(
@@ -669,8 +667,7 @@ where
         }
     };
 
-    let write_result =
-        write_modified_file(remote, &session, &outcome, &validate_hint).await;
+    let write_result = write_modified_file(remote, &session, &outcome, &validate_hint).await;
 
     if let Err(error) = session.disconnect().await {
         warn!(
@@ -742,8 +739,7 @@ where
         }
     };
 
-    let write_result =
-        write_modified_file(remote, &session, &outcome, &validate_hint).await;
+    let write_result = write_modified_file(remote, &session, &outcome, &validate_hint).await;
 
     if let Err(error) = session.disconnect().await {
         warn!(
@@ -1145,8 +1141,7 @@ where
         };
     }
 
-    let write_result =
-        write_modified_file(remote, &session, &outcome, &validate_hint).await;
+    let write_result = write_modified_file(remote, &session, &outcome, &validate_hint).await;
 
     if let Err(error) = session.disconnect().await {
         warn!(
@@ -1259,14 +1254,7 @@ async fn write_modified_file<S: SshSession + Sync>(
         )
     })?;
 
-    write_config_validated(
-        remote,
-        session,
-        &path,
-        &outcome.serialized,
-        validate_hint,
-    )
-    .await
+    write_config_validated(remote, session, &path, &outcome.serialized, validate_hint).await
 }
 
 fn sanitize_detail(message: &str) -> String {

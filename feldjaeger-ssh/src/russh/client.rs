@@ -1,11 +1,14 @@
 //! Russh SSH client backend.
 
+#[cfg(test)]
+mod tests;
+
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
 use russh::client;
-use russh::keys::{PrivateKey, PrivateKeyWithHashAlg};
+use russh::keys::{HashAlg, PrivateKey, PrivateKeyWithHashAlg};
 use tracing::{info, warn};
 
 use super::handler::ClientHandler;
@@ -146,7 +149,7 @@ async fn authenticate(
             passphrase,
         } => {
             let private_key = load_private_key(key_path, passphrase.as_deref())?;
-            let key = PrivateKeyWithHashAlg::new(Arc::new(private_key), None);
+            let key = signing_key(handle, Arc::new(private_key)).await?;
             handle
                 .authenticate_publickey(username, key)
                 .await
@@ -160,6 +163,26 @@ async fn authenticate(
         warn!(target: "ssh", "SSH authentication failed");
         Err(SshError::new("SSH authentication failed"))
     }
+}
+
+async fn signing_key(
+    handle: &client::Handle<ClientHandler>,
+    key: Arc<PrivateKey>,
+) -> SshResult<PrivateKeyWithHashAlg> {
+    let hash = if key.algorithm().is_rsa() {
+        // russh prefers SHA-512 over SHA-256. Only an explicit legacy-only
+        // advertisement selects SHA-1. Missing extension data does not.
+        handle
+            .best_supported_rsa_hash()
+            .await
+            .map_err(map_russh_error)?
+            .unwrap_or(Some(HashAlg::Sha256))
+    } else {
+        None
+    };
+    let key = PrivateKeyWithHashAlg::new(key, hash);
+    info!(target: "ssh", algorithm = %key.algorithm(), "SSH public key authentication");
+    Ok(key)
 }
 
 fn load_private_key(key_path: &std::path::Path, passphrase: Option<&str>) -> SshResult<PrivateKey> {

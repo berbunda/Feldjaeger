@@ -199,7 +199,9 @@ impl fmt::Display for ShareUriError {
 pub fn build_share_uri(request: &ShareUriRequest) -> Result<String, ShareUriError> {
     let address = request.address.trim();
     if address.is_empty() {
-        return Err(ShareUriError::new("Share host is empty (set Connection host)."));
+        return Err(ShareUriError::new(
+            "Share host is empty (set Connection host).",
+        ));
     }
     if request.port == 0 {
         return Err(ShareUriError::new("Inbound port is missing or zero."));
@@ -676,7 +678,9 @@ pub fn parse_share_uri(input: &str) -> Result<ParsedShareUri, ShareUriError> {
     let query = parse_query(query_str);
 
     Ok(match protocol {
-        ShareProtocol::Hysteria => parse_hy2_fields(user_id, host, port, port_hop, fragment, &query),
+        ShareProtocol::Hysteria => {
+            parse_hy2_fields(user_id, host, port, port_hop, fragment, &query)
+        }
         _ => parse_vless_trojan_fields(protocol, user_id, host, port, fragment, &query),
     })
 }
@@ -714,7 +718,11 @@ fn parse_vless_trojan_fields(
     remark: Option<String>,
     query: &HashMap<String, String>,
 ) -> ParsedShareUri {
-    let security = match query.get("security").map(|s| s.to_ascii_lowercase()).as_deref() {
+    let security = match query
+        .get("security")
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
         Some("reality") => ShareSecurity::Reality {
             public_key: query.get("pbk").cloned().unwrap_or_default(),
             short_id: query.get("sid").cloned().unwrap_or_default(),
@@ -769,7 +777,10 @@ fn parse_vless_trojan_fields(
 
 /// A non-blank query value.
 fn query_text(query: &HashMap<String, String>, key: &str) -> Option<String> {
-    query.get(key).filter(|value| !value.trim().is_empty()).cloned()
+    query
+        .get(key)
+        .filter(|value| !value.trim().is_empty())
+        .cloned()
 }
 
 fn parse_hy2_fields(
@@ -811,7 +822,9 @@ fn parse_hy2_fields(
 }
 
 fn query_flag(query: &HashMap<String, String>, key: &str) -> bool {
-    query.get(key).is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+    query
+        .get(key)
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
 }
 
 fn split_alpn(value: Option<&String>) -> Vec<String> {
@@ -1113,17 +1126,29 @@ mod tests {
             .and_then(|query| query.split('&').find_map(|pair| pair.strip_prefix("fm=")))
             .expect("fm in the query");
         // Fully escaped (`{`, `"`, `:`, `&` too), so the JSON survives any query parser.
-        assert!(value.chars().all(|c| c.is_ascii_alphanumeric() || "%-._~".contains(c)), "{value}");
+        assert!(
+            value
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "%-._~".contains(c)),
+            "{value}"
+        );
         assert_eq!(pct_decode(value), fm);
         assert!(format!("{req:?}").contains("finalmask: Some(\"[REDACTED]\")"));
         assert!(!format!("{req:?}").contains("p&q"));
 
         req.protocol = ShareProtocol::Trojan;
-        assert!(build_share_uri(&req).expect("trojan fm").contains("&fm=%7B"));
+        assert!(
+            build_share_uri(&req)
+                .expect("trojan fm")
+                .contains("&fm=%7B")
+        );
 
         for empty in ["", "  ", "{}"] {
             req.finalmask = Some(empty.to_owned());
-            assert!(!build_share_uri(&req).expect("no fm").contains("fm="), "{empty:?}");
+            assert!(
+                !build_share_uri(&req).expect("no fm").contains("fm="),
+                "{empty:?}"
+            );
         }
     }
 
@@ -1134,9 +1159,15 @@ mod tests {
         req.finalmask = Some(fm.to_owned());
         let parsed = parse_share_uri(&build_share_uri(&req).expect("uri")).expect("parse");
         assert_eq!(parsed.finalmask.as_deref(), Some(fm));
-        assert_eq!(parse_share_uri("trojan://pw@host:443?fm=").expect("parse").finalmask, None);
+        assert_eq!(
+            parse_share_uri("trojan://pw@host:443?fm=")
+                .expect("parse")
+                .finalmask,
+            None
+        );
 
-        let hy2 = parse_share_uri("hy2://a@host:443?obfs=gecko&obfs-password=x&fm=%7B%7D").expect("parse");
+        let hy2 = parse_share_uri("hy2://a@host:443?obfs=gecko&obfs-password=x&fm=%7B%7D")
+            .expect("parse");
         assert_eq!(hy2.obfs.as_deref(), Some("gecko"));
         assert_eq!(hy2.obfs_salamander_password, None);
         assert_eq!(hy2.finalmask.as_deref(), Some("{}"));
@@ -1234,6 +1265,15 @@ mod tests {
     #[test]
     fn pct_decode_passes_through_malformed_escape() {
         assert_eq!(pct_decode("100%-off"), "100%-off");
+    }
+
+    #[test]
+    fn routed_id_round_trip() {
+        let mut req = reality_tcp_vless();
+        req.user_id.push_str(":01af");
+        let uri = build_share_uri(&req).unwrap();
+        assert!(uri.contains("%3A01af") || uri.contains("%3a01af"));
+        assert_eq!(parse_share_uri(&uri).unwrap().user_id, req.user_id);
     }
 
     #[test]

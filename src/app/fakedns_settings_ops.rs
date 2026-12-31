@@ -57,9 +57,7 @@ where
                 detail = %crate::logging::redact::sanitize_detail(error.message().as_str()),
                 "Xray fakedns settings validation failed"
             );
-            return FakeDnsSettingsMutationOutcome {
-                result: Err(error),
-            };
+            return FakeDnsSettingsMutationOutcome { result: Err(error) };
         }
     };
 
@@ -100,9 +98,7 @@ where
                 result: Ok(FakeDnsSettingsMutationSuccess { editable }),
             }
         }
-        Err(error) => FakeDnsSettingsMutationOutcome {
-            result: Err(error),
-        },
+        Err(error) => FakeDnsSettingsMutationOutcome { result: Err(error) },
     }
 }
 

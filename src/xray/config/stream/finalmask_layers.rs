@@ -26,7 +26,9 @@
 
 use serde_json::{Map, Value};
 
-use super::values::{PacketValue, PortListValue, RangeValue, parse_range_string, parse_range_values};
+use super::values::{
+    PacketValue, PortListValue, RangeValue, parse_range_string, parse_range_values,
+};
 
 /// Absent/`null` → `""`; `None` when present but not a string.
 pub(super) fn string_field(value: Option<&Value>) -> Option<String> {
@@ -160,8 +162,9 @@ pub struct FragmentMaskSettings {
     pub extras: Map<String, Value>,
 }
 
-const KNOWN_FRAGMENT_MASK_KEYS: &[&str] =
-    &["packets", "length", "delay", "lengths", "delays", "maxSplit"];
+const KNOWN_FRAGMENT_MASK_KEYS: &[&str] = &[
+    "packets", "length", "delay", "lengths", "delays", "maxSplit",
+];
 
 /// The `fragment.packets` keyword for the first TLS handshake record (any case).
 pub const FRAGMENT_PACKETS_TLSHELLO: &str = "tlshello";
@@ -231,20 +234,32 @@ pub fn parse_fragment_mask_settings(settings: &Value) -> Option<FragmentMaskSett
 /// last `lengths` entry (or `length` when `lengths` is empty — absent counts as 0) must not start
 /// at 0, so a length is required; every range parses.
 pub fn validate_fragment_mask_settings(draft: &FragmentMaskSettings) -> Result<(), String> {
-    for (name, value) in [("length", &draft.length), ("delay", &draft.delay), ("maxSplit", &draft.max_split)] {
-        value.validate().map_err(|error| format!("{name}: {error}"))?;
+    for (name, value) in [
+        ("length", &draft.length),
+        ("delay", &draft.delay),
+        ("maxSplit", &draft.max_split),
+    ] {
+        value
+            .validate()
+            .map_err(|error| format!("{name}: {error}"))?;
     }
     for (name, values) in [("lengths", &draft.lengths), ("delays", &draft.delays)] {
         for (index, value) in values.iter().enumerate() {
-            value.validate().map_err(|error| format!("{name}[{index}]: {error}"))?;
+            value
+                .validate()
+                .map_err(|error| format!("{name}[{index}]: {error}"))?;
         }
     }
     let packets = draft.packets.as_str();
     if !packets.is_empty() && !packets.eq_ignore_ascii_case("tlshello") {
-        let (from, _) = parse_range_string(packets)
-            .ok_or_else(|| format!("packets: \"{packets}\" is neither tlshello nor a range \"FROM-TO\""))?;
+        let (from, _) = parse_range_string(packets).ok_or_else(|| {
+            format!("packets: \"{packets}\" is neither tlshello nor a range \"FROM-TO\"")
+        })?;
         if from == 0 {
-            return Err("packets: a range must not start at 0 (use tlshello for the TLS ClientHello)".to_owned());
+            return Err(
+                "packets: a range must not start at 0 (use tlshello for the TLS ClientHello)"
+                    .to_owned(),
+            );
         }
     }
     let last_min = |value: &RangeValue| value.bounds().ok().flatten().map_or(0, |(from, _)| from);
@@ -252,9 +267,9 @@ pub fn validate_fragment_mask_settings(draft: &FragmentMaskSettings) -> Result<(
         Some(last) if last_min(last) == 0 => {
             Err("lengths: the last entry must not start at 0".to_owned())
         }
-        None if last_min(&draft.length) == 0 => {
-            Err("length is required (a fragment size \"MIN-MAX\" with MIN ≥ 1, or lengths)".to_owned())
-        }
+        None if last_min(&draft.length) == 0 => Err(
+            "length is required (a fragment size \"MIN-MAX\" with MIN ≥ 1, or lengths)".to_owned(),
+        ),
         _ => Ok(()),
     }
 }
@@ -302,7 +317,10 @@ pub fn parse_salamander_settings(settings: &Value) -> Option<SalamanderSettings>
 /// bound switches to Gecko and must lie within 1–2048. Then the runtime check of the obfuscator:
 /// `password` has at least [`SALAMANDER_MIN_PASSWORD_BYTES`] bytes.
 pub fn validate_salamander_settings(draft: &SalamanderSettings) -> Result<(), String> {
-    if let Some((from, to)) = draft.packet_size.bounds().map_err(|error| format!("packetSize: {error}"))?
+    if let Some((from, to)) = draft
+        .packet_size
+        .bounds()
+        .map_err(|error| format!("packetSize: {error}"))?
         && to > 0
         && (from <= 0 || to > 2048)
     {
@@ -378,15 +396,25 @@ pub fn parse_sudoku_settings(settings: &Value) -> Option<SudokuSettings> {
     let custom_table = {
         let canonical = string_field(object.get("customTable"))?;
         let legacy = string_field(object.get("custom_table"))?;
-        if canonical.is_empty() { legacy } else { canonical }
+        if canonical.is_empty() {
+            legacy
+        } else {
+            canonical
+        }
     };
     let custom_tables = {
         let canonical = string_array_field(object.get("customTables"))?;
         let legacy = string_array_field(object.get("custom_tables"))?;
-        if canonical.is_empty() { legacy } else { canonical }
+        if canonical.is_empty() {
+            legacy
+        } else {
+            canonical
+        }
     };
-    let padding_min = u32_field(object.get("paddingMin"))?.or(u32_field(object.get("padding_min"))?);
-    let padding_max = u32_field(object.get("paddingMax"))?.or(u32_field(object.get("padding_max"))?);
+    let padding_min =
+        u32_field(object.get("paddingMin"))?.or(u32_field(object.get("padding_min"))?);
+    let padding_max =
+        u32_field(object.get("paddingMax"))?.or(u32_field(object.get("padding_max"))?);
     Some(SudokuSettings {
         password: string_field(object.get("password"))?,
         ascii: string_field(object.get("ascii"))?,
@@ -442,7 +470,11 @@ impl SudokuSettings {
     /// [`SUDOKU_MAX_PADDING`], and the maximum raised to the minimum.
     pub fn effective_padding(&self) -> (u32, u32) {
         let min = self.padding_min.unwrap_or(0).min(SUDOKU_MAX_PADDING);
-        let max = self.padding_max.unwrap_or(0).min(SUDOKU_MAX_PADDING).max(min);
+        let max = self
+            .padding_max
+            .unwrap_or(0)
+            .min(SUDOKU_MAX_PADDING)
+            .max(min);
         (min, max)
     }
 }
@@ -451,13 +483,21 @@ impl SudokuSettings {
 /// ignored, exactly 8 characters — two `x`, two `p` and four `v`. A blank pattern means the
 /// default layout and is fine.
 pub fn validate_sudoku_custom_table(pattern: &str) -> Result<(), String> {
-    let cleaned: String = pattern.trim().to_lowercase().chars().filter(|c| *c != ' ').collect();
+    let cleaned: String = pattern
+        .trim()
+        .to_lowercase()
+        .chars()
+        .filter(|c| *c != ' ')
+        .collect();
     if cleaned.is_empty() {
         return Ok(());
     }
     let count = |wanted: char| cleaned.chars().filter(|c| *c == wanted).count();
     if cleaned.len() != 8 {
-        return Err(format!("must be 8 characters, got {}", cleaned.chars().count()));
+        return Err(format!(
+            "must be 8 characters, got {}",
+            cleaned.chars().count()
+        ));
     }
     if let Some(other) = cleaned.chars().find(|c| !matches!(c, 'x' | 'p' | 'v')) {
         return Err(format!("has invalid character '{other}' (only x, p and v)"));
@@ -483,10 +523,18 @@ pub fn validate_sudoku_settings(draft: &SudokuSettings) -> Result<(), String> {
     if ascii {
         return Ok(());
     }
-    let name = if draft.custom_tables.is_empty() { "customTable" } else { "customTables" };
+    let name = if draft.custom_tables.is_empty() {
+        "customTable"
+    } else {
+        "customTables"
+    };
     for (index, pattern) in draft.custom_patterns().into_iter().enumerate() {
         validate_sudoku_custom_table(pattern).map_err(|error| {
-            let at = if draft.custom_tables.is_empty() { String::new() } else { format!("[{index}]") };
+            let at = if draft.custom_tables.is_empty() {
+                String::new()
+            } else {
+                format!("[{index}]")
+            };
             format!("{name}{at}: \"{pattern}\" {error} — {NOT_CAUGHT}")
         })?;
     }
@@ -613,7 +661,11 @@ pub const UDPHOP_MIN_INTERVAL_SECS: i64 = 5;
 /// plus `PortList` decoding of `remotePorts`.
 pub fn validate_udphop_settings(draft: &UdpHopSettings) -> Result<(), String> {
     parse_udphop_mode(&draft.mode)?;
-    match draft.interval.bounds().map_err(|error| format!("interval: {error}"))? {
+    match draft
+        .interval
+        .bounds()
+        .map_err(|error| format!("interval: {error}"))?
+    {
         // Absent and `0` / `"0"` both mean the 30 s default in the core.
         None | Some((0, 0)) => {}
         Some((from, _)) if from < UDPHOP_MIN_INTERVAL_SECS => {
@@ -629,7 +681,9 @@ pub fn validate_udphop_settings(draft: &UdpHopSettings) -> Result<(), String> {
         .validate()
         .map_err(|error| format!("remotePorts: {error}"))?;
     if let Some(ip) = draft.remote_ips.iter().find(|ip| !is_ip_or_prefix(ip)) {
-        return Err(format!("remoteIPs: invalid IP address or CIDR prefix \"{ip}\""));
+        return Err(format!(
+            "remoteIPs: invalid IP address or CIDR prefix \"{ip}\""
+        ));
     }
     Ok(())
 }
@@ -728,7 +782,12 @@ impl NoiseMaskItem {
     /// What the item sends; `None` when it sets both `packet` and `rand` (a `Build()` error).
     pub fn payload(&self) -> Option<NoiseItemPayload> {
         let has_packet = !self.packet.text.trim().is_empty();
-        let has_rand = self.rand.bounds().ok().flatten().is_some_and(|(_, to)| to > 0);
+        let has_rand = self
+            .rand
+            .bounds()
+            .ok()
+            .flatten()
+            .is_some_and(|(_, to)| to > 0);
         match (has_packet, has_rand) {
             (true, true) => None,
             _ if self.kind.eq_ignore_ascii_case(NOISE_EXP_KIND) => Some(NoiseItemPayload::Exp),
@@ -819,13 +878,19 @@ pub const NOISE_EXP_KIND: &str = "exp";
 /// `packet` decodes per `type` — `str`/`hex`/`base64` need a `packet` (decoding an absent value
 /// fails in the core), an unknown `type` is an error.
 pub fn validate_noise_mask_settings(draft: &NoiseMaskSettings) -> Result<(), String> {
-    draft.reset.validate().map_err(|error| format!("reset: {error}"))?;
+    draft
+        .reset
+        .validate()
+        .map_err(|error| format!("reset: {error}"))?;
     if let Some(script) = draft.script.as_deref() {
         if script.chars().any(char::is_control) {
             return Err("script must not contain control characters".to_owned());
         }
         if !script.is_empty() && !draft.noise.is_empty() {
-            return Err("\"script\" and \"noise\" can't be used together — the script adds the packets".to_owned());
+            return Err(
+                "\"script\" and \"noise\" can't be used together — the script adds the packets"
+                    .to_owned(),
+            );
         }
     }
     for (index, item) in draft.noise.iter().enumerate() {
@@ -835,8 +900,14 @@ pub fn validate_noise_mask_settings(draft: &NoiseMaskSettings) -> Result<(), Str
 }
 
 fn validate_noise_item(item: &NoiseMaskItem) -> Result<(), String> {
-    for (name, value) in [("rand", &item.rand), ("randRange", &item.rand_range), ("delay", &item.delay)] {
-        value.validate().map_err(|error| format!("{name}: {error}"))?;
+    for (name, value) in [
+        ("rand", &item.rand),
+        ("randRange", &item.rand_range),
+        ("delay", &item.delay),
+    ] {
+        value
+            .validate()
+            .map_err(|error| format!("{name}: {error}"))?;
     }
     let has_packet = !item.packet.text.trim().is_empty();
     let rand_to = item.rand.bounds().ok().flatten().map_or(0, |(_, to)| to);
@@ -847,7 +918,10 @@ fn validate_noise_item(item: &NoiseMaskItem) -> Result<(), String> {
     if kind == NOISE_EXP_KIND {
         return match item.packet.to_value(&item.kind) {
             Some(Value::String(exp)) => validate_noise_exp(&exp),
-            _ => Err("packet of type \"exp\" must be an expression string, e.g. \"<b 0x01> <r 8-16>\"".to_owned()),
+            _ => Err(
+                "packet of type \"exp\" must be an expression string, e.g. \"<b 0x01> <r 8-16>\""
+                    .to_owned(),
+            ),
         };
     }
     if let Some((from, to)) = item.rand_range.bounds().ok().flatten()
@@ -887,7 +961,9 @@ pub fn validate_noise_exp(exp: &str) -> Result<(), String> {
         let inner = rest.strip_prefix('<').ok_or_else(invalid)?;
         let close = inner.find('>').ok_or_else(invalid)?;
         let body = inner[..close].trim_start_matches(is_space);
-        let key_len = body.find(|c: char| !c.is_ascii_lowercase()).unwrap_or(body.len());
+        let key_len = body
+            .find(|c: char| !c.is_ascii_lowercase())
+            .unwrap_or(body.len());
         let (key, after_key) = body.split_at(key_len);
         // After the key: nothing (but spaces), or at least one space and then the argument.
         let arg = if after_key.trim_matches(is_space).is_empty() {
@@ -930,12 +1006,16 @@ fn validate_noise_segment(key: &str, arg: &str) -> Result<(), String> {
             }
             match parse_range_string(arg) {
                 Some((low, high)) if low >= 0 && high >= low && high <= 65535 => Ok(()),
-                _ => Err(format!("invalid size in noise exp: <{key} {arg}> (N or MIN-MAX within 0–65535)")),
+                _ => Err(format!(
+                    "invalid size in noise exp: <{key} {arg}> (N or MIN-MAX within 0–65535)"
+                )),
             }
         }
         "t" | "c" | "n" if arg.is_empty() => Ok(()),
         "t" | "c" | "n" => Err(format!("<{key}> in noise exp takes no argument")),
-        _ => Err(format!("unknown <{key}> in noise exp (expected b, r, rc, rd, t, c, n)")),
+        _ => Err(format!(
+            "unknown <{key}> in noise exp (expected b, r, rc, rd, t, c, n)"
+        )),
     }
 }
 
@@ -960,11 +1040,13 @@ pub fn noise_mask_settings_to_value(draft: &NoiseMaskSettings) -> Value {
 // Lives in `super::finalmask_xdns` (Roadmap §2.6 stages 1.3 / 1.6: v26.10.10 schema + migration).
 
 pub use super::finalmask_xdns::{
-    XDNS_DEFAULT_LABEL_LIMIT, XDNS_DEFAULT_LEN_LIMIT, XDNS_DEFAULT_RESOLVER_PORT, XDNS_DEFAULT_RESOLVER_WORKER, XDNS_DOH_SCHEME, XDNS_RECORD_TYPES,
-    XDNS_RESOLVER_KINDS, XdnsDomain, XdnsResolver, XdnsSettings, migrate_legacy_xdns_settings,
-    parse_xdns_settings, validate_xdns_resolver_addr, validate_xdns_settings, xdns_default_types,
+    XDNS_DEFAULT_LABEL_LIMIT, XDNS_DEFAULT_LEN_LIMIT, XDNS_DEFAULT_RESOLVER_PORT,
+    XDNS_DEFAULT_RESOLVER_WORKER, XDNS_DOH_SCHEME, XDNS_RECORD_TYPES, XDNS_RESOLVER_KINDS,
+    XdnsDomain, XdnsResolver, XdnsSettings, migrate_legacy_xdns_settings, parse_xdns_settings,
+    validate_xdns_resolver_addr, validate_xdns_settings, xdns_addr_is_doh, xdns_default_types,
     xdns_has_legacy_fields, xdns_has_string_schema, xdns_has_v26_9_30_objects,
-    xdns_record_type_name, xdns_settings_to_value, xdns_uses_names_addrs, xdns_uses_doh, xdns_tls_config_is_h3, xdns_addr_is_doh,
+    xdns_record_type_name, xdns_settings_to_value, xdns_tls_config_is_h3, xdns_uses_doh,
+    xdns_uses_names_addrs,
 };
 
 // ─── xicmp (UDP) ────────────────────────────────────────────────────────────
@@ -1053,7 +1135,11 @@ mod tests {
             ),
         ];
         for (name, settings, round_trip) in cases {
-            assert_eq!(round_trip(&settings), Some(settings), "{name} must round-trip unchanged");
+            assert_eq!(
+                round_trip(&settings),
+                Some(settings),
+                "{name} must round-trip unchanged"
+            );
         }
     }
 
@@ -1063,27 +1149,52 @@ mod tests {
     #[test]
     fn parse_to_value_is_idempotent_after_one_normalization() {
         let cases: [(&str, Value, RoundTrip); 8] = [
-            ("fragment", json!({"packets": " tlshello ", "length": 100, "lengths": ["1-2", 3], "x": 1}),
-             |s| parse_fragment_mask_settings(s).map(|d| fragment_mask_settings_to_value(&d))),
-            ("salamander", json!({"password": " p ", "packetSize": 1200}),
-             |s| parse_salamander_settings(s).map(|d| salamander_settings_to_value(&d))),
-            ("sudoku", json!({"custom_table": "t", "padding_min": 1, "custom_tables": ["a", ""]}),
-             |s| parse_sudoku_settings(s).map(|d| sudoku_settings_to_value(&d))),
-            ("realm", json!({"url": "realm://t@h/id", "stunServers": ["s:3478"], "portMapping": {"enabled": true}}),
-             |s| parse_realm_settings(s).map(|d| realm_settings_to_value(&d))),
-            ("udphop", json!({"mode": "intervalRemote", "interval": "5-10", "remotePorts": 443, "sockopt": {"mark": 1}}),
-             |s| parse_udphop_settings(s).map(|d| udphop_settings_to_value(&d))),
-            ("noise", json!({"reset": null, "noise": [{"type": "", "packet": [1], "rand": "1-2"}]}),
-             |s| parse_noise_mask_settings(s).map(|d| noise_mask_settings_to_value(&d))),
-            ("xdns", json!({"domains": [{"names": [" t.example.com ", ""], "types": [16]}], "resolvers": [{"addrs": []}]}),
-             |s| parse_xdns_settings(s).map(|d| xdns_settings_to_value(&d))),
-            ("xicmp", json!({"dgram": false, "ips": []}),
-             |s| parse_xicmp_settings(s).map(|d| xicmp_settings_to_value(&d))),
+            (
+                "fragment",
+                json!({"packets": " tlshello ", "length": 100, "lengths": ["1-2", 3], "x": 1}),
+                |s| parse_fragment_mask_settings(s).map(|d| fragment_mask_settings_to_value(&d)),
+            ),
+            (
+                "salamander",
+                json!({"password": " p ", "packetSize": 1200}),
+                |s| parse_salamander_settings(s).map(|d| salamander_settings_to_value(&d)),
+            ),
+            (
+                "sudoku",
+                json!({"custom_table": "t", "padding_min": 1, "custom_tables": ["a", ""]}),
+                |s| parse_sudoku_settings(s).map(|d| sudoku_settings_to_value(&d)),
+            ),
+            (
+                "realm",
+                json!({"url": "realm://t@h/id", "stunServers": ["s:3478"], "portMapping": {"enabled": true}}),
+                |s| parse_realm_settings(s).map(|d| realm_settings_to_value(&d)),
+            ),
+            (
+                "udphop",
+                json!({"mode": "intervalRemote", "interval": "5-10", "remotePorts": 443, "sockopt": {"mark": 1}}),
+                |s| parse_udphop_settings(s).map(|d| udphop_settings_to_value(&d)),
+            ),
+            (
+                "noise",
+                json!({"reset": null, "noise": [{"type": "", "packet": [1], "rand": "1-2"}]}),
+                |s| parse_noise_mask_settings(s).map(|d| noise_mask_settings_to_value(&d)),
+            ),
+            (
+                "xdns",
+                json!({"domains": [{"names": [" t.example.com ", ""], "types": [16]}], "resolvers": [{"addrs": []}]}),
+                |s| parse_xdns_settings(s).map(|d| xdns_settings_to_value(&d)),
+            ),
+            ("xicmp", json!({"dgram": false, "ips": []}), |s| {
+                parse_xicmp_settings(s).map(|d| xicmp_settings_to_value(&d))
+            }),
         ];
         for (name, settings, round_trip) in cases {
             let once = round_trip(&settings).unwrap_or_else(|| panic!("{name} parses"));
             let twice = round_trip(&once).unwrap_or_else(|| panic!("{name} re-parses"));
-            assert_eq!(once, twice, "{name} is not a fixed point after normalization");
+            assert_eq!(
+                once, twice,
+                "{name} is not a fixed point after normalization"
+            );
         }
     }
 
@@ -1206,14 +1317,22 @@ mod tests {
         let modes = parse_udphop_mode("intervalLocal,PERCONNREMOTE").expect("valid");
         assert_eq!(
             modes,
-            UdpHopModes { interval_local: true, interval_remote: false, per_conn_remote: true }
+            UdpHopModes {
+                interval_local: true,
+                interval_remote: false,
+                per_conn_remote: true
+            }
         );
         assert_eq!(modes.to_mode_text(), "intervalLocal,perConnRemote");
         assert!(modes.picks_remote());
         // Duplicates are harmless in the core.
         assert!(parse_udphop_mode("intervalRemote,intervalRemote").is_ok());
         // `strings.Split` without trimming: a space makes the token invalid.
-        assert!(parse_udphop_mode("intervalLocal, intervalRemote").unwrap_err().contains("\" intervalRemote\""));
+        assert!(
+            parse_udphop_mode("intervalLocal, intervalRemote")
+                .unwrap_err()
+                .contains("\" intervalRemote\"")
+        );
         // Empty mode = one empty token = error in the core.
         assert!(parse_udphop_mode("").unwrap_err().contains("required"));
         assert!(parse_udphop_mode("intervalLocal,").is_err());
@@ -1240,16 +1359,46 @@ mod tests {
         }
         for (bad, needle) in [
             (json!({}), "required"),
-            (json!({"mode": "intervalRemote", "interval": 4}), "at least 5"),
-            (json!({"mode": "intervalRemote", "interval": "3-10"}), "at least 5"),
-            (json!({"mode": "intervalRemote", "interval": "-5"}), "at least 5"),
-            (json!({"mode": "intervalRemote", "interval": "a-b"}), "interval"),
-            (json!({"mode": "intervalRemote", "remotePorts": "70000"}), "remotePorts"),
-            (json!({"mode": "intervalRemote", "remoteIPs": ["example.com"]}), "remoteIPs"),
-            (json!({"mode": "intervalRemote", "remoteIPs": ["10.0.0.0/33"]}), "remoteIPs"),
-            (json!({"mode": "intervalRemote", "remoteIPs": ["10.0.0.0/08"]}), "remoteIPs"),
-            (json!({"mode": "intervalRemote", "remoteIPs": ["10.0.0.1%eth0"]}), "remoteIPs"),
-            (json!({"mode": "intervalRemote", "remoteIPs": ["fe80::%eth0/64"]}), "remoteIPs"),
+            (
+                json!({"mode": "intervalRemote", "interval": 4}),
+                "at least 5",
+            ),
+            (
+                json!({"mode": "intervalRemote", "interval": "3-10"}),
+                "at least 5",
+            ),
+            (
+                json!({"mode": "intervalRemote", "interval": "-5"}),
+                "at least 5",
+            ),
+            (
+                json!({"mode": "intervalRemote", "interval": "a-b"}),
+                "interval",
+            ),
+            (
+                json!({"mode": "intervalRemote", "remotePorts": "70000"}),
+                "remotePorts",
+            ),
+            (
+                json!({"mode": "intervalRemote", "remoteIPs": ["example.com"]}),
+                "remoteIPs",
+            ),
+            (
+                json!({"mode": "intervalRemote", "remoteIPs": ["10.0.0.0/33"]}),
+                "remoteIPs",
+            ),
+            (
+                json!({"mode": "intervalRemote", "remoteIPs": ["10.0.0.0/08"]}),
+                "remoteIPs",
+            ),
+            (
+                json!({"mode": "intervalRemote", "remoteIPs": ["10.0.0.1%eth0"]}),
+                "remoteIPs",
+            ),
+            (
+                json!({"mode": "intervalRemote", "remoteIPs": ["fe80::%eth0/64"]}),
+                "remoteIPs",
+            ),
         ] {
             let error = valid(bad.clone()).expect_err(&bad.to_string());
             assert!(error.contains(needle), "{bad}: {error}");
@@ -1287,7 +1436,9 @@ mod tests {
             let result = validate(&parse(settings).unwrap_or_else(|| panic!("{settings} parses")));
             match (expected, result) {
                 (None, Ok(())) => {}
-                (Some(needle), Err(error)) => assert!(error.contains(needle), "{settings}: {error}"),
+                (Some(needle), Err(error)) => {
+                    assert!(error.contains(needle), "{settings}: {error}")
+                }
                 (expected, result) => panic!("{settings}: expected {expected:?}, got {result:?}"),
             }
         }
@@ -1296,42 +1447,65 @@ mod tests {
     /// Roadmap §2.6 stage 1.4: `FragmentMask.Build()`.
     #[test]
     fn fragment_validation_mirrors_build() {
-        check_cases(parse_fragment_mask_settings, validate_fragment_mask_settings, &[
-            (json!({"packets": "tlshello", "length": "100-200"}), None),
-            (json!({"packets": "TLSHello", "length": 1}), None),
-            (json!({"packets": "1-3", "lengths": ["0-5", "1-5"], "delays": [0]}), None),
-            // Only the first number counts, as written: "3-0" passes, "0-3" does not.
-            (json!({"packets": "3-0", "length": 5}), None),
-            (json!({"packets": "0-3", "length": 5}), Some("must not start at 0")),
-            (json!({"packets": "0", "length": 5}), Some("must not start at 0")),
-            (json!({"packets": "tls", "length": 5}), Some("neither tlshello")),
-            (json!({"packets": "tlshello"}), Some("length is required")),
-            (json!({"length": "0-10"}), Some("length is required")),
-            // `lengths` wins over `length`; only its last entry matters.
-            (json!({"length": 5, "lengths": ["1-2", "0-3"]}), Some("last entry")),
-            (json!({"lengths": ["a"]}), Some("lengths[0]")),
-            (json!({"length": 5, "maxSplit": "x-y"}), Some("maxSplit")),
-        ]);
+        check_cases(
+            parse_fragment_mask_settings,
+            validate_fragment_mask_settings,
+            &[
+                (json!({"packets": "tlshello", "length": "100-200"}), None),
+                (json!({"packets": "TLSHello", "length": 1}), None),
+                (
+                    json!({"packets": "1-3", "lengths": ["0-5", "1-5"], "delays": [0]}),
+                    None,
+                ),
+                // Only the first number counts, as written: "3-0" passes, "0-3" does not.
+                (json!({"packets": "3-0", "length": 5}), None),
+                (
+                    json!({"packets": "0-3", "length": 5}),
+                    Some("must not start at 0"),
+                ),
+                (
+                    json!({"packets": "0", "length": 5}),
+                    Some("must not start at 0"),
+                ),
+                (
+                    json!({"packets": "tls", "length": 5}),
+                    Some("neither tlshello"),
+                ),
+                (json!({"packets": "tlshello"}), Some("length is required")),
+                (json!({"length": "0-10"}), Some("length is required")),
+                // `lengths` wins over `length`; only its last entry matters.
+                (
+                    json!({"length": 5, "lengths": ["1-2", "0-3"]}),
+                    Some("last entry"),
+                ),
+                (json!({"lengths": ["a"]}), Some("lengths[0]")),
+                (json!({"length": 5, "maxSplit": "x-y"}), Some("maxSplit")),
+            ],
+        );
     }
 
     /// Roadmap §2.6 stage 1.4: `Salamander.Build()` (Gecko packet sizes); stage 2.5: the key
     /// length `NewSalamanderObfuscator` checks when the layer starts.
     #[test]
     fn salamander_validation_mirrors_build() {
-        check_cases(parse_salamander_settings, validate_salamander_settings, &[
-            (json!({"password": "pass"}), None),
-            (json!({"password": "pass", "packetSize": "1-2048"}), None),
-            (json!({"password": "pass", "packetSize": 1200}), None),
-            // A non-positive upper bound means plain salamander.
-            (json!({"password": "pass", "packetSize": "-5-0"}), None),
-            (json!({"packetSize": "0-1200"}), Some("1–2048")),
-            (json!({"packetSize": 4096}), Some("1–2048")),
-            (json!({"packetSize": "big"}), Some("packetSize")),
-            // Bytes, not characters: "äö" is 4 bytes.
-            (json!({"password": "äö"}), None),
-            (json!({"password": "abc"}), Some("password is 3 bytes")),
-            (json!({}), Some("password is 0 bytes")),
-        ]);
+        check_cases(
+            parse_salamander_settings,
+            validate_salamander_settings,
+            &[
+                (json!({"password": "pass"}), None),
+                (json!({"password": "pass", "packetSize": "1-2048"}), None),
+                (json!({"password": "pass", "packetSize": 1200}), None),
+                // A non-positive upper bound means plain salamander.
+                (json!({"password": "pass", "packetSize": "-5-0"}), None),
+                (json!({"packetSize": "0-1200"}), Some("1–2048")),
+                (json!({"packetSize": 4096}), Some("1–2048")),
+                (json!({"packetSize": "big"}), Some("packetSize")),
+                // Bytes, not characters: "äö" is 4 bytes.
+                (json!({"password": "äö"}), None),
+                (json!({"password": "abc"}), Some("password is 3 bytes")),
+                (json!({}), Some("password is 0 bytes")),
+            ],
+        );
     }
 
     /// Roadmap §2.6 stage 2.5: which writes `packets` selects, and when `tlshello` sends its
@@ -1339,13 +1513,26 @@ mod tests {
     #[test]
     fn fragment_packets_mode_and_record_merging_follow_the_core() {
         assert_eq!(fragment_packets_mode(""), Some(FragmentPackets::All));
-        assert_eq!(fragment_packets_mode("TLSHello"), Some(FragmentPackets::TlsHello));
-        assert_eq!(fragment_packets_mode("2"), Some(FragmentPackets::Range { from: 2, to: 2 }));
+        assert_eq!(
+            fragment_packets_mode("TLSHello"),
+            Some(FragmentPackets::TlsHello)
+        );
+        assert_eq!(
+            fragment_packets_mode("2"),
+            Some(FragmentPackets::Range { from: 2, to: 2 })
+        );
         // Kept as written: the core does not reorder `packets`.
-        assert_eq!(fragment_packets_mode("3-1"), Some(FragmentPackets::Range { from: 3, to: 1 }));
+        assert_eq!(
+            fragment_packets_mode("3-1"),
+            Some(FragmentPackets::Range { from: 3, to: 1 })
+        );
         assert_eq!(fragment_packets_mode("tls"), None);
 
-        let merges = |settings: Value| parse_fragment_mask_settings(&settings).expect("parsed").merges_tls_records();
+        let merges = |settings: Value| {
+            parse_fragment_mask_settings(&settings)
+                .expect("parsed")
+                .merges_tls_records()
+        };
         assert!(merges(json!({"packets": "tlshello", "length": 5})));
         assert!(merges(json!({"delay": 0})));
         assert!(merges(json!({"delays": ["0"]})));
@@ -1364,34 +1551,75 @@ mod tests {
         };
         assert_eq!(payload(json!({})), Some(NoiseItemPayload::Empty));
         assert_eq!(payload(json!({"rand": "0"})), Some(NoiseItemPayload::Empty));
-        assert_eq!(payload(json!({"rand": "8-16"})), Some(NoiseItemPayload::Rand));
-        assert_eq!(payload(json!({"packet": [1, 2]})), Some(NoiseItemPayload::Packet));
-        assert_eq!(payload(json!({"type": "EXP", "packet": "<r 8>"})), Some(NoiseItemPayload::Exp));
-        assert_eq!(payload(json!({"packet": "x", "type": "str", "rand": 4})), None);
+        assert_eq!(
+            payload(json!({"rand": "8-16"})),
+            Some(NoiseItemPayload::Rand)
+        );
+        assert_eq!(
+            payload(json!({"packet": [1, 2]})),
+            Some(NoiseItemPayload::Packet)
+        );
+        assert_eq!(
+            payload(json!({"type": "EXP", "packet": "<r 8>"})),
+            Some(NoiseItemPayload::Exp)
+        );
+        assert_eq!(
+            payload(json!({"packet": "x", "type": "str", "rand": 4})),
+            None
+        );
     }
 
     /// Roadmap §2.6 stage 2.5: `ascii` and the custom tables are checked as `getTables` reads them.
     #[test]
     fn sudoku_validation_mirrors_get_tables() {
-        check_cases(parse_sudoku_settings, validate_sudoku_settings, &[
-            (json!({}), None),
-            (json!({"ascii": " Prefer_ASCII "}), None),
-            (json!({"ascii": "entropy", "customTable": "xpxvvpvv"}), None),
-            // Spaces and case are ignored; a blank entry is the built-in layout.
-            (json!({"customTables": ["XP XV VP VV", " "]}), None),
-            // The legacy key is read when the canonical one is absent.
-            (json!({"custom_table": "xxxpvvvv"}), Some("customTable: \"xxxpvvvv\" must contain exactly 2 x")),
-            (json!({"customTable": "xpxvvpva"}), Some("invalid character 'a'")),
-            (json!({"customTables": ["xpxvvpvv", "xpxvvpv"]}), Some("customTables[1]")),
-            // `customTables` hides `customTable`; the ASCII layout reads neither.
-            (json!({"customTable": "bad", "customTables": ["xpxvvpvv"]}), None),
-            (json!({"ascii": "ascii", "customTables": ["bad"]}), None),
-            (json!({"ascii": "binary"}), Some("ascii: unknown mode \"binary\"")),
-        ]);
-        let padding = |settings: Value| parse_sudoku_settings(&settings).expect("parsed").effective_padding();
+        check_cases(
+            parse_sudoku_settings,
+            validate_sudoku_settings,
+            &[
+                (json!({}), None),
+                (json!({"ascii": " Prefer_ASCII "}), None),
+                (json!({"ascii": "entropy", "customTable": "xpxvvpvv"}), None),
+                // Spaces and case are ignored; a blank entry is the built-in layout.
+                (json!({"customTables": ["XP XV VP VV", " "]}), None),
+                // The legacy key is read when the canonical one is absent.
+                (
+                    json!({"custom_table": "xxxpvvvv"}),
+                    Some("customTable: \"xxxpvvvv\" must contain exactly 2 x"),
+                ),
+                (
+                    json!({"customTable": "xpxvvpva"}),
+                    Some("invalid character 'a'"),
+                ),
+                (
+                    json!({"customTables": ["xpxvvpvv", "xpxvvpv"]}),
+                    Some("customTables[1]"),
+                ),
+                // `customTables` hides `customTable`; the ASCII layout reads neither.
+                (
+                    json!({"customTable": "bad", "customTables": ["xpxvvpvv"]}),
+                    None,
+                ),
+                (json!({"ascii": "ascii", "customTables": ["bad"]}), None),
+                (
+                    json!({"ascii": "binary"}),
+                    Some("ascii: unknown mode \"binary\""),
+                ),
+            ],
+        );
+        let padding = |settings: Value| {
+            parse_sudoku_settings(&settings)
+                .expect("parsed")
+                .effective_padding()
+        };
         assert_eq!(padding(json!({})), (0, 0));
-        assert_eq!(padding(json!({"paddingMin": 20, "paddingMax": 5})), (20, 20));
-        assert_eq!(padding(json!({"padding_min": 150, "paddingMax": 300})), (100, 100));
+        assert_eq!(
+            padding(json!({"paddingMin": 20, "paddingMax": 5})),
+            (20, 20)
+        );
+        assert_eq!(
+            padding(json!({"padding_min": 150, "paddingMax": 300})),
+            (100, 100)
+        );
     }
 
     /// Audit v26.10.21 C: `script` (#7124) round-trips, excludes non-empty `noise[]` like
@@ -1402,13 +1630,20 @@ mod tests {
         let draft = parse_noise_mask_settings(&settings).expect("typed");
         assert_eq!(draft.script.as_deref(), Some("/etc/xray/noise.lua"));
         assert_eq!(validate_noise_mask_settings(&draft), Ok(()));
-        assert_eq!(noise_mask_settings_to_value(&draft), json!({"reset": "5-10", "script": "/etc/xray/noise.lua"}));
+        assert_eq!(
+            noise_mask_settings_to_value(&draft),
+            json!({"reset": "5-10", "script": "/etc/xray/noise.lua"})
+        );
 
-        let mixed = parse_noise_mask_settings(&json!({"script": "/etc/xray/noise.lua", "noise": [{"rand": 8}]})).expect("typed");
+        let mixed = parse_noise_mask_settings(
+            &json!({"script": "/etc/xray/noise.lua", "noise": [{"rand": 8}]}),
+        )
+        .expect("typed");
         let error = validate_noise_mask_settings(&mixed).unwrap_err();
         assert!(error.contains("can't be used together"), "{error}");
         // An empty script is no script for the core.
-        let empty = parse_noise_mask_settings(&json!({"script": "", "noise": [{"rand": 8}]})).expect("typed");
+        let empty = parse_noise_mask_settings(&json!({"script": "", "noise": [{"rand": 8}]}))
+            .expect("typed");
         assert_eq!(validate_noise_mask_settings(&empty), Ok(()));
         assert!(parse_noise_mask_settings(&json!({"script": 1})).is_none());
     }
@@ -1417,45 +1652,110 @@ mod tests {
     #[test]
     fn noise_validation_mirrors_build() {
         let item = |item: Value| json!({"reset": "5-10", "noise": [{"rand": 1}, item]});
-        check_cases(parse_noise_mask_settings, validate_noise_mask_settings, &[
-            (item(json!({"rand": "10-20", "randRange": "65-90", "delay": 5})), None),
-            (item(json!({"packet": [1, 2, 3]})), None),
-            (item(json!({"type": "str", "packet": "hello"})), None),
-            (item(json!({"type": "HEX", "packet": "0a0b"})), None),
-            (item(json!({"type": "exp", "packet": " <b 0x16 03 01> <r 8-16>\n<rc 4><rd 2> <t><c> < n > "})), None),
-            // `rand` with a non-positive upper bound does not clash with `packet`.
-            (item(json!({"packet": [1], "rand": 0})), None),
-            (item(json!({"packet": [1], "rand": "1-4"})), Some("noise[1]: set either packet or rand")),
-            (item(json!({"rand": 4, "randRange": "0-300"})), Some("randRange")),
-            (item(json!({"type": "str"})), Some("packet is required")),
-            (item(json!({"type": "bin", "packet": "x"})), Some("unknown type")),
-            (item(json!({"type": "hex", "packet": "abc"})), Some("hex")),
-            (item(json!({"type": "exp"})), Some("expression string")),
-            (item(json!({"type": "exp", "packet": [1]})), Some("expression string")),
-            (item(json!({"type": "exp", "packet": "<r 8> x"})), Some("near")),
-            (item(json!({"type": "exp", "packet": "<B 01>"})), Some("near")),
-            (item(json!({"type": "exp", "packet": "<b>"})), Some("empty bytes")),
-            (item(json!({"type": "exp", "packet": "<b 0x123>"})), Some("invalid hex")),
-            (item(json!({"type": "exp", "packet": "<r>"})), Some("needs a size")),
-            (item(json!({"type": "exp", "packet": "<r 16-8>"})), Some("invalid size")),
-            (item(json!({"type": "exp", "packet": "<rd 70000>"})), Some("invalid size")),
-            (item(json!({"type": "exp", "packet": "<t 1>"})), Some("takes no argument")),
-            (item(json!({"type": "exp", "packet": "<x>"})), Some("unknown <x>")),
-            (item(json!({"type": "exp", "packet": "<r8>"})), Some("near")),
-            (item(json!({"type": "exp", "packet": "  "})), Some("expression string")),
-            (json!({"reset": "a"}), Some("reset")),
-        ]);
-        assert!(validate_noise_exp("   ").unwrap_err().contains("empty noise exp"));
+        check_cases(
+            parse_noise_mask_settings,
+            validate_noise_mask_settings,
+            &[
+                (
+                    item(json!({"rand": "10-20", "randRange": "65-90", "delay": 5})),
+                    None,
+                ),
+                (item(json!({"packet": [1, 2, 3]})), None),
+                (item(json!({"type": "str", "packet": "hello"})), None),
+                (item(json!({"type": "HEX", "packet": "0a0b"})), None),
+                (
+                    item(
+                        json!({"type": "exp", "packet": " <b 0x16 03 01> <r 8-16>\n<rc 4><rd 2> <t><c> < n > "}),
+                    ),
+                    None,
+                ),
+                // `rand` with a non-positive upper bound does not clash with `packet`.
+                (item(json!({"packet": [1], "rand": 0})), None),
+                (
+                    item(json!({"packet": [1], "rand": "1-4"})),
+                    Some("noise[1]: set either packet or rand"),
+                ),
+                (
+                    item(json!({"rand": 4, "randRange": "0-300"})),
+                    Some("randRange"),
+                ),
+                (item(json!({"type": "str"})), Some("packet is required")),
+                (
+                    item(json!({"type": "bin", "packet": "x"})),
+                    Some("unknown type"),
+                ),
+                (item(json!({"type": "hex", "packet": "abc"})), Some("hex")),
+                (item(json!({"type": "exp"})), Some("expression string")),
+                (
+                    item(json!({"type": "exp", "packet": [1]})),
+                    Some("expression string"),
+                ),
+                (
+                    item(json!({"type": "exp", "packet": "<r 8> x"})),
+                    Some("near"),
+                ),
+                (
+                    item(json!({"type": "exp", "packet": "<B 01>"})),
+                    Some("near"),
+                ),
+                (
+                    item(json!({"type": "exp", "packet": "<b>"})),
+                    Some("empty bytes"),
+                ),
+                (
+                    item(json!({"type": "exp", "packet": "<b 0x123>"})),
+                    Some("invalid hex"),
+                ),
+                (
+                    item(json!({"type": "exp", "packet": "<r>"})),
+                    Some("needs a size"),
+                ),
+                (
+                    item(json!({"type": "exp", "packet": "<r 16-8>"})),
+                    Some("invalid size"),
+                ),
+                (
+                    item(json!({"type": "exp", "packet": "<rd 70000>"})),
+                    Some("invalid size"),
+                ),
+                (
+                    item(json!({"type": "exp", "packet": "<t 1>"})),
+                    Some("takes no argument"),
+                ),
+                (
+                    item(json!({"type": "exp", "packet": "<x>"})),
+                    Some("unknown <x>"),
+                ),
+                (item(json!({"type": "exp", "packet": "<r8>"})), Some("near")),
+                (
+                    item(json!({"type": "exp", "packet": "  "})),
+                    Some("expression string"),
+                ),
+                (json!({"reset": "a"}), Some("reset")),
+            ],
+        );
+        assert!(
+            validate_noise_exp("   ")
+                .unwrap_err()
+                .contains("empty noise exp")
+        );
     }
 
     /// Roadmap §2.6 stage 1.4: `Xicmp.Build()` (`netip.ParseAddr`).
     #[test]
     fn xicmp_validation_mirrors_build() {
-        check_cases(parse_xicmp_settings, validate_xicmp_settings, &[
-            (json!({"ips": ["1.2.3.4", "2001:db8::1", "fe80::1%eth0"]}), None),
-            (json!({"ips": ["10.0.0.0/8"]}), Some("10.0.0.0/8")),
-            (json!({"ips": ["example.com"]}), Some("invalid IP")),
-        ]);
+        check_cases(
+            parse_xicmp_settings,
+            validate_xicmp_settings,
+            &[
+                (
+                    json!({"ips": ["1.2.3.4", "2001:db8::1", "fe80::1%eth0"]}),
+                    None,
+                ),
+                (json!({"ips": ["10.0.0.0/8"]}), Some("10.0.0.0/8")),
+                (json!({"ips": ["example.com"]}), Some("invalid IP")),
+            ],
+        );
     }
 
     #[test]
@@ -1477,4 +1777,44 @@ mod tests {
         let value = xicmp_settings_to_value(&draft);
         assert!(value.get("dgram").is_none());
     }
+}
+
+/// Editable Tsudoku parameters. Keep unrecognized keys on round trip.
+#[derive(Clone, PartialEq)]
+pub struct TsudokuSettings {
+    pub password: String,
+    pub padding_rate: f64,
+    pub low_entropy: bool,
+    original: Value,
+}
+
+pub fn parse_tsudoku_settings(settings: &Value) -> Option<TsudokuSettings> {
+    let obj = settings.as_object()?;
+    Some(TsudokuSettings {
+        password: match obj.get("password") {
+            None => String::new(),
+            Some(v) => v.as_str()?.to_owned(),
+        },
+        padding_rate: match obj.get("paddingRate") {
+            None => 0.,
+            Some(v) => v.as_f64()?,
+        },
+        low_entropy: match obj.get("lowEntropy") {
+            None => false,
+            Some(v) => v.as_bool()?,
+        },
+        original: settings.clone(),
+    })
+}
+
+pub fn tsudoku_settings_to_value(d: &TsudokuSettings) -> Value {
+    let mut v = d.original.clone();
+    v["password"] = Value::String(d.password.clone());
+    if d.padding_rate != 0. || v.get("paddingRate").is_some() {
+        v["paddingRate"] = Value::from(d.padding_rate);
+    }
+    if d.low_entropy || v.get("lowEntropy").is_some() {
+        v["lowEntropy"] = Value::Bool(d.low_entropy);
+    }
+    v
 }

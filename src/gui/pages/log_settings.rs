@@ -280,13 +280,15 @@ fn show_actions(
     ui.horizontal(|ui| {
         if editing {
             if ui
-                .add_enabled(!service.is_log_settings_mutation_busy(), egui::Button::new("Save"))
+                .add_enabled(
+                    !service.is_log_settings_mutation_busy(),
+                    egui::Button::new("Save"),
+                )
                 .clicked()
+                && let Err(error) = service.start_save_log_settings()
             {
-                if let Err(error) = service.start_save_log_settings() {
-                    // Error already stored on the service for page display.
-                    let _ = error;
-                }
+                // Error already stored on the service for page display.
+                let _ = error;
             }
             if ui
                 .add_enabled(
@@ -298,15 +300,15 @@ fn show_actions(
                 let _ = service.preview_log_settings_diff();
             }
             if ui
-                .add_enabled(!service.is_log_settings_mutation_busy(), egui::Button::new("Cancel"))
+                .add_enabled(
+                    !service.is_log_settings_mutation_busy(),
+                    egui::Button::new("Cancel"),
+                )
                 .clicked()
             {
                 service.cancel_edit_log_settings();
             }
-        } else if ui
-            .add_enabled(!busy, egui::Button::new("Edit"))
-            .clicked()
-        {
+        } else if ui.add_enabled(!busy, egui::Button::new("Edit")).clicked() {
             let _ = service.begin_edit_log_settings();
         }
     });
@@ -355,7 +357,11 @@ fn show_view(ui: &mut Ui, settings: &crate::app::LogSettings) {
         .spacing([20.0, 6.0])
         .show(ui, |ui| {
             ui.label("DNS query logging");
-            ui.label(if settings.dns_log { "Enabled" } else { "Disabled" });
+            ui.label(if settings.dns_log {
+                "Enabled"
+            } else {
+                "Disabled"
+            });
             ui.end_row();
         });
     ui.label(
@@ -453,7 +459,8 @@ fn show_edit_form(ui: &mut Ui, service: &mut ApplicationService) {
             RichText::new(format!(
                 "Multiple keys: {}. Choose the level to keep.",
                 draft.log_level_keys.join(", "),
-            )).size(14.0),
+            ))
+            .size(14.0),
         );
         ui.checkbox(
             &mut draft.replace_log_level_keys,
@@ -471,14 +478,20 @@ fn show_edit_form(ui: &mut Ui, service: &mut ApplicationService) {
     ui.add_space(12.0);
     ui.strong("Additional log entries");
     ui.add_space(4.0);
-    super::help_checkbox(ui, "Enable DNS query logging", HELP_DNS_LOG, &mut draft.dns_log);
+    super::help_checkbox(
+        ui,
+        "Enable DNS query logging",
+        HELP_DNS_LOG,
+        &mut draft.dns_log,
+    );
     ui.label(
         RichText::new("DNS logging may expose queried domain names and resolved addresses.")
             .size(12.0)
             .color(Color32::from_rgb(160, 140, 80)),
     );
     if draft.dns_log
-        && (matches!(draft.access, LogOutput::Disabled) || matches!(draft.log_level, LogLevel::None))
+        && (matches!(draft.access, LogOutput::Disabled)
+            || matches!(draft.log_level, LogLevel::None))
     {
         ui.label(
             RichText::new(
@@ -545,10 +558,10 @@ fn edit_output(ui: &mut Ui, id: &'static str, help: HelpText, output: &mut LogOu
                     .hint_text("/var/log/xray/access.log"),
             );
         });
-    } else if mode == OutputMode::Unknown {
-        if let Some(raw) = &unknown {
-            ui.label(format!("Preserved value: {raw}"));
-        }
+    } else if mode == OutputMode::Unknown
+        && let Some(raw) = &unknown
+    {
+        ui.label(format!("Preserved value: {raw}"));
     }
 
     *output = match mode {
@@ -600,10 +613,10 @@ fn edit_mask(ui: &mut Ui, mask: &mut MaskAddress) {
                     .hint_text("/16+/32"),
             );
         });
-    } else if mode == MaskMode::Unknown {
-        if let Some(raw) = &unknown {
-            ui.label(format!("Preserved value: {raw}"));
-        }
+    } else if mode == MaskMode::Unknown
+        && let Some(raw) = &unknown
+    {
+        ui.label(format!("Preserved value: {raw}"));
     }
 
     *mask = match mode {

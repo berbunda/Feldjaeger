@@ -7,14 +7,11 @@ use egui::{Color32, ComboBox, RichText, Sense, Ui};
 
 use crate::app::{
     ApplicationService, ImportPreview, InboundClientProtocol, InboundEditorSession, InboundGeneral,
-    InboundProtocolDraft, InboundShareMaterial, InboundsPageState, InboundsSortColumn,
-    InboundSecurityMode, KNOWN_DEST_OVERRIDE, MISSING_FIELD,
-    SniffingSettings, StreamMethod, allowed_security_modes,
-    coerce_display_stream_method, coerce_security_mode_for_transport,
-    selectable_stream_methods,
-    inbound_row_display, parse_inbound_stream,
+    InboundProtocolDraft, InboundSecurityMode, InboundShareMaterial, InboundsPageState,
+    InboundsSortColumn, KNOWN_DEST_OVERRIDE, MISSING_FIELD, SniffingSettings, StreamMethod,
+    allowed_security_modes, coerce_display_stream_method, coerce_security_mode_for_transport,
+    inbound_row_display, parse_inbound_stream, selectable_stream_methods,
 };
-use crate::gui::pages::users;
 use crate::gui::pages::stream_finalmask::{
     FinalMaskEdit, show_finalmask_edit, show_foreign_finalmask_notice, show_quic_params_edit,
 };
@@ -22,23 +19,23 @@ use crate::gui::pages::stream_sockopt::{
     HELP_SOCKOPT_TPROXY, show_sockopt_edit, show_sockopt_readonly, sockopt_scope_note,
     tproxy_combo_field,
 };
+use crate::gui::pages::users;
 use crate::gui::pages::{
-    HelpText,
-    danger_sign, danger_warning, optional_string_combo, persistent_list_text_edit, persistent_multiline_list_row,
-    resizable_multiline,
+    HelpText, danger_sign, danger_warning, optional_string_combo, persistent_list_text_edit,
+    persistent_multiline_list_row, resizable_multiline,
 };
 use crate::xray::{
-    ALPN_PRESETS, CERT_USAGE_PRESETS, CURVE_PRESETS, CompatibilityWarning, FINGERPRINT_PRESETS, FallbackDest,
-    FallbackDestKind, FallbackObject, InboundStreamDraft, InboundSummary,
-    KCP_CWND_MULTIPLIER_MIN, KCP_DEFAULT_CWND_MULTIPLIER, KCP_DEFAULT_MAX_SENDING_WINDOW,
-    KCP_IGNORED_FIELDS, KCP_MTU_MIN, KCP_TTI_MAX, KCP_TTI_MIN, KcpStreamSettings, ShareSecurity, ShareTransport, StreamDirection,
-    TLS_VERSION_PRESETS, TUN_WFP_BLOCK_LEAK_VALUES, TUNNEL_NETWORKS, CertificateDraft,
-    TlsSettingsDraft, XHTTP_DOWNLOAD_SECURITIES, XHTTP_MODES, XHTTP_MODE_DEFAULT, XHTTP_PADDING_METHODS,
-    XHTTP_PATH_DEFAULT, XHTTP_PLACEMENTS, XHTTP_SESSION_ID_TABLES, XHTTP_UPLINK_METHODS,
-    XhttpCoreSettings, XhttpDownloadDraft, XhttpRange, XhttpStreamSettings,
-    QuicTransport, WarningSeverity, alpn_selects_http3, fallbacks_transport_compatible, finalmask_tcp_layer_faces_probes,
-    is_valid_tun_wfp_block_leak, parse_inbound_protocol,
-    validate_port_map_target,
+    ALPN_PRESETS, CERT_USAGE_PRESETS, CURVE_PRESETS, CertificateDraft, CompatibilityWarning,
+    FINGERPRINT_PRESETS, FallbackDest, FallbackDestKind, FallbackObject, InboundStreamDraft,
+    InboundSummary, KCP_CWND_MULTIPLIER_MIN, KCP_DEFAULT_CWND_MULTIPLIER,
+    KCP_DEFAULT_MAX_SENDING_WINDOW, KCP_IGNORED_FIELDS, KCP_MTU_MIN, KCP_TTI_MAX, KCP_TTI_MIN,
+    KcpStreamSettings, QuicTransport, ShareSecurity, ShareTransport, StreamDirection,
+    TLS_VERSION_PRESETS, TUN_WFP_BLOCK_LEAK_VALUES, TUNNEL_NETWORKS, TlsSettingsDraft,
+    WarningSeverity, XHTTP_DOWNLOAD_SECURITIES, XHTTP_MODE_DEFAULT, XHTTP_MODES,
+    XHTTP_PADDING_METHODS, XHTTP_PATH_DEFAULT, XHTTP_PLACEMENTS, XHTTP_SESSION_ID_TABLES,
+    XHTTP_UPLINK_METHODS, XhttpCoreSettings, XhttpDownloadDraft, XhttpRange, XhttpStreamSettings,
+    alpn_selects_http3, fallbacks_transport_compatible, finalmask_tcp_layer_faces_probes,
+    is_valid_tun_wfp_block_leak, parse_inbound_protocol, validate_port_map_target,
 };
 
 // ─── Field help text (Roadmap §3:124) ────────────────────────────────────────
@@ -506,9 +503,9 @@ const HELP_TLS_PINNED_PEER_CERT_SHA256: HelpText = HelpText::new(
      TLSObject.",
 );
 const HELP_TLS_CURVE_PREFERENCES: HelpText = HelpText::new(
-    "Preferred elliptic curves for the TLS key exchange, in priority order. Leave empty for \
+    "TLS groups in priority order. Since 26.12.22 names depend on the Go TLS build. Leave empty for \
      Xray's defaults; only override for compatibility with a specific client stack.",
-    "Предпочитаемые эллиптические кривые для обмена ключами TLS в порядке приоритета. Пусто — \
+    "Группы TLS по приоритету. С 26.12.22 названия зависят от сборки Go TLS. Пусто — \
      значения Xray по умолчанию; переопределяйте только ради совместимости с конкретным \
      клиентским стеком.",
 );
@@ -730,14 +727,19 @@ fn protocol_picker(ui: &Ui) -> InboundClientProtocol {
 }
 
 fn set_protocol_picker(ui: &Ui, protocol: InboundClientProtocol) {
-    ui.ctx().data_mut(|d| d.insert_temp(protocol_picker_id(), protocol));
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(protocol_picker_id(), protocol));
 }
 
 /// One-click "guided preset" (Roadmap §3:123): picks a protocol and its recommended security
 /// mode, then kicks off remote key generation for modes that need it (Reality). Every field of
 /// the resulting Add session remains freely editable afterward — this only saves the first few
 /// clicks of the manual flow (protocol → Security tab → change mode → Generate x25519).
-fn apply_inbound_preset(ui: &Ui, service: &mut ApplicationService, protocol: InboundClientProtocol) {
+fn apply_inbound_preset(
+    ui: &Ui,
+    service: &mut ApplicationService,
+    protocol: InboundClientProtocol,
+) {
     set_protocol_picker(ui, protocol);
     if service.begin_add_inbound(protocol).is_err() {
         return;
@@ -764,6 +766,7 @@ fn apply_inbound_preset(ui: &Ui, service: &mut ApplicationService, protocol: Inb
 /// Renders the Inbounds page.
 pub fn show(ui: &mut Ui, service: &mut ApplicationService) {
     ui.heading("Inbounds");
+    super::xray_management::show_compatibility(ui, service, false);
     ui.add_space(8.0);
 
     let model = service.inbounds_page_model();
@@ -807,9 +810,7 @@ pub fn show(ui: &mut Ui, service: &mut ApplicationService) {
         ui.strong("Inbounds");
         ui.add_space(12.0);
         let busy = service.is_inbound_shell_mutation_busy();
-        let adding = service
-            .inbound_editor_session()
-            .is_some_and(|s| s.is_add);
+        let adding = service.inbound_editor_session().is_some_and(|s| s.is_add);
         if !adding
             && ui
                 .add_enabled(!busy, egui::Button::new("Add Inbound"))
@@ -834,10 +835,7 @@ pub fn show(ui: &mut Ui, service: &mut ApplicationService) {
     ui.add_space(12.0);
 
     // If we are in Add mode, show the Add form regardless of selection.
-    if service
-        .inbound_editor_session()
-        .is_some_and(|s| s.is_add)
-    {
+    if service.inbound_editor_session().is_some_and(|s| s.is_add) {
         show_add_pane(ui, service);
     } else {
         show_detail_pane(ui, service, &model.rows);
@@ -1074,18 +1072,16 @@ fn show_add_pane(ui: &mut Ui, service: &mut ApplicationService) {
         if ui
             .add_enabled(!busy, egui::Button::new("Add Inbound"))
             .clicked()
+            && let Err(e) = service.start_add_inbound()
         {
-            if let Err(e) = service.start_add_inbound() {
-                service.show_status_message(e);
-            }
+            service.show_status_message(e);
         }
         if ui
             .add_enabled(!busy, egui::Button::new("Preview changes"))
             .clicked()
+            && let Err(e) = service.preview_inbound_shell_diff()
         {
-            if let Err(e) = service.preview_inbound_shell_diff() {
-                service.show_status_message(e);
-            }
+            service.show_status_message(e);
         }
         if ui.button("Cancel").clicked() {
             service.cancel_inbound_editor_session();
@@ -1110,13 +1106,21 @@ fn show_add_general(ui: &mut Ui, service: &mut ApplicationService) {
         .show(ui, |ui| {
             super::field_label(ui, "Tag (required)", HELP_GENERAL_TAG);
             if ui.text_edit_singleline(&mut tag).changed() {
-                general.tag = if tag.trim().is_empty() { None } else { Some(tag) };
+                general.tag = if tag.trim().is_empty() {
+                    None
+                } else {
+                    Some(tag)
+                };
                 session.dirty = true;
             }
             ui.end_row();
             super::field_label(ui, "Listen", HELP_GENERAL_LISTEN);
             if ui.text_edit_singleline(&mut listen).changed() {
-                general.listen = if listen.trim().is_empty() { None } else { Some(listen) };
+                general.listen = if listen.trim().is_empty() {
+                    None
+                } else {
+                    Some(listen)
+                };
                 session.dirty = true;
             }
             ui.end_row();
@@ -1285,10 +1289,9 @@ fn show_detail_pane(ui: &mut Ui, service: &mut ApplicationService, rows: &[Inbou
         if ui
             .add_enabled(!busy, egui::Button::new("Preview changes"))
             .clicked()
+            && let Err(e) = service.preview_inbound_shell_diff()
         {
-            if let Err(e) = service.preview_inbound_shell_diff() {
-                service.show_status_message(e);
-            }
+            service.show_status_message(e);
         }
         show_json_diff_preview(ui, service);
     }
@@ -1323,23 +1326,16 @@ fn show_general(ui: &mut Ui, service: &mut ApplicationService, row: &InboundSumm
 
     ui.horizontal(|ui| {
         if editing {
-            if ui
-                .add_enabled(!busy, egui::Button::new("Save"))
-                .clicked()
+            if ui.add_enabled(!busy, egui::Button::new("Save")).clicked()
                 && let Err(e) = service.start_save_inbound_shell()
             {
                 service.show_status_message(e);
             }
-            if ui
-                .add_enabled(!busy, egui::Button::new("Cancel"))
-                .clicked()
-            {
+            if ui.add_enabled(!busy, egui::Button::new("Cancel")).clicked() {
                 service.cancel_inbound_editor_session();
             }
         } else {
-            if ui
-                .add_enabled(!busy, egui::Button::new("Edit"))
-                .clicked()
+            if ui.add_enabled(!busy, egui::Button::new("Edit")).clicked()
                 && let Err(e) = service.begin_edit_inbound_shell(row.index)
             {
                 service.show_status_message(e);
@@ -1505,10 +1501,9 @@ fn resolved_client_value(
 ) -> Option<String> {
     if let Some(session) = service.inbound_editor_session() {
         let matches_row = row.is_none_or(|r| !session.is_add && session.inbound_index == r.index);
-        if matches_row {
-            if let Some(value) = session_field(session).filter(|s| !s.trim().is_empty()) {
-                return Some(value);
-            }
+        if matches_row && let Some(value) = session_field(session).filter(|s| !s.trim().is_empty())
+        {
+            return Some(value);
         }
     }
     row.and_then(|r| {
@@ -1552,22 +1547,15 @@ fn show_protocol_tab(ui: &mut Ui, service: &mut ApplicationService, row: &Inboun
 
     ui.horizontal(|ui| {
         if editing {
-            if ui
-                .add_enabled(!busy, egui::Button::new("Save"))
-                .clicked()
+            if ui.add_enabled(!busy, egui::Button::new("Save")).clicked()
                 && let Err(e) = service.start_save_inbound_shell()
             {
                 service.show_status_message(e);
             }
-            if ui
-                .add_enabled(!busy, egui::Button::new("Cancel"))
-                .clicked()
-            {
+            if ui.add_enabled(!busy, egui::Button::new("Cancel")).clicked() {
                 service.cancel_inbound_editor_session();
             }
-        } else if ui
-            .add_enabled(!busy, egui::Button::new("Edit"))
-            .clicked()
+        } else if ui.add_enabled(!busy, egui::Button::new("Edit")).clicked()
             && let Err(e) = service.begin_edit_inbound_shell(row.index)
         {
             service.show_status_message(e);
@@ -1582,11 +1570,7 @@ fn show_protocol_tab(ui: &mut Ui, service: &mut ApplicationService, row: &Inboun
     }
 }
 
-fn show_protocol_readonly(
-    ui: &mut Ui,
-    service: &ApplicationService,
-    row: &InboundSummary,
-) {
+fn show_protocol_readonly(ui: &mut Ui, service: &ApplicationService, row: &InboundSummary) {
     let protocol = row.protocol.as_deref().unwrap_or(MISSING_FIELD);
     match protocol.to_ascii_lowercase().as_str() {
         "vless" => {
@@ -1696,11 +1680,7 @@ fn show_fallbacks_readonly(ui: &mut Ui, fallbacks: &[FallbackObject]) {
         });
 }
 
-fn show_tunnel_protocol_readonly(
-    ui: &mut Ui,
-    service: &ApplicationService,
-    row: &InboundSummary,
-) {
+fn show_tunnel_protocol_readonly(ui: &mut Ui, service: &ApplicationService, row: &InboundSummary) {
     let inbound_value = service
         .loaded_config()
         .editable()
@@ -1831,7 +1811,11 @@ fn show_tun_protocol_readonly(ui: &mut Ui, service: &ApplicationService, row: &I
             ui.label(if desc.is_empty() { "(unset)" } else { &desc });
             ui.end_row();
             ui.label("mtu");
-            ui.label(if mtu == 0 { "(Xray default)".to_owned() } else { mtu.to_string() });
+            ui.label(if mtu == 0 {
+                "(Xray default)".to_owned()
+            } else {
+                mtu.to_string()
+            });
             ui.end_row();
             ui.label("userLevel");
             ui.label(user_level.to_string());
@@ -1844,7 +1828,11 @@ fn show_tun_protocol_readonly(ui: &mut Ui, service: &ApplicationService, row: &I
             });
             ui.end_row();
             super::field_label(ui, "autoSystemDnsToGateway", HELP_TUN_DNS_TO_GATEWAY);
-            ui.label(if auto_system_dns_to_gateway { "true" } else { "false" });
+            ui.label(if auto_system_dns_to_gateway {
+                "true"
+            } else {
+                "false"
+            });
             ui.end_row();
             super::field_label(ui, "autoSystemWfpBlockLeak", HELP_TUN_WFP_BLOCK_LEAK);
             ui.label(if auto_system_wfp_block_leak.is_empty() {
@@ -1857,10 +1845,18 @@ fn show_tun_protocol_readonly(ui: &mut Ui, service: &ApplicationService, row: &I
 
     ui.add_space(6.0);
     ui.strong("gateway");
-    ui.label(if gateway.is_empty() { "(empty)".to_owned() } else { gateway.join(", ") });
+    ui.label(if gateway.is_empty() {
+        "(empty)".to_owned()
+    } else {
+        gateway.join(", ")
+    });
     ui.add_space(6.0);
     ui.strong("dns");
-    ui.label(if dns.is_empty() { "(empty)".to_owned() } else { dns.join(", ") });
+    ui.label(if dns.is_empty() {
+        "(empty)".to_owned()
+    } else {
+        dns.join(", ")
+    });
     ui.add_space(6.0);
     ui.strong("autoSystemRoutingTable");
     ui.label(if auto_system_routing_table.is_empty() {
@@ -1872,15 +1868,13 @@ fn show_tun_protocol_readonly(ui: &mut Ui, service: &ApplicationService, row: &I
 
 fn show_protocol_edit(ui: &mut Ui, service: &mut ApplicationService) {
     let busy = service.is_inbound_shell_mutation_busy() || service.is_user_mutation_busy();
-    let protocol_kind = service
-        .inbound_editor_session()
-        .map(|s| match &s.protocol {
-            InboundProtocolDraft::Vless { .. } => 0,
-            InboundProtocolDraft::Trojan { .. } => 1,
-            InboundProtocolDraft::Hysteria { .. } => 2,
-            InboundProtocolDraft::Tunnel { .. } => 3,
-            InboundProtocolDraft::Tun { .. } => 4,
-        });
+    let protocol_kind = service.inbound_editor_session().map(|s| match &s.protocol {
+        InboundProtocolDraft::Vless { .. } => 0,
+        InboundProtocolDraft::Trojan { .. } => 1,
+        InboundProtocolDraft::Hysteria { .. } => 2,
+        InboundProtocolDraft::Tunnel { .. } => 3,
+        InboundProtocolDraft::Tun { .. } => 4,
+    });
 
     let Some(kind) = protocol_kind else {
         return;
@@ -1986,11 +1980,7 @@ fn session_fallbacks_will_strip(session: &InboundEditorSession) -> bool {
     if fallbacks.is_empty() {
         return false;
     }
-    let transport = session
-        .stream
-        .method
-        .unwrap_or(StreamMethod::Tcp)
-        .as_wire();
+    let transport = session.stream.method.unwrap_or(StreamMethod::Tcp).as_wire();
     let security = session
         .security
         .as_ref()
@@ -2011,14 +2001,16 @@ fn show_fallbacks_edit(ui: &mut Ui, service: &mut ApplicationService, busy: bool
             "VLESS/Trojan · TCP + TLS/Reality only. TLS: a non-empty tlsSettings.alpn is required. \
              REALITY negotiates no ALPN — only fallbacks with an empty alpn are used.",
         )
-            .size(12.0)
-            .color(Color32::from_rgb(140, 140, 140)),
+        .size(12.0)
+        .color(Color32::from_rgb(140, 140, 140)),
     );
     if will_strip {
         ui.label(
-            RichText::new("Current Stream/Security is incompatible — fallbacks will be removed on Save.")
-                .size(13.0)
-                .color(Color32::from_rgb(200, 140, 40)),
+            RichText::new(
+                "Current Stream/Security is incompatible — fallbacks will be removed on Save.",
+            )
+            .size(13.0)
+            .color(Color32::from_rgb(200, 140, 40)),
         );
     }
 
@@ -2056,9 +2048,11 @@ fn show_fallbacks_edit(ui: &mut Ui, service: &mut ApplicationService, busy: bool
                             }
                             if reality && !entry.alpn.trim().is_empty() {
                                 ui.label(
-                                    RichText::new("never matches with REALITY (no ALPN negotiated)")
-                                        .size(12.0)
-                                        .color(Color32::from_rgb(220, 160, 60)),
+                                    RichText::new(
+                                        "never matches with REALITY (no ALPN negotiated)",
+                                    )
+                                    .size(12.0)
+                                    .color(Color32::from_rgb(220, 160, 60)),
                                 );
                             }
                         });
@@ -2150,10 +2144,7 @@ fn show_fallbacks_edit(ui: &mut Ui, service: &mut ApplicationService, busy: bool
                         ui.end_row();
                     });
 
-                if ui
-                    .add_enabled(!busy, egui::Button::new("Remove"))
-                    .clicked()
-                {
+                if ui.add_enabled(!busy, egui::Button::new("Remove")).clicked() {
                     remove_idx = Some(idx);
                 }
             });
@@ -2241,7 +2232,8 @@ fn show_tunnel_protocol_edit(ui: &mut Ui, service: &mut ApplicationService) {
                 ui.end_row();
 
                 super::field_label(ui, "followRedirect", HELP_TUNNEL_FOLLOW_REDIRECT);
-                if ui.checkbox(&mut follow, "")
+                if ui
+                    .checkbox(&mut follow, "")
                     .on_hover_text("Xray-level fallback forwarding")
                     .changed()
                 {
@@ -2333,10 +2325,9 @@ fn show_tunnel_protocol_edit(ui: &mut Ui, service: &mut ApplicationService) {
         }
 
         let new_id = egui::Id::unique("tunnel_portmap_new");
-        let (mut new_local, mut new_target) = ui.ctx().data(|d| {
-            d.get_temp::<(String, String)>(new_id)
-                .unwrap_or_default()
-        });
+        let (mut new_local, mut new_target) = ui
+            .ctx()
+            .data(|d| d.get_temp::<(String, String)>(new_id).unwrap_or_default());
         ui.horizontal(|ui| {
             ui.label("Add");
             ui.add(
@@ -2452,7 +2443,10 @@ fn show_tun_protocol_edit(ui: &mut Ui, service: &mut ApplicationService) {
             ui.end_row();
 
             ui.label("autoOutboundsInterface");
-            if ui.text_edit_singleline(&mut auto_outbounds_interface_text).changed() {
+            if ui
+                .text_edit_singleline(&mut auto_outbounds_interface_text)
+                .changed()
+            {
                 dirty = true;
             }
             ui.end_row();
@@ -2479,7 +2473,11 @@ fn show_tun_protocol_edit(ui: &mut Ui, service: &mut ApplicationService) {
                         dirty = true;
                     }
                 }
-                ui.label(RichText::new("Windows only").size(12.0).color(Color32::from_rgb(140, 140, 140)));
+                ui.label(
+                    RichText::new("Windows only")
+                        .size(12.0)
+                        .color(Color32::from_rgb(140, 140, 140)),
+                );
             });
             ui.end_row();
         });
@@ -2487,9 +2485,15 @@ fn show_tun_protocol_edit(ui: &mut Ui, service: &mut ApplicationService) {
     // Port/range and CIDR selectors: every value that is not a keyword, edited as
     // one list; the keywords keep their checkboxes and their place in front.
     let is_keyword = |value: &String| {
-        TUN_WFP_BLOCK_LEAK_VALUES.iter().any(|known| value.trim().eq_ignore_ascii_case(known))
+        TUN_WFP_BLOCK_LEAK_VALUES
+            .iter()
+            .any(|known| value.trim().eq_ignore_ascii_case(known))
     };
-    let mut port_rules: Vec<String> = auto_system_wfp_block_leak.iter().filter(|v| !is_keyword(v)).cloned().collect();
+    let mut port_rules: Vec<String> = auto_system_wfp_block_leak
+        .iter()
+        .filter(|v| !is_keyword(v))
+        .cloned()
+        .collect();
     if persistent_multiline_list_row(
         ui,
         "autoSystemWfpBlockLeak selectors (ports/ranges or CIDR:selector, one per line)",
@@ -2581,22 +2585,15 @@ fn show_stream_tab(ui: &mut Ui, service: &mut ApplicationService, row: &InboundS
 
     ui.horizontal(|ui| {
         if editing {
-            if ui
-                .add_enabled(!busy, egui::Button::new("Save"))
-                .clicked()
+            if ui.add_enabled(!busy, egui::Button::new("Save")).clicked()
                 && let Err(e) = service.start_save_inbound_shell()
             {
                 service.show_status_message(e);
             }
-            if ui
-                .add_enabled(!busy, egui::Button::new("Cancel"))
-                .clicked()
-            {
+            if ui.add_enabled(!busy, egui::Button::new("Cancel")).clicked() {
                 service.cancel_inbound_editor_session();
             }
-        } else if ui
-            .add_enabled(!busy, egui::Button::new("Edit"))
-            .clicked()
+        } else if ui.add_enabled(!busy, egui::Button::new("Edit")).clicked()
             && let Err(e) = service.begin_edit_inbound_shell(row.index)
         {
             service.show_status_message(e);
@@ -2686,7 +2683,11 @@ fn show_stream_readonly_method_grid(ui: &mut Ui, draft: &InboundStreamDraft) {
             ui.label(method.label());
             ui.end_row();
             match method {
-                StreamMethod::Xdrive => { ui.label("XDRIVE storage transport; inspect Raw JSON or edit Stream for settings."); },
+                StreamMethod::Xdrive => {
+                    ui.label(
+                        "XDRIVE storage transport; inspect Raw JSON or edit Stream for settings.",
+                    );
+                }
                 StreamMethod::Tcp => {
                     ui.label("acceptProxyProtocol");
                     ui.label(bool_label(draft.tcp.accept_proxy_protocol));
@@ -2855,16 +2856,28 @@ fn show_stream_edit(ui: &mut Ui, service: &mut ApplicationService) {
         return;
     }
 
-    super::xdrive::show(ui,service,crate::app::XdriveEditorSide::Inbound);
-    let Some(session) = service.inbound_editor_session_mut() else { return; };
-    if session.stream.method==Some(StreamMethod::Xdrive) && session.stream.xdrive_security.mode==InboundSecurityMode::Tls
-        && session.stream.xdrive_security.tls.alpn==["h3"]
-        && show_quic_params_edit(ui,StreamDirection::Outbound,crate::xray::QuicTransport::XdriveH3,&mut session.stream.quic_params){
-            session.stream.write_quic_params=true;session.dirty=true;
+    super::xdrive::show(ui, service, crate::app::XdriveEditorSide::Inbound);
+    let Some(session) = service.inbound_editor_session_mut() else {
+        return;
+    };
+    if session.stream.method == Some(StreamMethod::Xdrive)
+        && session.stream.xdrive_security.mode == InboundSecurityMode::Tls
+        && session.stream.xdrive_security.tls.alpn == ["h3"]
+        && show_quic_params_edit(
+            ui,
+            StreamDirection::Outbound,
+            crate::xray::QuicTransport::XdriveH3,
+            &mut session.stream.quic_params,
+        )
+    {
+        session.stream.write_quic_params = true;
+        session.dirty = true;
     }
     // mKCP legacy header/seed → `mkcp-legacy` layers (Roadmap §2.6 stage 5.2). Needs the
     // service (core version, diff preview), so the session borrow ends here and is taken again.
-    if session.stream.method == Some(StreamMethod::Mkcp) && session.stream.kcp.has_legacy_obfuscation() {
+    if session.stream.method == Some(StreamMethod::Mkcp)
+        && session.stream.kcp.has_legacy_obfuscation()
+    {
         show_kcp_legacy_migration(ui, service);
     }
     let Some(session) = service.inbound_editor_session_mut() else {
@@ -2948,7 +2961,12 @@ fn show_stream_edit(ui: &mut Ui, service: &mut ApplicationService) {
                         .color(Color32::from_rgb(140, 140, 140)),
                 );
                 ui.add_space(4.0);
-                if show_sockopt_edit(ui, StreamDirection::Inbound, &mut session.stream.sockopt, &[]) {
+                if show_sockopt_edit(
+                    ui,
+                    StreamDirection::Inbound,
+                    &mut session.stream.sockopt,
+                    &[],
+                ) {
                     session.stream.write_sockopt = true;
                     session.dirty = true;
                 }
@@ -2963,7 +2981,12 @@ fn show_kcp_legacy_migration(ui: &mut Ui, service: &mut ApplicationService) {
     let Some(session) = service.inbound_editor_session() else {
         return;
     };
-    let header = session.stream.kcp.extras.get("header").map(ToString::to_string);
+    let header = session
+        .stream
+        .kcp
+        .extras
+        .get("header")
+        .map(ToString::to_string);
     let has_seed = session.stream.kcp.extras.contains_key("seed");
     let blocked = service.editor_kcp_legacy_migration_blocked_reason();
 
@@ -3034,8 +3057,7 @@ fn show_stream_transport_edit(
     }
 
     let draft_method = session.stream.method;
-    let display =
-        coerce_display_stream_method(draft_method, &allowed).unwrap_or(StreamMethod::Tcp);
+    let display = coerce_display_stream_method(draft_method, &allowed).unwrap_or(StreamMethod::Tcp);
     if draft_method.is_some() && Some(display) != draft_method {
         ui.label(
             RichText::new(format!(
@@ -3085,15 +3107,12 @@ fn show_stream_transport_edit(
     ui.add_space(6.0);
 
     match session.stream.method.unwrap_or(StreamMethod::Tcp) {
-        StreamMethod::Xdrive => {},
+        StreamMethod::Xdrive => {}
         StreamMethod::Tcp => {
             let mut accept = session.stream.tcp.accept_proxy_protocol;
             ui.horizontal(|ui| {
                 super::help_button(ui, "acceptProxyProtocol", HELP_TCP_ACCEPT_PROXY_PROTOCOL);
-                if ui
-                    .checkbox(&mut accept, "acceptProxyProtocol")
-                    .changed()
-                {
+                if ui.checkbox(&mut accept, "acceptProxyProtocol").changed() {
                     session.stream.tcp.accept_proxy_protocol = accept;
                     session.dirty = true;
                 }
@@ -3217,7 +3236,10 @@ fn show_stream_transport_edit(
             if session.stream.kcp.has_ignored_fields() {
                 ui.add_space(4.0);
                 if ui
-                    .button(format!("Remove ignored fields ({})", KCP_IGNORED_FIELDS.join(", ")))
+                    .button(format!(
+                        "Remove ignored fields ({})",
+                        KCP_IGNORED_FIELDS.join(", ")
+                    ))
                     .on_hover_text("Xray-core no longer reads these kcpSettings keys.")
                     .clicked()
                     && session.stream.kcp.remove_ignored_fields()
@@ -3234,7 +3256,12 @@ fn show_stream_transport_edit(
             );
             if session.stream.finalmask_foreign {
                 show_foreign_finalmask_notice(ui);
-            } else if show_quic_params_edit(ui, StreamDirection::Inbound, QuicTransport::Hysteria, &mut session.stream.quic_params) {
+            } else if show_quic_params_edit(
+                ui,
+                StreamDirection::Inbound,
+                QuicTransport::Hysteria,
+                &mut session.stream.quic_params,
+            ) {
                 session.stream.write_quic_params = true;
                 session.dirty = true;
             }
@@ -3261,7 +3288,10 @@ fn show_security_tab(ui: &mut Ui, service: &mut ApplicationService, row: &Inboun
         return;
     }
 
-    let protocol = row.protocol.as_deref().and_then(InboundClientProtocol::from_wire);
+    let protocol = row
+        .protocol
+        .as_deref()
+        .and_then(InboundClientProtocol::from_wire);
     let is_security_proto = matches!(
         protocol,
         Some(
@@ -3296,17 +3326,12 @@ fn show_security_tab(ui: &mut Ui, service: &mut ApplicationService, row: &Inboun
             {
                 service.show_status_message(e);
             }
-            if ui
-                .add_enabled(!busy, egui::Button::new("Cancel"))
-                .clicked()
-            {
+            if ui.add_enabled(!busy, egui::Button::new("Cancel")).clicked() {
                 service.cancel_inbound_editor_session();
             }
             ui.add_space(8.0);
             show_security_keygen_actions(ui, service, busy, protocol);
-        } else if ui
-            .add_enabled(!busy, egui::Button::new("Edit"))
-            .clicked()
+        } else if ui.add_enabled(!busy, egui::Button::new("Edit")).clicked()
             && let Err(e) = service.begin_edit_inbound_shell(row.index)
         {
             service.show_status_message(e);
@@ -3316,7 +3341,10 @@ fn show_security_tab(ui: &mut Ui, service: &mut ApplicationService, row: &Inboun
 
     if editing {
         show_security_edit(ui, service);
-    } else if service.inbound_xdrive_share_blocked_reason(row.index).is_some() {
+    } else if service
+        .inbound_xdrive_share_blocked_reason(row.index)
+        .is_some()
+    {
         ui.label("XDRIVE uses client TLS for storage; no server certificate is required. Edit Stream or Security to inspect the storage client settings.");
     } else {
         show_security_readonly(ui, service, row);
@@ -3388,10 +3416,7 @@ fn show_security_keygen_actions(
 }
 
 fn session_fallbacks_missing_alpn(session: &InboundEditorSession) -> bool {
-    let has_fallbacks = session
-        .protocol
-        .fallbacks()
-        .is_some_and(|f| !f.is_empty());
+    let has_fallbacks = session.protocol.fallbacks().is_some_and(|f| !f.is_empty());
     if !has_fallbacks {
         return false;
     }
@@ -3407,11 +3432,7 @@ fn session_fallbacks_missing_alpn(session: &InboundEditorSession) -> bool {
     security.fallbacks_missing_alpn()
 }
 
-fn show_security_readonly(
-    ui: &mut Ui,
-    service: &ApplicationService,
-    row: &InboundSummary,
-) {
+fn show_security_readonly(ui: &mut Ui, service: &ApplicationService, row: &InboundSummary) {
     let editable = service.loaded_config().editable();
     let security = editable
         .and_then(|e| e.sections().inbounds().get(row.index))
@@ -3422,10 +3443,7 @@ fn show_security_readonly(
         ui.label(
             RichText::new(format!(
                 "Unknown security '{}': read-only. Choose none, tls, or reality before Save.",
-                security
-                    .unknown_security_wire
-                    .as_deref()
-                    .unwrap_or("?")
+                security.unknown_security_wire.as_deref().unwrap_or("?")
             ))
             .color(Color32::from_rgb(220, 160, 60)),
         );
@@ -3605,7 +3623,10 @@ fn show_security_readonly(
 }
 
 fn show_security_edit(ui: &mut Ui, service: &mut ApplicationService) {
-    if service.inbound_xdrive_tls_fields().is_some(){super::xdrive::show_inbound_tls(ui,service);return;}
+    if service.inbound_xdrive_tls_fields().is_some() {
+        super::xdrive::show_inbound_tls(ui, service);
+        return;
+    }
     let Some(session) = service.inbound_editor_session_mut() else {
         return;
     };
@@ -3618,7 +3639,10 @@ fn show_security_edit(ui: &mut Ui, service: &mut ApplicationService) {
         return;
     }
 
-    let is_trojan = matches!(session.protocol, crate::app::InboundProtocolDraft::Trojan { .. });
+    let is_trojan = matches!(
+        session.protocol,
+        crate::app::InboundProtocolDraft::Trojan { .. }
+    );
     let is_hysteria = matches!(
         session.protocol,
         crate::app::InboundProtocolDraft::Hysteria { .. }
@@ -3638,10 +3662,7 @@ fn show_security_edit(ui: &mut Ui, service: &mut ApplicationService) {
         "vless"
     };
     let allowed_modes = allowed_security_modes(protocol, &method_wire);
-    let has_fallbacks = session
-        .protocol
-        .fallbacks()
-        .is_some_and(|f| !f.is_empty());
+    let has_fallbacks = session.protocol.fallbacks().is_some_and(|f| !f.is_empty());
     let ephemeral_public_key = session.ephemeral_public_key.clone();
     let ephemeral_mldsa65_verify = session.ephemeral_mldsa65_verify.clone();
 
@@ -3652,10 +3673,7 @@ fn show_security_edit(ui: &mut Ui, service: &mut ApplicationService) {
             ui.label(
                 RichText::new(format!(
                     "Unknown security '{}'. Select a known mode to edit and Save.",
-                    security
-                        .unknown_security_wire
-                        .as_deref()
-                        .unwrap_or("?")
+                    security.unknown_security_wire.as_deref().unwrap_or("?")
                 ))
                 .color(Color32::from_rgb(220, 160, 60)),
             );
@@ -3688,10 +3706,10 @@ fn show_security_edit(ui: &mut Ui, service: &mut ApplicationService) {
             ui.horizontal(|ui| {
                 super::field_label(ui, "security", HELP_SECURITY_MODE);
                 let mut mode = security.mode;
-                if !allowed_modes.contains(&mode) {
-                    if let Some(first) = allowed_modes.first() {
-                        mode = *first;
-                    }
+                if !allowed_modes.contains(&mode)
+                    && let Some(first) = allowed_modes.first()
+                {
+                    mode = *first;
                 }
                 egui::ComboBox::from_id_salt("inbound_security_mode")
                     .selected_text(match mode {
@@ -3803,11 +3821,11 @@ fn show_tls_settings_edit(ui: &mut Ui, tls: &mut TlsSettingsDraft) -> bool {
             }
         });
     }
-    if let Some(idx) = remove_idx {
-        if tls.certificates.len() > 1 {
-            tls.certificates.remove(idx);
-            dirty = true;
-        }
+    if let Some(idx) = remove_idx
+        && tls.certificates.len() > 1
+    {
+        tls.certificates.remove(idx);
+        dirty = true;
     }
     if ui.button("Add certificate").clicked() {
         tls.certificates.push(CertificateDraft::default());
@@ -3852,7 +3870,11 @@ fn show_tls_settings_edit(ui: &mut Ui, tls: &mut TlsSettingsDraft) -> bool {
             }
             ui.end_row();
 
-            super::field_label(ui, "verifyPeerCertByName", HELP_TLS_VERIFY_PEER_CERT_BY_NAME);
+            super::field_label(
+                ui,
+                "verifyPeerCertByName",
+                HELP_TLS_VERIFY_PEER_CERT_BY_NAME,
+            );
             if ui.text_edit_singleline(&mut verify_by_name).changed() {
                 tls.verify_peer_cert_by_name = verify_by_name.clone();
                 dirty = true;
@@ -3994,12 +4016,12 @@ fn show_tls_settings_edit(ui: &mut Ui, tls: &mut TlsSettingsDraft) -> bool {
                             if trimmed.is_empty() {
                                 tls.ech_sockopt = None;
                                 dirty = true;
-                            } else if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed)
+                            } else if let Ok(value) =
+                                serde_json::from_str::<serde_json::Value>(trimmed)
+                                && value.is_object()
                             {
-                                if value.is_object() {
-                                    tls.ech_sockopt = Some(value);
-                                    dirty = true;
-                                }
+                                tls.ech_sockopt = Some(value);
+                                dirty = true;
                             }
                         }
                         ui.end_row();
@@ -4010,11 +4032,7 @@ fn show_tls_settings_edit(ui: &mut Ui, tls: &mut TlsSettingsDraft) -> bool {
     dirty
 }
 
-fn show_certificate_draft_edit(
-    ui: &mut Ui,
-    idx: usize,
-    cert: &mut CertificateDraft,
-) -> bool {
+fn show_certificate_draft_edit(ui: &mut Ui, idx: usize, cert: &mut CertificateDraft) -> bool {
     let mut dirty = false;
     let mut cert_file = cert.certificate_file.clone();
     let mut key_file = cert.key_file.clone();
@@ -4047,9 +4065,12 @@ fn show_certificate_draft_edit(
             ui.end_row();
 
             super::field_label(ui, "certificate (PEM)", HELP_CERT_CERTIFICATE_PEM);
-            if persistent_list_text_edit(ui, ("tls_cert_pem", idx), &mut cert.certificate, |ui, text| {
-                resizable_multiline(ui, text, 6, &format!("tls_cert_pem_{idx}"))
-            }) {
+            if persistent_list_text_edit(
+                ui,
+                ("tls_cert_pem", idx),
+                &mut cert.certificate,
+                |ui, text| resizable_multiline(ui, text, 6, &format!("tls_cert_pem_{idx}")),
+            ) {
                 dirty = true;
             }
             ui.end_row();
@@ -4157,9 +4178,12 @@ fn show_reality_settings_edit(
             ui.end_row();
 
             super::field_label(ui, "serverNames (one per line)", HELP_REALITY_SERVER_NAMES);
-            if persistent_list_text_edit(ui, "reality_server_names", &mut reality.server_names, |ui, text| {
-                ui.add(egui::TextEdit::multiline(text).desired_rows(3))
-            }) {
+            if persistent_list_text_edit(
+                ui,
+                "reality_server_names",
+                &mut reality.server_names,
+                |ui, text| ui.add(egui::TextEdit::multiline(text).desired_rows(3)),
+            ) {
                 dirty = true;
             }
             ui.end_row();
@@ -4202,9 +4226,12 @@ fn show_reality_settings_edit(
             ui.end_row();
 
             super::field_label(ui, "shortIds (one per line)", HELP_REALITY_SHORT_IDS);
-            if persistent_list_text_edit(ui, "reality_short_ids", &mut reality.short_ids, |ui, text| {
-                ui.add(egui::TextEdit::multiline(text).desired_rows(3))
-            }) {
+            if persistent_list_text_edit(
+                ui,
+                "reality_short_ids",
+                &mut reality.short_ids,
+                |ui, text| ui.add(egui::TextEdit::multiline(text).desired_rows(3)),
+            ) {
                 dirty = true;
             }
             ui.end_row();
@@ -4240,10 +4267,7 @@ fn show_reality_settings_edit(
 
             super::field_label(ui, "minClientVer", HELP_REALITY_MIN_CLIENT_VER);
             if ui
-                .add(
-                    egui::TextEdit::singleline(&mut min_client_ver)
-                        .hint_text("optional; x.y.z"),
-                )
+                .add(egui::TextEdit::singleline(&mut min_client_ver).hint_text("optional; x.y.z"))
                 .changed()
             {
                 reality.min_client_ver = min_client_ver.clone();
@@ -4253,10 +4277,7 @@ fn show_reality_settings_edit(
 
             super::field_label(ui, "maxClientVer", HELP_REALITY_MAX_CLIENT_VER);
             if ui
-                .add(
-                    egui::TextEdit::singleline(&mut max_client_ver)
-                        .hint_text("optional; x.y.z"),
-                )
+                .add(egui::TextEdit::singleline(&mut max_client_ver).hint_text("optional; x.y.z"))
                 .changed()
             {
                 reality.max_client_ver = max_client_ver.clone();
@@ -4347,7 +4368,11 @@ fn show_reality_limit_fallback_edit(
                 }
                 ui.end_row();
 
-                super::field_label(ui, "burstBytesPerSec", HELP_REALITY_LIMIT_BURST_BYTES_PER_SEC);
+                super::field_label(
+                    ui,
+                    "burstBytesPerSec",
+                    HELP_REALITY_LIMIT_BURST_BYTES_PER_SEC,
+                );
                 if ui.text_edit_singleline(&mut burst_bytes_per_sec).changed() {
                     limit.burst_bytes_per_sec = burst_bytes_per_sec.trim().parse::<u64>().ok();
                     dirty = true;
@@ -4409,11 +4434,11 @@ pub(super) fn string_tag_multi_select(
                     }
                 }
             });
-        if let Some(value) = to_add {
-            if !selected.iter().any(|s| s == &value) {
-                selected.push(value);
-                dirty = true;
-            }
+        if let Some(value) = to_add
+            && !selected.iter().any(|s| s == &value)
+        {
+            selected.push(value);
+            dirty = true;
         }
     });
     dirty
@@ -4439,22 +4464,15 @@ fn show_sniffing_tab(ui: &mut Ui, service: &mut ApplicationService, row: &Inboun
 
     ui.horizontal(|ui| {
         if editing {
-            if ui
-                .add_enabled(!busy, egui::Button::new("Save"))
-                .clicked()
+            if ui.add_enabled(!busy, egui::Button::new("Save")).clicked()
                 && let Err(e) = service.start_save_inbound_shell()
             {
                 service.show_status_message(e);
             }
-            if ui
-                .add_enabled(!busy, egui::Button::new("Cancel"))
-                .clicked()
-            {
+            if ui.add_enabled(!busy, egui::Button::new("Cancel")).clicked() {
                 service.cancel_inbound_editor_session();
             }
-        } else if ui
-            .add_enabled(!busy, egui::Button::new("Edit"))
-            .clicked()
+        } else if ui.add_enabled(!busy, egui::Button::new("Edit")).clicked()
             && let Err(e) = service.begin_edit_inbound_shell(row.index)
         {
             service.show_status_message(e);
@@ -4567,10 +4585,7 @@ fn show_inbound_raw_json_tab(ui: &mut Ui, service: &mut ApplicationService, row:
                     ),
                 }
             }
-            if ui
-                .add_enabled(!busy, egui::Button::new("Cancel"))
-                .clicked()
-            {
+            if ui.add_enabled(!busy, egui::Button::new("Cancel")).clicked() {
                 clear_raw_json_edit_state(ui);
             }
         } else if ui.add_enabled(!busy, egui::Button::new("Edit")).clicked()
@@ -4667,7 +4682,12 @@ fn show_sniffing_readonly(ui: &mut Ui, settings: &SniffingSettings) {
         ui.label(
             RichText::new(format!(
                 "Preserved sniffing extras: {}",
-                settings.extras.keys().cloned().collect::<Vec<_>>().join(", ")
+                settings
+                    .extras
+                    .keys()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ))
             .size(14.0)
             .color(Color32::from_rgb(140, 140, 140)),
@@ -4788,7 +4808,8 @@ fn request_focus_general(ui: &Ui) {
 
 fn take_focus_general(ui: &Ui) -> bool {
     ui.ctx().data_mut(|data| {
-        data.remove_temp::<bool>(focus_general_id()).unwrap_or(false)
+        data.remove_temp::<bool>(focus_general_id())
+            .unwrap_or(false)
     })
 }
 
@@ -5145,7 +5166,12 @@ fn show_import_dialog(ui: &mut Ui, service: &mut ApplicationService) {
                     ui.label(import_protocol_wire(preview.protocol));
                     ui.end_row();
                     ui.label("Port:");
-                    ui.label(preview.port.map(|p| p.to_string()).unwrap_or_else(|| MISSING_FIELD.to_owned()));
+                    ui.label(
+                        preview
+                            .port
+                            .map(|p| p.to_string())
+                            .unwrap_or_else(|| MISSING_FIELD.to_owned()),
+                    );
                     ui.end_row();
                     ui.label("Security:");
                     ui.label(&preview.security_summary);
@@ -5201,8 +5227,15 @@ fn show_import_dialog(ui: &mut Ui, service: &mut ApplicationService) {
                 .inbounds_page_model()
                 .rows
                 .iter()
-                .filter(|row| row.protocol.as_deref() == Some(import_protocol_wire(preview.protocol)))
-                .map(|row| (row.index, row.tag.clone().unwrap_or_else(|| MISSING_FIELD.to_owned())))
+                .filter(|row| {
+                    row.protocol.as_deref() == Some(import_protocol_wire(preview.protocol))
+                })
+                .map(|row| {
+                    (
+                        row.index,
+                        row.tag.clone().unwrap_or_else(|| MISSING_FIELD.to_owned()),
+                    )
+                })
                 .collect();
             if candidates.is_empty() {
                 ui.label(
@@ -5228,7 +5261,10 @@ fn show_import_dialog(ui: &mut Ui, service: &mut ApplicationService) {
                             }
                         });
                     if ui
-                        .add_enabled(pending.target_inbound.is_some(), egui::Button::new("Add user"))
+                        .add_enabled(
+                            pending.target_inbound.is_some(),
+                            egui::Button::new("Add user"),
+                        )
                         .clicked()
                         && let Some(target) = pending.target_inbound
                     {
@@ -5242,18 +5278,22 @@ fn show_import_dialog(ui: &mut Ui, service: &mut ApplicationService) {
                                 preview.user_id.clone(),
                                 preview.flow.as_deref(),
                             ),
-                            InboundClientProtocol::Trojan => users::open_add_trojan_dialog_prefilled(
-                                ui,
-                                target,
-                                preview.email_hint.clone(),
-                                preview.user_id.clone(),
-                            ),
-                            InboundClientProtocol::Hysteria => users::open_add_hysteria_dialog_prefilled(
-                                ui,
-                                target,
-                                preview.email_hint.clone(),
-                                preview.user_id.clone(),
-                            ),
+                            InboundClientProtocol::Trojan => {
+                                users::open_add_trojan_dialog_prefilled(
+                                    ui,
+                                    target,
+                                    preview.email_hint.clone(),
+                                    preview.user_id.clone(),
+                                )
+                            }
+                            InboundClientProtocol::Hysteria => {
+                                users::open_add_hysteria_dialog_prefilled(
+                                    ui,
+                                    target,
+                                    preview.email_hint.clone(),
+                                    preview.user_id.clone(),
+                                )
+                            }
                             InboundClientProtocol::Tunnel | InboundClientProtocol::Tun => {}
                         }
                         closed = true;
@@ -5298,7 +5338,9 @@ fn apply_import_to_new_inbound(ui: &Ui, service: &mut ApplicationService, previe
                 }
                 // The link's `insecure` flag is a client hint and a removed core feature — never
                 // applied to the server (Roadmap §2.3); the preview warns about it.
-                ShareSecurity::Tls { server_name, alpn, .. } => {
+                ShareSecurity::Tls {
+                    server_name, alpn, ..
+                } => {
                     security.mode = InboundSecurityMode::Tls;
                     if let Some(sni) = server_name.as_deref().filter(|s| !s.is_empty()) {
                         security.tls.server_name = sni.to_owned();
@@ -5327,7 +5369,9 @@ fn apply_import_to_new_inbound(ui: &Ui, service: &mut ApplicationService, previe
         if preview.protocol != InboundClientProtocol::Hysteria {
             match &parsed.transport {
                 ShareTransport::Tcp => {}
-                ShareTransport::Xhttp { path, host, mode, .. } => {
+                ShareTransport::Xhttp {
+                    path, host, mode, ..
+                } => {
                     session.stream.method = Some(StreamMethod::Xhttp);
                     session.stream.xhttp.core.path = path.clone();
                     if let Some(host) = host {
@@ -5499,7 +5543,11 @@ fn show_delete_inbound_dialog(ui: &mut Ui, service: &mut ApplicationService) {
 
 /// mKCP `kcpSettings` grid (the same `KCPConfig` fields on both sides) — shared by the inbound
 /// and outbound (Roadmap §4.2) Stream editors. Returns whether anything changed.
-pub(super) fn show_kcp_settings_edit(ui: &mut Ui, kcp: &mut KcpStreamSettings, id_prefix: &str) -> bool {
+pub(super) fn show_kcp_settings_edit(
+    ui: &mut Ui,
+    kcp: &mut KcpStreamSettings,
+    id_prefix: &str,
+) -> bool {
     let mut dirty = false;
     let mut mtu = kcp.mtu.to_string();
     let mut tti = kcp.tti.to_string();
@@ -5518,35 +5566,35 @@ pub(super) fn show_kcp_settings_edit(ui: &mut Ui, kcp: &mut KcpStreamSettings, i
         .spacing([16.0, 6.0])
         .show(ui, |ui| {
             super::field_label(ui, "mtu", HELP_MKCP_MTU);
-            if ui.text_edit_singleline(&mut mtu).changed() {
-                if let Ok(v) = mtu.trim().parse::<u64>() {
-                    kcp.mtu = v;
-                    dirty = true;
-                }
+            if ui.text_edit_singleline(&mut mtu).changed()
+                && let Ok(v) = mtu.trim().parse::<u64>()
+            {
+                kcp.mtu = v;
+                dirty = true;
             }
             ui.end_row();
             super::field_label(ui, "tti (ms)", HELP_MKCP_TTI);
-            if ui.text_edit_singleline(&mut tti).changed() {
-                if let Ok(v) = tti.trim().parse::<u64>() {
-                    kcp.tti = v;
-                    dirty = true;
-                }
+            if ui.text_edit_singleline(&mut tti).changed()
+                && let Ok(v) = tti.trim().parse::<u64>()
+            {
+                kcp.tti = v;
+                dirty = true;
             }
             ui.end_row();
             super::field_label(ui, "uplinkCapacity (MB/s)", HELP_MKCP_UPLINK);
-            if ui.text_edit_singleline(&mut uplink).changed() {
-                if let Ok(v) = uplink.trim().parse::<u64>() {
-                    kcp.uplink_capacity = v;
-                    dirty = true;
-                }
+            if ui.text_edit_singleline(&mut uplink).changed()
+                && let Ok(v) = uplink.trim().parse::<u64>()
+            {
+                kcp.uplink_capacity = v;
+                dirty = true;
             }
             ui.end_row();
             super::field_label(ui, "downlinkCapacity (MB/s)", HELP_MKCP_DOWNLINK);
-            if ui.text_edit_singleline(&mut downlink).changed() {
-                if let Ok(v) = downlink.trim().parse::<u64>() {
-                    kcp.downlink_capacity = v;
-                    dirty = true;
-                }
+            if ui.text_edit_singleline(&mut downlink).changed()
+                && let Ok(v) = downlink.trim().parse::<u64>()
+            {
+                kcp.downlink_capacity = v;
+                dirty = true;
             }
             ui.end_row();
             super::field_label(ui, "cwndMultiplier", HELP_MKCP_CWND_MULTIPLIER);
@@ -5567,11 +5615,7 @@ pub(super) fn show_kcp_settings_edit(ui: &mut Ui, kcp: &mut KcpStreamSettings, i
                 }
             }
             ui.end_row();
-            super::field_label(
-                ui,
-                "maxSendingWindow (bytes)",
-                HELP_MKCP_MAX_SENDING_WINDOW,
-            );
+            super::field_label(ui, "maxSendingWindow (bytes)", HELP_MKCP_MAX_SENDING_WINDOW);
             if ui
                 .add(
                     egui::TextEdit::singleline(&mut window)
@@ -5598,7 +5642,11 @@ pub(super) fn show_kcp_settings_edit(ui: &mut Ui, kcp: &mut KcpStreamSettings, i
 /// XHTTP fields (Basic, Headers, Padding, Packet knobs, Placement, XMUX, downloadSettings) —
 /// one model for both sides, shared by the inbound and outbound (Roadmap §4.2) Stream editors.
 /// `id_prefix` keeps the widget ids of the two editors apart. Returns whether anything changed.
-pub(super) fn show_xhttp_settings_edit(ui: &mut Ui, xhttp: &mut XhttpStreamSettings, id_prefix: &str) -> bool {
+pub(super) fn show_xhttp_settings_edit(
+    ui: &mut Ui,
+    xhttp: &mut XhttpStreamSettings,
+    id_prefix: &str,
+) -> bool {
     let mut dirty = false;
     egui::ScrollArea::vertical()
         .id_salt(format!("{id_prefix}_xhttp_scroll"))
@@ -5669,8 +5717,7 @@ pub(super) fn show_xhttp_settings_edit(ui: &mut Ui, xhttp: &mut XhttpStreamSetti
             let mut xmux_enabled = xhttp.core.xmux.is_some();
             if ui.checkbox(&mut xmux_enabled, "Enable XMUX").changed() {
                 dirty = true;
-                xhttp.core.xmux =
-                    xmux_enabled.then(crate::xray::XmuxDraft::default);
+                xhttp.core.xmux = xmux_enabled.then(crate::xray::XmuxDraft::default);
             }
             if let Some(xmux) = xhttp.core.xmux.as_mut() {
                 egui::Grid::new(format!("{id_prefix}_xhttp_xmux_grid"))
@@ -5686,7 +5733,10 @@ pub(super) fn show_xhttp_settings_edit(ui: &mut Ui, xhttp: &mut XhttpStreamSetti
                 ui.heading("downloadSettings");
             });
             let mut enabled = xhttp.download.is_some();
-            if ui.checkbox(&mut enabled, "Enable downloadSettings").changed() {
+            if ui
+                .checkbox(&mut enabled, "Enable downloadSettings")
+                .changed()
+            {
                 dirty = true;
                 if enabled {
                     let mut dl = XhttpDownloadDraft::default();
@@ -5718,7 +5768,6 @@ pub(super) fn show_xhttp_settings_edit(ui: &mut Ui, xhttp: &mut XhttpStreamSetti
     dirty
 }
 
-
 /// Section heading with a spoiler-style disclosure arrow to the left of the title,
 /// so long key/value content on following rows cannot push it out of view.
 /// Returns whether the body should currently be drawn (open state).
@@ -5730,8 +5779,11 @@ fn xhttp_spoiler_header(
     default_open: bool,
 ) -> bool {
     let id = ui.make_persistent_id(("xhttp_spoiler", id_salt));
-    let mut state =
-        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, default_open);
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+        ui.ctx(),
+        id,
+        default_open,
+    );
     let openness = state.openness(ui.ctx());
 
     ui.horizontal(|ui| {
@@ -5814,8 +5866,13 @@ fn xhttp_edit_core_padding(ui: &mut Ui, core: &mut XhttpCoreSettings, salt: &str
 
 fn xhttp_edit_core_sc(ui: &mut Ui, core: &mut XhttpCoreSettings, salt: &str) -> bool {
     let mut dirty = false;
-    ui.label("scMaxEachPostBytes");
-    dirty |= xhttp_range_editors(ui, &mut core.sc_max_each_post_bytes, &format!("sc_each_{salt}"));
+    ui.label("scMaxEachPostBytes")
+        .on_hover_text("0 uses the default. Since 26.12.22 a nonzero range must start above zero.");
+    dirty |= xhttp_range_editors(
+        ui,
+        &mut core.sc_max_each_post_bytes,
+        &format!("sc_each_{salt}"),
+    );
     ui.end_row();
 
     ui.label("scMinPostsIntervalMs");
@@ -5828,11 +5885,11 @@ fn xhttp_edit_core_sc(ui: &mut Ui, core: &mut XhttpCoreSettings, salt: &str) -> 
 
     ui.label("scMaxBufferedPosts");
     let mut buffered = core.sc_max_buffered_posts.to_string();
-    if ui.text_edit_singleline(&mut buffered).changed() {
-        if let Ok(v) = buffered.trim().parse::<i64>() {
-            core.sc_max_buffered_posts = v;
-            dirty = true;
-        }
+    if ui.text_edit_singleline(&mut buffered).changed()
+        && let Ok(v) = buffered.trim().parse::<i64>()
+    {
+        core.sc_max_buffered_posts = v;
+        dirty = true;
     }
     ui.end_row();
 
@@ -5846,11 +5903,11 @@ fn xhttp_edit_core_sc(ui: &mut Ui, core: &mut XhttpCoreSettings, salt: &str) -> 
 
     ui.label("serverMaxHeaderBytes");
     let mut header_bytes = core.server_max_header_bytes.to_string();
-    if ui.text_edit_singleline(&mut header_bytes).changed() {
-        if let Ok(v) = header_bytes.trim().parse::<i64>() {
-            core.server_max_header_bytes = v;
-            dirty = true;
-        }
+    if ui.text_edit_singleline(&mut header_bytes).changed()
+        && let Ok(v) = header_bytes.trim().parse::<i64>()
+    {
+        core.server_max_header_bytes = v;
+        dirty = true;
     }
     ui.end_row();
     dirty
@@ -5975,11 +6032,7 @@ fn xhttp_edit_core_placement(ui: &mut Ui, core: &mut XhttpCoreSettings, salt: &s
     dirty
 }
 
-fn xhttp_edit_xmux(
-    ui: &mut Ui,
-    xmux: &mut crate::xray::XmuxDraft,
-    salt: &str,
-) -> bool {
+fn xhttp_edit_xmux(ui: &mut Ui, xmux: &mut crate::xray::XmuxDraft, salt: &str) -> bool {
     let mut dirty = false;
     ui.label("maxConcurrency");
     dirty |= xhttp_range_editors(ui, &mut xmux.max_concurrency, &format!("xmux_conc_{salt}"));
@@ -5988,21 +6041,33 @@ fn xhttp_edit_xmux(
     dirty |= xhttp_range_editors(ui, &mut xmux.max_connections, &format!("xmux_conn_{salt}"));
     ui.end_row();
     ui.label("cMaxReuseTimes");
-    dirty |= xhttp_range_editors(ui, &mut xmux.c_max_reuse_times, &format!("xmux_reuse_{salt}"));
+    dirty |= xhttp_range_editors(
+        ui,
+        &mut xmux.c_max_reuse_times,
+        &format!("xmux_reuse_{salt}"),
+    );
     ui.end_row();
     ui.label("hMaxRequestTimes");
-    dirty |= xhttp_range_editors(ui, &mut xmux.h_max_request_times, &format!("xmux_req_{salt}"));
+    dirty |= xhttp_range_editors(
+        ui,
+        &mut xmux.h_max_request_times,
+        &format!("xmux_req_{salt}"),
+    );
     ui.end_row();
     ui.label("hMaxReusableSecs");
-    dirty |= xhttp_range_editors(ui, &mut xmux.h_max_reusable_secs, &format!("xmux_secs_{salt}"));
+    dirty |= xhttp_range_editors(
+        ui,
+        &mut xmux.h_max_reusable_secs,
+        &format!("xmux_secs_{salt}"),
+    );
     ui.end_row();
     ui.label("hKeepAlivePeriod");
     let mut keep = xmux.h_keep_alive_period.to_string();
-    if ui.text_edit_singleline(&mut keep).changed() {
-        if let Ok(v) = keep.trim().parse::<i64>() {
-            xmux.h_keep_alive_period = v;
-            dirty = true;
-        }
+    if ui.text_edit_singleline(&mut keep).changed()
+        && let Ok(v) = keep.trim().parse::<i64>()
+    {
+        xmux.h_keep_alive_period = v;
+        dirty = true;
     }
     ui.end_row();
     dirty
@@ -6020,11 +6085,11 @@ fn xhttp_edit_download(ui: &mut Ui, download: &mut XhttpDownloadDraft) -> bool {
 
     ui.label("port");
     let mut port = download.port.to_string();
-    if ui.text_edit_singleline(&mut port).changed() {
-        if let Ok(v) = port.trim().parse::<u64>() {
-            download.port = v;
-            dirty = true;
-        }
+    if ui.text_edit_singleline(&mut port).changed()
+        && let Ok(v) = port.trim().parse::<u64>()
+    {
+        download.port = v;
+        dirty = true;
     }
     ui.end_row();
 
@@ -6060,14 +6125,22 @@ fn xhttp_edit_headers(ui: &mut Ui, headers: &mut Vec<(String, String)>, salt: &s
             let mut k = key.clone();
             let mut v = value.clone();
             if ui
-                .add(egui::TextEdit::singleline(&mut k).desired_width(120.0).hint_text("key"))
+                .add(
+                    egui::TextEdit::singleline(&mut k)
+                        .desired_width(120.0)
+                        .hint_text("key"),
+                )
                 .changed()
             {
                 *key = k;
                 dirty = true;
             }
             if ui
-                .add(egui::TextEdit::singleline(&mut v).desired_width(180.0).hint_text("value"))
+                .add(
+                    egui::TextEdit::singleline(&mut v)
+                        .desired_width(180.0)
+                        .hint_text("value"),
+                )
                 .changed()
             {
                 *value = v;
@@ -6099,24 +6172,30 @@ fn xhttp_range_editors(ui: &mut Ui, range: &mut XhttpRange, salt: &str) -> bool 
         ui.label("from");
         let mut from = range.from.to_string();
         if ui
-            .add(egui::TextEdit::singleline(&mut from).id_salt(format!("{salt}_from")).desired_width(80.0))
+            .add(
+                egui::TextEdit::singleline(&mut from)
+                    .id_salt(format!("{salt}_from"))
+                    .desired_width(80.0),
+            )
             .changed()
+            && let Ok(v) = from.trim().parse::<i64>()
         {
-            if let Ok(v) = from.trim().parse::<i64>() {
-                range.from = v;
-                dirty = true;
-            }
+            range.from = v;
+            dirty = true;
         }
         ui.label("to");
         let mut to = range.to.to_string();
         if ui
-            .add(egui::TextEdit::singleline(&mut to).id_salt(format!("{salt}_to")).desired_width(80.0))
+            .add(
+                egui::TextEdit::singleline(&mut to)
+                    .id_salt(format!("{salt}_to"))
+                    .desired_width(80.0),
+            )
             .changed()
+            && let Ok(v) = to.trim().parse::<i64>()
         {
-            if let Ok(v) = to.trim().parse::<i64>() {
-                range.to = v;
-                dirty = true;
-            }
+            range.to = v;
+            dirty = true;
         }
     });
     dirty

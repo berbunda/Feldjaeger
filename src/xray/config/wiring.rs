@@ -87,9 +87,11 @@ fn api_services_include(api: &Value, service: &str) -> bool {
     api.get("services")
         .and_then(Value::as_array)
         .is_some_and(|services| {
-            services
-                .iter()
-                .any(|entry| entry.as_str().is_some_and(|s| s.eq_ignore_ascii_case(service)))
+            services.iter().any(|entry| {
+                entry
+                    .as_str()
+                    .is_some_and(|s| s.eq_ignore_ascii_case(service))
+            })
         })
 }
 
@@ -167,11 +169,7 @@ pub fn routing_wiring_warnings(sections: &XrayConfigSections) -> Vec<String> {
     let balancers = routing_value.get("balancers").and_then(Value::as_array);
 
     let balancer_tags: Vec<&str> = balancers
-        .map(|list| {
-            list.iter()
-                .filter_map(|b| tag_field(b, "tag"))
-                .collect()
-        })
+        .map(|list| list.iter().filter_map(|b| tag_field(b, "tag")).collect())
         .unwrap_or_default();
     let outbound_tags: Vec<&str> = sections
         .outbounds()
@@ -287,7 +285,10 @@ fn balancer_warnings(
             .get("strategy")
             .and_then(|s| s.get("type"))
             .and_then(Value::as_str)
-            && matches!(strategy_type.to_ascii_lowercase().as_str(), "leastping" | "leastload")
+            && matches!(
+                strategy_type.to_ascii_lowercase().as_str(),
+                "leastping" | "leastload"
+            )
         {
             match observatory_subject_selectors(sections) {
                 None => warnings.push(format!(
@@ -316,11 +317,14 @@ fn balancer_warnings(
 /// `selector[]` as trimmed, non-empty prefix strings — `None` when the field is absent,
 /// `Some(vec)` (possibly empty) when present, matching [`super::tag_refs`]'s interpretation.
 fn selector_field(balancer: &Value) -> Option<Vec<&str>> {
-    balancer.get("selector").and_then(Value::as_array).map(|list| {
-        list.iter()
-            .filter_map(|entry| entry.as_str().map(str::trim).filter(|s| !s.is_empty()))
-            .collect()
-    })
+    balancer
+        .get("selector")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|entry| entry.as_str().map(str::trim).filter(|s| !s.is_empty()))
+                .collect()
+        })
 }
 
 /// Whether `tag` starts with any of `prefixes` (case-insensitive), the same balancer
@@ -370,9 +374,7 @@ mod tests {
 
     #[test]
     fn policy_wants_stats_but_stats_missing() {
-        let sections = sections_from(
-            r#"{"policy":{"levels":{"0":{"statsUserUplink":true}}}}"#,
-        );
+        let sections = sections_from(r#"{"policy":{"levels":{"0":{"statsUserUplink":true}}}}"#);
         let warnings = stats_wiring_warnings(&sections);
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("stats"));
@@ -381,9 +383,7 @@ mod tests {
 
     #[test]
     fn system_policy_stats_flag_alone_triggers_warning() {
-        let sections = sections_from(
-            r#"{"policy":{"system":{"statsOutboundDownlink":true}}}"#,
-        );
+        let sections = sections_from(r#"{"policy":{"system":{"statsOutboundDownlink":true}}}"#);
         assert_eq!(stats_wiring_warnings(&sections).len(), 1);
     }
 
@@ -504,9 +504,7 @@ mod tests {
 
     #[test]
     fn routing_no_balancers_no_warnings() {
-        let sections = sections_from(
-            r#"{"routing":{"rules":[{"outboundTag":"direct"}]}}"#,
-        );
+        let sections = sections_from(r#"{"routing":{"rules":[{"outboundTag":"direct"}]}}"#);
         assert!(routing_wiring_warnings(&sections).is_empty());
     }
 

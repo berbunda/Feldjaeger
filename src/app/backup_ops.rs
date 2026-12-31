@@ -3,7 +3,9 @@
 use feldjaeger_ssh::{RemotePath, SshBackend, SshSession};
 use tracing::{info, warn};
 
-use crate::app::config_write::{RemoteConfigValidateHint, map_app_error_to_modify, write_config_validated};
+use crate::app::config_write::{
+    RemoteConfigValidateHint, map_app_error_to_modify, write_config_validated,
+};
 use crate::app::connection_secrets::ConnectionSecrets;
 use crate::app::connection_test::build_connect_request;
 use crate::remote::{ConfigBackup, RemoteAdmin};
@@ -228,10 +230,11 @@ async fn restore_with_conflict_check<S: SshSession + Sync>(
     expected_current_bytes: &[u8],
     validate_hint: &RemoteConfigValidateHint,
 ) -> Result<(), ConfigModifyError> {
-    let remote_bytes = session
-        .read_file(original)
-        .await
-        .map_err(|error| map_app_error_to_modify(crate::error::AppError::new(sanitize_detail(error.message()))))?;
+    let remote_bytes = session.read_file(original).await.map_err(|error| {
+        map_app_error_to_modify(crate::error::AppError::new(sanitize_detail(
+            error.message(),
+        )))
+    })?;
     if !json_bytes_equivalent(&remote_bytes, expected_current_bytes) {
         return Err(ConfigModifyError::new(
             ConfigModifyErrorKind::ConfigurationChangedRemotely,

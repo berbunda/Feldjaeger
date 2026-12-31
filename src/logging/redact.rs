@@ -63,25 +63,35 @@ fn credential_field_start(message: &str) -> Option<usize> {
     }
     let lower = message.to_ascii_lowercase();
     [
-        "secrets", "template", "client_id", "clientid", "client_secret", "clientsecret",
-        "refresh_token", "refreshtoken", "access_token", "accesstoken",
+        "username",
+        "customresponsedata",
+        "custom_response_data",
+        "secrets",
+        "template",
+        "client_id",
+        "clientid",
+        "client_secret",
+        "clientsecret",
+        "refresh_token",
+        "refreshtoken",
+        "access_token",
+        "accesstoken",
     ]
-        .into_iter()
-        .flat_map(|key| lower.match_indices(key))
-        .filter_map(|(index, key)| {
-            let prefix_ok = index == 0
-                || !lower.as_bytes()[index - 1].is_ascii_alphanumeric();
-            let mut tail = trim(&lower[index + key.len()..]);
-            if let Some(indexed) = tail.strip_prefix('[')
-                && let Some((item, rest)) = indexed.split_once(']')
-                && !item.is_empty()
-                && item.bytes().all(|byte| byte.is_ascii_digit())
-            {
-                tail = trim(rest);
-            }
-            (prefix_ok && (tail.starts_with(':') || tail.starts_with('='))).then_some(index)
-        })
-        .min()
+    .into_iter()
+    .flat_map(|key| lower.match_indices(key))
+    .filter_map(|(index, key)| {
+        let prefix_ok = index == 0 || !lower.as_bytes()[index - 1].is_ascii_alphanumeric();
+        let mut tail = trim(&lower[index + key.len()..]);
+        if let Some(indexed) = tail.strip_prefix('[')
+            && let Some((item, rest)) = indexed.split_once(']')
+            && !item.is_empty()
+            && item.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            tail = trim(rest);
+        }
+        (prefix_ok && (tail.starts_with(':') || tail.starts_with('='))).then_some(index)
+    })
+    .min()
 }
 
 /// Returns `true` when `value` looks like a UUID (VLESS client id shape).
@@ -186,7 +196,10 @@ mod tests {
             assert!(!sanitized.contains("token-value"));
             assert!(sanitized.contains(REDACTED));
         }
-        assert_eq!(sanitize_detail("XDRIVE needs 3 secrets in order"), "XDRIVE needs 3 secrets in order");
+        assert_eq!(
+            sanitize_detail("XDRIVE needs 3 secrets in order"),
+            "XDRIVE needs 3 secrets in order"
+        );
     }
 
     #[test]
@@ -197,9 +210,21 @@ mod tests {
     }
 
     #[test]
+    fn custom_response_data_is_never_in_diagnostics() {
+        for detail in [
+            r#"{"customResponseData":"QUJD"}"#,
+            r#"custom_response_data: "QUJD""#,
+        ] {
+            assert!(!sanitize_detail(detail).contains("QUJD"));
+        }
+    }
+
+    #[test]
     fn opaque_storage_template_errors_are_redacted_before_truncation() {
-        for detail in [r#"invalid template: {"get":{"headers":{"X-Custom-Credential":"opaque-canary"}}}"#,
-            r#"invalid {"Template":{"arbitrary":"opaque-canary"}}"#] {
+        for detail in [
+            r#"invalid template: {"get":{"headers":{"X-Custom-Credential":"opaque-canary"}}}"#,
+            r#"invalid {"Template":{"arbitrary":"opaque-canary"}}"#,
+        ] {
             assert!(!sanitize_detail(detail).contains("opaque-canary"));
             assert!(sanitize_detail(detail).contains(REDACTED));
         }

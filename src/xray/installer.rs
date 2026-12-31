@@ -2,9 +2,11 @@
 //!
 //! Downloads and runs the upstream `install-release.sh` as discrete
 //! [`RemoteCommand`]s (no nested shell interpolation). Binary lifecycle
-//! operations never modify Xray configuration contents.
+//! operations are separate from the reviewed configuration migration in recovery.
 
+mod recovery;
 use feldjaeger_ssh::{ExecResult, RemoteCommand, RemotePath, SshSession};
+pub(crate) use recovery::recover_pending;
 use tracing::{info, warn};
 
 use crate::init::{InitSystemManager, ServiceName, ServiceState, SystemdManager};
@@ -13,12 +15,10 @@ use crate::remote::BackupManager;
 use crate::xray::installation::{InitSystemKind, XrayInstallation};
 
 /// Official Xray-install script URL (raw GitHub).
-const INSTALL_SCRIPT_URL: &str =
-    "https://github.com/XTLS/Xray-install/raw/main/install-release.sh";
+const INSTALL_SCRIPT_URL: &str = "https://github.com/XTLS/Xray-install/raw/main/install-release.sh";
 
 /// GitHub API endpoint for the latest Xray-core release.
-const LATEST_RELEASE_API_URL: &str =
-    "https://api.github.com/repos/XTLS/Xray-core/releases/latest";
+const LATEST_RELEASE_API_URL: &str = "https://api.github.com/repos/XTLS/Xray-core/releases/latest";
 
 /// GitHub API endpoint for the Xray-core releases list (first page).
 const RELEASES_API_URL: &str = "https://api.github.com/repos/XTLS/Xray-core/releases";
@@ -78,6 +78,8 @@ pub enum InstallerErrorKind {
     DownloadFailed,
     /// Downloaded script failed verification (empty / not a script).
     VerificationFailed,
+    /// A fixed, safe explanation of a failed pre-activation check.
+    CandidateFailed,
     /// Remote user lacks permission to install or manage the service.
     PermissionDenied,
     /// systemd unit could not be created or enabled.
@@ -100,6 +102,7 @@ impl InstallerErrorKind {
         match self {
             Self::SshConnectionFailed => "SSH connection failed",
             Self::DownloadFailed => "Download failed",
+            Self::CandidateFailed => "Update blocked",
             Self::VerificationFailed => "Verification failed",
             Self::PermissionDenied => "Permission denied",
             Self::ServiceCreationFailed => "Service creation failed",
@@ -211,12 +214,22 @@ impl XrayInstaller {
     /// Updates an existing Xray installation (official script `install` upgrades in place).
     ///
     /// Backs up binary, unit file, and configuration files first. Does not modify
-    /// configuration contents. `InstallChannel::Beta` passes `--beta` to the script.
+    /// configuration contents. Only the verified, tested release archive is installed.
     pub async fn update<S: SshSession + Sync>(
         &self,
         session: &S,
         installation: &XrayInstallation,
-        channel: InstallChannel,
+        tag: &str,
+    ) -> InstallerResult<()> {
+        self.update_reviewed(session, installation, tag, None).await
+    }
+
+    pub(crate) async fn update_reviewed<S: SshSession + Sync>(
+        &self,
+        session: &S,
+        installation: &XrayInstallation,
+        tag: &str,
+        migration: Option<&crate::xray::config::year_end::Migration>,
     ) -> InstallerResult<()> {
         ensure_supported(installation.init_system)?;
         if installation.binary_path.is_none() {
@@ -226,10 +239,94 @@ impl XrayInstaller {
             ));
         }
 
-        info!(target: "xray", channel = ?channel, "Starting Xray update");
+        let tag = normalize_version_tag(tag);
+        if !valid_release(tag) {
+            return Err(candidate_error("Invalid Xray release tag."));
+        }
+        if crate::xray::XrayCoreVersion::parse(tag)
+            .is_some_and(|v| v >= crate::xray::XrayCoreVersion::YEAR_END)
+            && migration.is_none()
+        {
+            return Err(candidate_error("Review the migration before updating."));
+        }
+        let target = match &installation.config_source {
+            crate::xray::ConfigSource::SingleFile(p) => {
+                crate::xray::ConfigTestTarget::ConfigFile(p.as_str().into())
+            }
+            crate::xray::ConfigSource::ConfigDirectory(p) => {
+                crate::xray::ConfigTestTarget::ConfDir(p.as_str().into())
+            }
+            _ => {
+                return Err(candidate_error(
+                    "Configuration location unknown. Run discovery before updating.",
+                ));
+            }
+        };
+        info!(target: "xray", "Starting Xray update");
         self.backup_for_update(session, installation).await?;
-        self.run_official_script(session, &install_script_args(channel))
-            .await?;
+        let machine = self.resolve_xray_machine(session).await?;
+        let dir = format!("/tmp/feldjaeger-candidate-{}", uuid::Uuid::new_v4());
+        let archive = format!("{dir}/release.zip");
+        let binary = format!("{dir}/xray");
+        let url = format!(
+            "https://github.com/XTLS/Xray-core/releases/download/v{tag}/Xray-linux-{machine}.zip"
+        );
+        checked(
+            session,
+            "mkdir",
+            vec!["-m".into(), "700".into(), dir.clone()],
+            "Cannot create private staging directory.",
+        )
+        .await?;
+        // Never re-resolve a moving channel after confirmation. The official installer
+        // receives the same private archive that supplied the validation binary.
+        let result = async {
+            let download_args = vec![
+                "-fsSL".into(), "--proto".into(), "=https".into(),
+                "-o".into(), archive.clone(), url.clone(),
+            ];
+            checked(session, "curl", download_args, "Candidate download failed.").await?;
+            let digest_args = vec![
+                "-fsSL".into(), "--proto".into(), "=https".into(), format!("{url}.dgst"),
+            ];
+            let digest = checked(session, "curl", digest_args, "Release checksum unavailable.").await?;
+            let sum = checked(session, "sha256sum", vec![archive.clone()], "Cannot calculate archive checksum.").await?;
+            if !matches_digest(&digest.stdout, &sum.stdout) {
+                return Err(candidate_error("Candidate SHA-256 verification failed."));
+            }
+            let extract_args = vec![
+                "-q".into(), archive.clone(), "xray".into(), "-d".into(), dir.clone(),
+            ];
+            checked(session, "unzip", extract_args, "Cannot extract Xray. Verify unzip is installed.").await?;
+            checked(session, "chmod", vec!["700".into(), binary.clone()], "Cannot prepare Xray candidate.").await?;
+            if let Some(review) = migration {
+                let found = checked(session, &binary, vec!["version".into()], "Cannot verify candidate version.").await?;
+                if crate::xray::XrayCoreVersion::parse(&String::from_utf8_lossy(&found.stdout)) != crate::xray::XrayCoreVersion::parse(tag) {
+                    return Err(candidate_error("The archive does not contain the selected Xray version."));
+                }
+                return recovery::apply(self, session, installation, review, &binary, &target).await;
+            }
+            crate::xray::run_config_test(session, &binary, &target).await.map_err(|_| {
+                candidate_error("Candidate configuration test failed. Check the full remote configuration and staging permissions. Xray was not replaced.")
+            })?;
+            let args = [
+                "install".into(), "--local".into(), archive.clone(),
+                "--no-update-service".into(), "--without-geodata".into(),
+            ];
+            self.run_official_script(session, &args).await
+        }.await;
+        for path in [binary, archive] {
+            if let Ok(path) = RemotePath::new(path) {
+                let _ = session.remove_file(&path).await;
+            }
+        }
+        if !matches!(run_remote(session,"rmdir",vec![dir]).await,Ok(r) if r.exit_code==0) {
+            warn!(target:"xray","Candidate staging cleanup incomplete");
+        }
+        result?;
+        if migration.is_some() {
+            return Ok(());
+        }
 
         let unit = installation
             .service_name
@@ -264,10 +361,7 @@ impl XrayInstaller {
     /// Always attempts both channels sequentially (stable → MACHINE → beta).
     /// Per-channel failures are recorded on [`AvailableVersions`]; this method
     /// does not fail the whole check when only one channel errors.
-    pub async fn available_versions<S: SshSession + Sync>(
-        &self,
-        session: &S,
-    ) -> AvailableVersions {
+    pub async fn available_versions<S: SshSession + Sync>(&self, session: &S) -> AvailableVersions {
         let mut versions = AvailableVersions::default();
 
         match self.probe_stable_tag(session).await {
@@ -292,10 +386,7 @@ impl XrayInstaller {
         versions
     }
 
-    async fn probe_stable_tag<S: SshSession + Sync>(
-        &self,
-        session: &S,
-    ) -> InstallerResult<String> {
+    async fn probe_stable_tag<S: SshSession + Sync>(&self, session: &S) -> InstallerResult<String> {
         let result = github_curl(session, LATEST_RELEASE_API_URL).await?;
         parse_latest_tag(&result.stdout)
     }
@@ -318,11 +409,7 @@ impl XrayInstaller {
         if result.exit_code != 0 {
             return Err(InstallerError::new(
                 InstallerErrorKind::CommandFailed,
-                format!(
-                    "uname -m exited with code {}: {}",
-                    result.exit_code,
-                    sanitize_detail(&String::from_utf8_lossy(&result.stderr))
-                ),
+                format!("uname -m exited with code {}", result.exit_code),
             ));
         }
         let uname_m = String::from_utf8_lossy(&result.stdout).trim().to_owned();
@@ -335,7 +422,7 @@ impl XrayInstaller {
         installation: &XrayInstallation,
     ) -> InstallerResult<()> {
         if let Some(binary) = &installation.binary_path {
-            self.backup_path(session, binary).await?;
+            backup_binary(session, binary).await?;
         }
         if let Some(unit) = &installation.service_name
             && let Some(fragment) = self.resolve_fragment_path(session, unit).await?
@@ -436,10 +523,7 @@ impl XrayInstaller {
         session: &S,
         script_args: &[String],
     ) -> InstallerResult<()> {
-        let action = script_args
-            .first()
-            .map(String::as_str)
-            .unwrap_or("install");
+        let action = script_args.first().map(String::as_str).unwrap_or("install");
         let script_path = temp_script_path()?;
         let remote_path = RemotePath::new(script_path.clone()).map_err(|error| {
             InstallerError::new(InstallerErrorKind::CommandFailed, error.message())
@@ -475,11 +559,7 @@ impl XrayInstaller {
             let _ = session.remove_file(&remote_path).await;
             return Err(InstallerError::new(
                 InstallerErrorKind::DownloadFailed,
-                format!(
-                    "curl exited with code {}: {}",
-                    download.exit_code,
-                    sanitize_detail(&String::from_utf8_lossy(&download.stderr))
-                ),
+                format!("curl exited with code {}", download.exit_code),
             ));
         }
 
@@ -554,6 +634,101 @@ impl XrayInstaller {
     }
 }
 
+fn candidate_error(message: &'static str) -> InstallerError {
+    InstallerError::new(InstallerErrorKind::CandidateFailed, message)
+}
+
+fn valid_release(tag: &str) -> bool {
+    let version = tag.split_once('-').map_or(tag, |(v, _)| v);
+    tag.len() <= 64
+        && tag
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+        && version.split('.').count() == 3
+        && version.split('.').all(|n| n.parse::<u64>().is_ok())
+}
+
+fn matches_digest(digest: &[u8], sum: &[u8]) -> bool {
+    let digest = String::from_utf8_lossy(digest);
+    let Some(hash) = digest
+        .lines()
+        .find_map(|line| line.split_once("256=").map(|(_, v)| v.trim()))
+    else {
+        return false;
+    };
+    hash.len() == 64
+        && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        && String::from_utf8_lossy(sum)
+            .split_whitespace()
+            .next()
+            .is_some_and(|s| s.eq_ignore_ascii_case(hash))
+}
+
+// Official Linux builds exceed the SFTP read limit. Keep the executable on
+// the host, in a fresh private directory, and compare before activation.
+pub(crate) async fn backup_binary<S: SshSession + Sync>(
+    session: &S,
+    binary: &RemotePath,
+) -> InstallerResult<RemotePath> {
+    let dir = format!(
+        "{}.feldjaeger.bak-{}",
+        binary.as_str(),
+        uuid::Uuid::new_v4()
+    );
+    let fail = || {
+        InstallerError::new(
+            InstallerErrorKind::BackupFailed,
+            "Cannot create and verify the Xray executable backup.",
+        )
+    };
+    let copy = RemotePath::new(format!("{dir}/xray")).map_err(|_| fail())?;
+    for (program, args) in [
+        ("mkdir", vec!["-m".into(), "700".into(), "--".into(), dir]),
+        (
+            "cp",
+            vec![
+                "--preserve=mode,timestamps".into(),
+                "--".into(),
+                binary.as_str().into(),
+                copy.as_str().into(),
+            ],
+        ),
+        (
+            "cmp",
+            vec![
+                "-s".into(),
+                "--".into(),
+                binary.as_str().into(),
+                copy.as_str().into(),
+            ],
+        ),
+    ] {
+        if run_remote(session, program, args)
+            .await
+            .map_err(|_| fail())?
+            .exit_code
+            != 0
+        {
+            return Err(fail());
+        }
+    }
+    info!(target:"xray",backup=%copy.as_str(),"Verified Xray executable backup");
+    Ok(copy)
+}
+
+async fn checked<S: SshSession + Sync>(
+    session: &S,
+    program: &str,
+    args: Vec<String>,
+    message: &'static str,
+) -> InstallerResult<ExecResult> {
+    run_remote(session, program, args)
+        .await
+        .ok()
+        .filter(|r| r.exit_code == 0)
+        .ok_or_else(|| candidate_error(message))
+}
+
 fn install_script_args(channel: InstallChannel) -> Vec<String> {
     match channel {
         InstallChannel::Stable => vec!["install".to_owned()],
@@ -584,10 +759,7 @@ fn temp_script_path() -> InstallerResult<String> {
     ))
 }
 
-async fn github_curl<S: SshSession + Sync>(
-    session: &S,
-    url: &str,
-) -> InstallerResult<ExecResult> {
+async fn github_curl<S: SshSession + Sync>(session: &S, url: &str) -> InstallerResult<ExecResult> {
     let result = run_remote(
         session,
         "curl",
@@ -614,11 +786,7 @@ async fn github_curl<S: SshSession + Sync>(
     if result.exit_code != 0 {
         return Err(InstallerError::new(
             InstallerErrorKind::DownloadFailed,
-            format!(
-                "curl exited with code {}: {}",
-                result.exit_code,
-                sanitize_detail(&String::from_utf8_lossy(&result.stderr))
-            ),
+            format!("curl exited with code {}", result.exit_code),
         ));
     }
 
@@ -630,9 +798,8 @@ async fn run_remote<S: SshSession + Sync>(
     program: &str,
     args: Vec<String>,
 ) -> InstallerResult<ExecResult> {
-    let command = RemoteCommand::new(program, args).map_err(|error| {
-        InstallerError::new(InstallerErrorKind::CommandFailed, error.message())
-    })?;
+    let command = RemoteCommand::new(program, args)
+        .map_err(|error| InstallerError::new(InstallerErrorKind::CommandFailed, error.message()))?;
 
     session.exec(&command).await.map_err(|error| {
         let message = sanitize_detail(error.message());
@@ -677,15 +844,10 @@ fn classify_script_failure(action: &str, result: &ExecResult) -> InstallerError 
         InstallerErrorKind::CommandFailed
     };
 
-    let detail = if stderr.is_empty() {
-        format!("install-release.sh {action} failed with exit code {}", result.exit_code)
-    } else {
-        format!(
-            "install-release.sh {action} failed with exit code {}: {stderr}",
-            result.exit_code
-        )
-    };
-
+    let detail = format!(
+        "install-release.sh {action} failed with exit code {}",
+        result.exit_code
+    );
     InstallerError::new(kind, detail)
 }
 
@@ -866,7 +1028,6 @@ pub fn parse_beta_tag(stdout: &[u8], machine: &str) -> InstallerResult<Option<St
     Ok(None)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -983,10 +1144,7 @@ mod tests {
             future::ready(Ok(()))
         }
 
-        fn path_is_file(
-            &self,
-            path: &RemotePath,
-        ) -> impl Future<Output = SshResult<bool>> + Send {
+        fn path_is_file(&self, path: &RemotePath) -> impl Future<Output = SshResult<bool>> + Send {
             let is_file = self.files.lock().unwrap().contains_key(path.as_str());
             future::ready(Ok(is_file))
         }
@@ -997,8 +1155,44 @@ mod tests {
         ) -> impl Future<Output = SshResult<ExecResult>> + Send {
             self.exec_calls.lock().unwrap().push(command.clone());
             let map = self.exec_results.lock().unwrap();
-            let result = if command.program() == "curl"
-                && command.args().iter().any(|a| a.contains("install-release.sh"))
+            let result = if command.program().starts_with("/tmp/feldjaeger-candidate-") {
+                map.get("candidate")
+                    .cloned()
+                    .unwrap_or_else(|| ExecResult::new(vec![], vec![], 0))
+            } else if command.program() == "cp" {
+                ExecResult::new(
+                    vec![],
+                    vec![],
+                    i32::from(
+                        self.read_fail_paths
+                            .lock()
+                            .unwrap()
+                            .contains_key(&command.args()[2]),
+                    ),
+                )
+            } else if command.program() == "cmp" {
+                map.get("cmp")
+                    .cloned()
+                    .unwrap_or_else(|| ExecResult::new(vec![], vec![], 0))
+            } else if matches!(command.program(), "mkdir" | "rmdir" | "unzip" | "chmod") {
+                ExecResult::new(vec![], vec![], 0)
+            } else if command.program() == "sha256sum" {
+                map.get("checksum")
+                    .cloned()
+                    .unwrap_or_else(|| ExecResult::new("a".repeat(64).into_bytes(), vec![], 0))
+            } else if command.program() == "curl"
+                && command.args().last().is_some_and(|s| s.ends_with(".dgst"))
+            {
+                ExecResult::new(
+                    format!("SHA2-256= {}", "a".repeat(64)).into_bytes(),
+                    vec![],
+                    0,
+                )
+            } else if command.program() == "curl"
+                && command
+                    .args()
+                    .iter()
+                    .any(|a| a.contains("install-release.sh"))
             {
                 map.get("curl download script")
                     .cloned()
@@ -1039,11 +1233,14 @@ mod tests {
                     )
                 })
             } else if command.program() == "uname" {
-                map.get("uname -m").cloned().unwrap_or_else(|| {
-                    ExecResult::new(b"x86_64\n".to_vec(), Vec::new(), 0)
-                })
+                map.get("uname -m")
+                    .cloned()
+                    .unwrap_or_else(|| ExecResult::new(b"x86_64\n".to_vec(), Vec::new(), 0))
             } else if command.program() == "curl"
-                && command.args().iter().any(|a| a.contains("/releases/latest"))
+                && command
+                    .args()
+                    .iter()
+                    .any(|a| a.contains("/releases/latest"))
             {
                 map.get("curl github api").cloned().unwrap_or_else(|| {
                     ExecResult::new(br#"{"tag_name":"v26.3.31"}"#.to_vec(), Vec::new(), 0)
@@ -1078,14 +1275,15 @@ mod tests {
             future::ready(Ok(result))
         }
 
-    fn exec_with_stdin(
-        &self,
-        command: &feldjaeger_ssh::RemoteCommand,
-        stdin: &[u8],
-    ) -> impl Future<Output = feldjaeger_ssh::SshResult<feldjaeger_ssh::ExecResult>> + Send {
-        let _ = stdin;
-        self.exec(command)
-    }
+        fn exec_with_stdin(
+            &self,
+            command: &feldjaeger_ssh::RemoteCommand,
+            stdin: &[u8],
+        ) -> impl Future<Output = feldjaeger_ssh::SshResult<feldjaeger_ssh::ExecResult>> + Send
+        {
+            let _ = stdin;
+            self.exec(command)
+        }
 
         fn disconnect(self) -> impl Future<Output = SshResult<()>> + Send {
             future::ready(Ok(()))
@@ -1161,10 +1359,7 @@ mod tests {
         fn remove_file(&self, path: &RemotePath) -> impl Future<Output = SshResult<()>> + Send {
             self.inner.remove_file(path)
         }
-        fn path_is_file(
-            &self,
-            path: &RemotePath,
-        ) -> impl Future<Output = SshResult<bool>> + Send {
+        fn path_is_file(&self, path: &RemotePath) -> impl Future<Output = SshResult<bool>> + Send {
             self.inner.path_is_file(path)
         }
         fn exec(
@@ -1174,14 +1369,16 @@ mod tests {
             self.inner.exec(command)
         }
 
-    fn exec_with_stdin(
-        &self,
-        command: &feldjaeger_ssh::RemoteCommand,
-        stdin: &[u8],
-    ) -> impl std::future::Future<Output = feldjaeger_ssh::SshResult<feldjaeger_ssh::ExecResult>> + Send {
-        let _ = stdin;
-        self.exec(command)
-    }
+        fn exec_with_stdin(
+            &self,
+            command: &feldjaeger_ssh::RemoteCommand,
+            stdin: &[u8],
+        ) -> impl std::future::Future<
+            Output = feldjaeger_ssh::SshResult<feldjaeger_ssh::ExecResult>,
+        > + Send {
+            let _ = stdin;
+            self.exec(command)
+        }
 
         fn disconnect(self) -> impl Future<Output = SshResult<()>> + Send {
             self.inner.disconnect()
@@ -1230,7 +1427,12 @@ mod tests {
         let session = MockSession::new();
         let installer = XrayInstaller::new();
         let error = installer
-            .install(&session, InitSystemKind::Systemd, true, InstallChannel::Stable)
+            .install(
+                &session,
+                InitSystemKind::Systemd,
+                true,
+                InstallChannel::Stable,
+            )
             .await
             .unwrap_err();
         assert_eq!(error.kind(), InstallerErrorKind::AlreadyInstalled);
@@ -1242,7 +1444,12 @@ mod tests {
         let session = MockSession::new();
         let installer = XrayInstaller::new();
         let error = installer
-            .install(&session, InitSystemKind::Runit, false, InstallChannel::Stable)
+            .install(
+                &session,
+                InitSystemKind::Runit,
+                false,
+                InstallChannel::Stable,
+            )
             .await
             .unwrap_err();
         assert_eq!(error.kind(), InstallerErrorKind::UnsupportedSystem);
@@ -1252,12 +1459,20 @@ mod tests {
     async fn install_downloads_verifies_and_runs_script() {
         let session = ScriptSession::valid(
             MockSession::new()
-                .with_exec("curl download script", ExecResult::new(Vec::new(), Vec::new(), 0))
+                .with_exec(
+                    "curl download script",
+                    ExecResult::new(Vec::new(), Vec::new(), 0),
+                )
                 .with_exec("bash install", ExecResult::new(Vec::new(), Vec::new(), 0)),
         );
         let installer = XrayInstaller::new();
         installer
-            .install(&session, InitSystemKind::Systemd, false, InstallChannel::Stable)
+            .install(
+                &session,
+                InitSystemKind::Systemd,
+                false,
+                InstallChannel::Stable,
+            )
             .await
             .expect("install should succeed");
 
@@ -1276,7 +1491,12 @@ mod tests {
         );
         let installer = XrayInstaller::new();
         let error = installer
-            .install(&session, InitSystemKind::Systemd, false, InstallChannel::Stable)
+            .install(
+                &session,
+                InitSystemKind::Systemd,
+                false,
+                InstallChannel::Stable,
+            )
             .await
             .unwrap_err();
         assert_eq!(error.kind(), InstallerErrorKind::DownloadFailed);
@@ -1284,13 +1504,18 @@ mod tests {
 
     #[tokio::test]
     async fn install_fails_on_bad_script_content() {
-        let session = ScriptSession::invalid(
-            MockSession::new()
-                .with_exec("curl download script", ExecResult::new(Vec::new(), Vec::new(), 0)),
-        );
+        let session = ScriptSession::invalid(MockSession::new().with_exec(
+            "curl download script",
+            ExecResult::new(Vec::new(), Vec::new(), 0),
+        ));
         let installer = XrayInstaller::new();
         let error = installer
-            .install(&session, InitSystemKind::Systemd, false, InstallChannel::Stable)
+            .install(
+                &session,
+                InitSystemKind::Systemd,
+                false,
+                InstallChannel::Stable,
+            )
             .await
             .unwrap_err();
         assert_eq!(error.kind(), InstallerErrorKind::VerificationFailed);
@@ -1301,7 +1526,10 @@ mod tests {
     async fn install_fails_when_service_inactive() {
         let session = ScriptSession::valid(
             MockSession::new()
-                .with_exec("curl download script", ExecResult::new(Vec::new(), Vec::new(), 0))
+                .with_exec(
+                    "curl download script",
+                    ExecResult::new(Vec::new(), Vec::new(), 0),
+                )
                 .with_exec("bash install", ExecResult::new(Vec::new(), Vec::new(), 0))
                 .with_exec(
                     "systemctl is-active",
@@ -1310,7 +1538,12 @@ mod tests {
         );
         let installer = XrayInstaller::new();
         let error = installer
-            .install(&session, InitSystemKind::Systemd, false, InstallChannel::Stable)
+            .install(
+                &session,
+                InitSystemKind::Systemd,
+                false,
+                InstallChannel::Stable,
+            )
             .await
             .unwrap_err();
         assert_eq!(error.kind(), InstallerErrorKind::ServiceStartFailed);
@@ -1320,19 +1553,23 @@ mod tests {
     async fn install_classifies_permission_denied() {
         let session = ScriptSession::valid(
             MockSession::new()
-                .with_exec("curl download script", ExecResult::new(Vec::new(), Vec::new(), 0))
+                .with_exec(
+                    "curl download script",
+                    ExecResult::new(Vec::new(), Vec::new(), 0),
+                )
                 .with_exec(
                     "bash install",
-                    ExecResult::new(
-                        Vec::new(),
-                        b"Error: You must be run as root\n".to_vec(),
-                        1,
-                    ),
+                    ExecResult::new(Vec::new(), b"Error: You must be run as root\n".to_vec(), 1),
                 ),
         );
         let installer = XrayInstaller::new();
         let error = installer
-            .install(&session, InitSystemKind::Systemd, false, InstallChannel::Stable)
+            .install(
+                &session,
+                InitSystemKind::Systemd,
+                false,
+                InstallChannel::Stable,
+            )
             .await
             .unwrap_err();
         assert_eq!(error.kind(), InstallerErrorKind::PermissionDenied);
@@ -1345,31 +1582,105 @@ mod tests {
                 .with_file("/usr/local/bin/xray", b"binary".to_vec())
                 .with_file("/etc/systemd/system/xray.service", b"[Unit]\n".to_vec())
                 .with_file("/usr/local/etc/xray/config.json", b"{}".to_vec())
-                .with_exec("curl download script", ExecResult::new(Vec::new(), Vec::new(), 0))
+                .with_exec(
+                    "curl download script",
+                    ExecResult::new(Vec::new(), Vec::new(), 0),
+                )
                 .with_exec("bash install", ExecResult::new(Vec::new(), Vec::new(), 0)),
         );
         let installer = XrayInstaller::new();
         installer
-            .update(&session, &sample_installation(), InstallChannel::Stable)
+            .update(&session, &sample_installation(), "26.12.22")
             .await
             .expect("update should succeed");
 
+        let calls = session.inner.exec_calls.lock().unwrap();
+        let test = calls
+            .iter()
+            .position(|c| c.program().starts_with("/tmp/feldjaeger-candidate-"))
+            .unwrap();
+        assert_eq!(
+            calls[test].args(),
+            ["run", "-c", "/usr/local/etc/xray/config.json", "-test"]
+        );
+        let install = calls.iter().position(|c| c.program() == "bash").unwrap();
+        assert!(test < install);
+        assert_eq!(calls[install].args()[2], "--local");
+        let archive = &calls[install].args()[3];
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.program() == "sha256sum" && c.args().contains(archive))
+        );
+        assert!(calls.iter().any(|c| {
+            c.program() == "curl"
+                && c.args().contains(archive)
+                && c.args()
+                    .last()
+                    .unwrap()
+                    .ends_with("/v26.12.22/Xray-linux-64.zip")
+        }));
         let files = session.inner.files.lock().unwrap();
         let bak_count = files
             .keys()
             .filter(|k| k.contains(".feldjaeger.bak"))
             .count();
-        assert!(bak_count >= 3, "expected backups for binary, unit, config");
+        assert!(bak_count >= 2, "expected backups for unit and config");
+        let cp = calls.iter().position(|c| c.program() == "cp").unwrap();
+        let cmp = calls.iter().position(|c| c.program() == "cmp").unwrap();
+        assert!(cp < cmp && cmp < install);
+        assert_eq!(calls[cp].args()[2..], calls[cmp].args()[2..]);
+    }
+
+    #[tokio::test]
+    async fn candidate_failure_never_activates_or_discloses_output() {
+        for failure in ["candidate", "checksum"] {
+            let mut installation = sample_installation();
+            installation.config_source =
+                ConfigSource::ConfigDirectory(RemotePath::new("/usr/local/etc/xray").unwrap());
+            let session = ScriptSession::valid(
+                MockSession::new()
+                    .with_file("/usr/local/bin/xray", b"old".to_vec())
+                    .with_file("/etc/systemd/system/xray.service", vec![])
+                    .with_file("/usr/local/etc/xray/config.json", b"{}".to_vec())
+                    .with_exec(
+                        failure,
+                        ExecResult::new(
+                            b"PRIVATE".to_vec(),
+                            b"PRIVATE".to_vec(),
+                            if failure == "candidate" { 1 } else { 0 },
+                        ),
+                    ),
+            );
+            let err = XrayInstaller::new()
+                .update(&session, &installation, "26.12.22")
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind(), InstallerErrorKind::CandidateFailed);
+            assert!(!err.detail().contains("PRIVATE"));
+            let calls = session.inner.exec_calls.lock().unwrap();
+            assert!(!calls.iter().any(|c| c.program() == "bash"));
+            assert!(calls.iter().any(|c| c.program() == "rmdir"));
+            assert_eq!(
+                calls
+                    .iter()
+                    .any(|c| c.args() == ["run", "-confdir", "/usr/local/etc/xray", "-test"]),
+                failure == "candidate"
+            );
+        }
     }
 
     #[tokio::test]
     async fn update_aborts_when_backup_fails() {
         let session = MockSession::new()
             .with_read_fail("/usr/local/bin/xray", "Permission denied")
-            .with_exec("curl download script", ExecResult::new(Vec::new(), Vec::new(), 0));
+            .with_exec(
+                "curl download script",
+                ExecResult::new(Vec::new(), Vec::new(), 0),
+            );
         let installer = XrayInstaller::new();
         let error = installer
-            .update(&session, &sample_installation(), InstallChannel::Stable)
+            .update(&session, &sample_installation(), "26.12.22")
             .await
             .unwrap_err();
         assert_eq!(error.kind(), InstallerErrorKind::BackupFailed);
@@ -1382,7 +1693,10 @@ mod tests {
             MockSession::new()
                 .with_file("/etc/systemd/system/xray.service", b"[Unit]\n".to_vec())
                 .with_file("/usr/local/etc/xray/config.json", b"{}".to_vec())
-                .with_exec("curl download script", ExecResult::new(Vec::new(), Vec::new(), 0))
+                .with_exec(
+                    "curl download script",
+                    ExecResult::new(Vec::new(), Vec::new(), 0),
+                )
                 .with_exec("bash remove", ExecResult::new(Vec::new(), Vec::new(), 0)),
         );
         let installer = XrayInstaller::new();
@@ -1429,7 +1743,10 @@ mod tests {
     async fn install_beta_passes_beta_flag() {
         let session = ScriptSession::valid(
             MockSession::new()
-                .with_exec("curl download script", ExecResult::new(Vec::new(), Vec::new(), 0))
+                .with_exec(
+                    "curl download script",
+                    ExecResult::new(Vec::new(), Vec::new(), 0),
+                )
                 .with_exec(
                     "bash install --beta",
                     ExecResult::new(Vec::new(), Vec::new(), 0),
@@ -1493,10 +1810,7 @@ mod tests {
             map_uname_to_machine(&session, "aarch64").await.unwrap(),
             "arm64-v8a"
         );
-        assert_eq!(
-            map_uname_to_machine(&session, "i686").await.unwrap(),
-            "32"
-        );
+        assert_eq!(map_uname_to_machine(&session, "i686").await.unwrap(), "32");
         let err = map_uname_to_machine(&session, "sparc").await.unwrap_err();
         assert_eq!(err.kind(), InstallerErrorKind::UnsupportedSystem);
     }
@@ -1516,6 +1830,9 @@ mod tests {
             suffix.len() >= 32,
             "expected high-entropy suffix, got {suffix:?}"
         );
-        assert!(!suffix.chars().all(|c| c.is_ascii_digit()), "must not be timestamp-only");
+        assert!(
+            !suffix.chars().all(|c| c.is_ascii_digit()),
+            "must not be timestamp-only"
+        );
     }
 }

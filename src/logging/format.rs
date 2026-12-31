@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use chrono::Local;
+use time::OffsetDateTime;
 use tracing::field::{Field, Visit};
 use tracing::{Event, Subscriber};
 use tracing_subscriber::fmt::FmtContext;
@@ -107,17 +107,19 @@ impl PlainFields<'_> {
 #[derive(Debug, Default)]
 struct LocalTimestamp;
 
+fn local_timestamp() -> impl fmt::Display {
+    let now = OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc());
+    crate::timestamps::date_time(now)
+}
+
 impl FormatTime for LocalTimestamp {
     fn format_time(&self, w: &mut Writer<'_>) -> fmt::Result {
-        write!(w, "{}", Local::now().format("%Y-%m-%d %H:%M:%S"))
+        write!(w, "{}", local_timestamp())
     }
 }
 
 pub(crate) fn format_line_for_test(level: &str, module: &str, message: &str) -> String {
-    format!(
-        "{} {level} {module} {message}",
-        Local::now().format("%Y-%m-%d %H:%M:%S")
-    )
+    format!("{} {level} {module} {message}", local_timestamp())
 }
 
 #[cfg(test)]

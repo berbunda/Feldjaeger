@@ -1,7 +1,7 @@
 //! JSON object fingerprint (SHA-256 of canonical JSON).
 
-use sha2::{Digest, Sha256};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::xray::config::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
 

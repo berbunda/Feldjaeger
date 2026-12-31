@@ -64,7 +64,10 @@ fn rules_to_value(rules: &[String]) -> Option<Value> {
 /// Builds the `settings` `Value` for a `filter` layer.
 pub fn filter_settings_to_value(draft: &FilterSettings) -> Value {
     let mut object = Map::new();
-    for (key, rules) in [("blockedSourceIPs", &draft.blocked_source_ips), ("allowedSourceIPs", &draft.allowed_source_ips)] {
+    for (key, rules) in [
+        ("blockedSourceIPs", &draft.blocked_source_ips),
+        ("allowedSourceIPs", &draft.allowed_source_ips),
+    ] {
         if let Some(value) = rules_to_value(rules) {
             object.insert(key.to_owned(), value);
         }
@@ -76,8 +79,16 @@ pub fn filter_settings_to_value(draft: &FilterSettings) -> Value {
 /// Validates a `filter` layer like `Filter.Build()`: every non-blank rule of both lists
 /// ([`validate_filter_ip_rule`]).
 pub fn validate_filter_settings(draft: &FilterSettings) -> Result<(), String> {
-    for (key, rules) in [("blockedSourceIPs", &draft.blocked_source_ips), ("allowedSourceIPs", &draft.allowed_source_ips)] {
-        for (index, rule) in rules.iter().map(|rule| rule.trim()).filter(|rule| !rule.is_empty()).enumerate() {
+    for (key, rules) in [
+        ("blockedSourceIPs", &draft.blocked_source_ips),
+        ("allowedSourceIPs", &draft.allowed_source_ips),
+    ] {
+        for (index, rule) in rules
+            .iter()
+            .map(|rule| rule.trim())
+            .filter(|rule| !rule.is_empty())
+            .enumerate()
+        {
             validate_filter_ip_rule(rule).map_err(|error| format!("{key}[{index}]: {error}"))?;
         }
     }
@@ -96,7 +107,10 @@ pub fn validate_filter_ip_rule(rule: &str) -> Result<(), String> {
             _ => Ok(()),
         };
     }
-    if let Some(rest) = ["ext:", "ext-ip:"].iter().find_map(|prefix| bare.strip_prefix(prefix)) {
+    if let Some(rest) = ["ext:", "ext-ip:"]
+        .iter()
+        .find_map(|prefix| bare.strip_prefix(prefix))
+    {
         let Some((file, code)) = rest.split_once(':') else {
             return Err(format!("\"{rule}\": expected ext:FILE:CODE"));
         };
@@ -112,7 +126,10 @@ pub fn validate_filter_ip_rule(rule: &str) -> Result<(), String> {
         Some((ip, prefix)) => (ip, Some(prefix)),
         None => (bare, None),
     };
-    let ip = ip.strip_prefix('[').and_then(|ip| ip.strip_suffix(']')).unwrap_or(ip);
+    let ip = ip
+        .strip_prefix('[')
+        .and_then(|ip| ip.strip_suffix(']'))
+        .unwrap_or(ip);
     let max = match ip.parse::<std::net::IpAddr>() {
         Ok(std::net::IpAddr::V4(_)) => 32,
         Ok(std::net::IpAddr::V6(_)) => 128,
@@ -125,8 +142,16 @@ pub fn validate_filter_ip_rule(rule: &str) -> Result<(), String> {
     if let Some(prefix) = prefix {
         match prefix.parse::<u32>() {
             Ok(bits) if bits <= max => {}
-            Ok(bits) => return Err(format!("\"{rule}\": CIDR prefix length {bits} exceeds max {max}")),
-            Err(_) => return Err(format!("\"{rule}\": invalid CIDR prefix length \"{prefix}\"")),
+            Ok(bits) => {
+                return Err(format!(
+                    "\"{rule}\": CIDR prefix length {bits} exceeds max {max}"
+                ));
+            }
+            Err(_) => {
+                return Err(format!(
+                    "\"{rule}\": invalid CIDR prefix length \"{prefix}\""
+                ));
+            }
         }
     }
     Ok(())
@@ -173,10 +198,19 @@ mod tests {
         let draft = parse_filter_settings(&settings).expect("typed");
         assert_eq!(filter_settings_to_value(&draft), settings);
         assert_eq!(validate_filter_settings(&draft), Ok(()));
-        assert_eq!(parse_filter_settings(&Value::Null), Some(FilterSettings::default()));
-        assert_eq!(filter_settings_to_value(&FilterSettings::default()), json!({}));
+        assert_eq!(
+            parse_filter_settings(&Value::Null),
+            Some(FilterSettings::default())
+        );
+        assert_eq!(
+            filter_settings_to_value(&FilterSettings::default()),
+            json!({})
+        );
         assert!(parse_filter_settings(&json!({"blockedSourceIPs": "10.0.0.0/8"})).is_none());
-        let bad = FilterSettings { allowed_source_ips: vec![String::new(), "10.0.0.0/33".to_owned()], ..FilterSettings::default() };
+        let bad = FilterSettings {
+            allowed_source_ips: vec![String::new(), "10.0.0.0/33".to_owned()],
+            ..FilterSettings::default()
+        };
         assert_eq!(
             validate_filter_settings(&bad).unwrap_err(),
             "allowedSourceIPs[0]: \"10.0.0.0/33\": CIDR prefix length 33 exceeds max 32"

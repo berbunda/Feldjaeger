@@ -15,7 +15,7 @@ use super::remote::{
     as_permission_error, chmod, download_file, join_path, mkdir_p, remote_path_is_file, run_remote,
 };
 use super::types::{
-    helper_asset_stem_for_arch, HELPER_FILE_NAME, HELPER_RELEASE_BASE_URL, MANAGED_TOOLS_DIR,
+    HELPER_FILE_NAME, HELPER_RELEASE_BASE_URL, MANAGED_TOOLS_DIR, helper_asset_stem_for_arch,
 };
 use crate::logging::redact::sanitize_detail;
 
@@ -118,9 +118,9 @@ impl WarpHelperManager {
             )
         })?;
 
-        mkdir_p(session, MANAGED_TOOLS_DIR)
-            .await
-            .map_err(|error| as_permission_error(error, WarpErrorKind::NoPermissionToInstallHelper))?;
+        mkdir_p(session, MANAGED_TOOLS_DIR).await.map_err(|error| {
+            as_permission_error(error, WarpErrorKind::NoPermissionToInstallHelper)
+        })?;
 
         let unique = Uuid::new_v4();
         let archive_path = join_path("/tmp", &format!("feldjaeger-wgcf-{unique}.tar.zstd"))?;
@@ -184,19 +184,31 @@ impl WarpHelperManager {
         let managed_path = Self::managed_helper_path()?;
         if let Err(error) = session.write_file_atomic(&managed_path, &bytes).await {
             cleanup_temp(session, &temps, &extract_dir).await;
-            let error = WarpError::new(WarpErrorKind::RemoteWriteFailed, sanitize_detail(error.message()));
-            return Err(as_permission_error(error, WarpErrorKind::NoPermissionToInstallHelper));
+            let error = WarpError::new(
+                WarpErrorKind::RemoteWriteFailed,
+                sanitize_detail(error.message()),
+            );
+            return Err(as_permission_error(
+                error,
+                WarpErrorKind::NoPermissionToInstallHelper,
+            ));
         }
         if let Err(error) = chmod(session, "755", managed_path.as_str()).await {
             cleanup_temp(session, &temps, &extract_dir).await;
-            return Err(as_permission_error(error, WarpErrorKind::NoPermissionToInstallHelper));
+            return Err(as_permission_error(
+                error,
+                WarpErrorKind::NoPermissionToInstallHelper,
+            ));
         }
 
         let version = match query_version(session, &managed_path).await {
             Ok(version) => version,
             Err(error) => {
                 cleanup_temp(session, &temps, &extract_dir).await;
-                return Err(WarpError::new(WarpErrorKind::HelperExecutionFailed, error.detail().to_owned()));
+                return Err(WarpError::new(
+                    WarpErrorKind::HelperExecutionFailed,
+                    error.detail().to_owned(),
+                ));
             }
         };
 
@@ -218,7 +230,10 @@ impl WarpHelperManager {
         let path = Self::managed_helper_path()?;
         if remote_path_is_file(session, path.as_str()).await? {
             session.remove_file(&path).await.map_err(|error| {
-                WarpError::new(WarpErrorKind::RemoteWriteFailed, sanitize_detail(error.message()))
+                WarpError::new(
+                    WarpErrorKind::RemoteWriteFailed,
+                    sanitize_detail(error.message()),
+                )
             })?;
             info!(target: "xray", "WARP helper binary removed");
         }
@@ -250,7 +265,11 @@ async fn query_version<S: SshSession + Sync>(
     }
     let stdout = String::from_utf8_lossy(&result.stdout);
     let text = stdout.lines().next().unwrap_or("").trim();
-    Ok(if text.is_empty() { None } else { Some(text.to_owned()) })
+    Ok(if text.is_empty() {
+        None
+    } else {
+        Some(text.to_owned())
+    })
 }
 
 async fn verify_download<S: SshSession + Sync>(
@@ -259,7 +278,10 @@ async fn verify_download<S: SshSession + Sync>(
     dgst_path: &RemotePath,
 ) -> WarpResult<()> {
     let archive_bytes = session.read_file(archive_path).await.map_err(|error| {
-        WarpError::new(WarpErrorKind::HelperVerificationFailed, sanitize_detail(error.message()))
+        WarpError::new(
+            WarpErrorKind::HelperVerificationFailed,
+            sanitize_detail(error.message()),
+        )
     })?;
     if archive_bytes.is_empty() {
         return Err(WarpError::new(
@@ -269,7 +291,10 @@ async fn verify_download<S: SshSession + Sync>(
     }
 
     let dgst_bytes = session.read_file(dgst_path).await.map_err(|error| {
-        WarpError::new(WarpErrorKind::HelperVerificationFailed, sanitize_detail(error.message()))
+        WarpError::new(
+            WarpErrorKind::HelperVerificationFailed,
+            sanitize_detail(error.message()),
+        )
     })?;
     let dgst_text = String::from_utf8_lossy(&dgst_bytes);
     let expected_sha256 = extract_sha256_hex(&dgst_text).ok_or_else(|| {
@@ -279,7 +304,8 @@ async fn verify_download<S: SshSession + Sync>(
         )
     })?;
 
-    let sha_result = run_remote(session, "sha256sum", vec![archive_path.as_str().to_owned()]).await?;
+    let sha_result =
+        run_remote(session, "sha256sum", vec![archive_path.as_str().to_owned()]).await?;
     if sha_result.exit_code != 0 {
         return Err(WarpError::new(
             WarpErrorKind::HelperVerificationFailed,
@@ -354,7 +380,10 @@ async fn extract_archive<S: SshSession + Sync>(
     if result.exit_code != 0 {
         return Err(WarpError::new(
             WarpErrorKind::HelperVerificationFailed,
-            format!("helper archive extraction failed (exit code {})", result.exit_code),
+            format!(
+                "helper archive extraction failed (exit code {})",
+                result.exit_code
+            ),
         ));
     }
     Ok(())
@@ -396,8 +425,12 @@ async fn find_binary<S: SshSession + Sync>(
             )
         })?;
 
-    RemotePath::new(first.to_owned())
-        .map_err(|error| WarpError::new(WarpErrorKind::HelperVerificationFailed, error.message().to_owned()))
+    RemotePath::new(first.to_owned()).map_err(|error| {
+        WarpError::new(
+            WarpErrorKind::HelperVerificationFailed,
+            error.message().to_owned(),
+        )
+    })
 }
 
 async fn cleanup_temp<S: SshSession + Sync>(
@@ -414,7 +447,13 @@ async fn cleanup_temp<S: SshSession + Sync>(
             );
         }
     }
-    if let Err(error) = run_remote(session, "rm", vec!["-rf".to_owned(), extract_dir.as_str().to_owned()]).await {
+    if let Err(error) = run_remote(
+        session,
+        "rm",
+        vec!["-rf".to_owned(), extract_dir.as_str().to_owned()],
+    )
+    .await
+    {
         warn!(
             target: "xray",
             detail = %sanitize_detail(error.detail()),

@@ -265,10 +265,7 @@ impl DnsServerEntry {
             object.insert("serveStale".to_owned(), Value::Bool(serve_stale));
         }
         if let Some(serve_expired_ttl) = self.serve_expired_ttl {
-            object.insert(
-                "serveExpiredTTL".to_owned(),
-                Value::from(serve_expired_ttl),
-            );
+            object.insert("serveExpiredTTL".to_owned(), Value::from(serve_expired_ttl));
         }
         for (key, value) in &self.extra {
             object.entry(key.clone()).or_insert_with(|| value.clone());
@@ -522,7 +519,10 @@ fn parse_hosts(value: Option<&Value>, warnings: &mut Vec<String>) -> Vec<DnsHost
 }
 
 /// Applies typed settings onto a `dns` JSON object, preserving unknown keys.
-pub fn apply_dns_settings_to_value(target: &mut Value, settings: &DnsSettings) -> ConfigModifyResult<()> {
+pub fn apply_dns_settings_to_value(
+    target: &mut Value,
+    settings: &DnsSettings,
+) -> ConfigModifyResult<()> {
     let object = match target {
         Value::Object(map) => map,
         Value::Null => {
@@ -550,7 +550,11 @@ pub fn apply_dns_settings_to_value(target: &mut Value, settings: &DnsSettings) -
     if settings.servers.is_empty() {
         object.remove("servers");
     } else {
-        let servers: Vec<Value> = settings.servers.iter().map(DnsServerEntry::to_value).collect();
+        let servers: Vec<Value> = settings
+            .servers
+            .iter()
+            .map(DnsServerEntry::to_value)
+            .collect();
         object.insert("servers".to_owned(), Value::Array(servers));
     }
 
@@ -566,7 +570,10 @@ pub fn apply_dns_settings_to_value(target: &mut Value, settings: &DnsSettings) -
         "queryStrategy".to_owned(),
         Value::String(settings.query_strategy.as_str().to_owned()),
     );
-    object.insert("disableCache".to_owned(), Value::Bool(settings.disable_cache));
+    object.insert(
+        "disableCache".to_owned(),
+        Value::Bool(settings.disable_cache),
+    );
     object.insert("serveStale".to_owned(), Value::Bool(settings.serve_stale));
     object.insert(
         "serveExpiredTTL".to_owned(),
@@ -634,10 +641,18 @@ pub fn dns_settings_change_summary(before: &DnsSettings, after: &DnsSettings) ->
         ));
     }
     if before.disable_cache != after.disable_cache {
-        lines.push(bool_change_line("disableCache", before.disable_cache, after.disable_cache));
+        lines.push(bool_change_line(
+            "disableCache",
+            before.disable_cache,
+            after.disable_cache,
+        ));
     }
     if before.serve_stale != after.serve_stale {
-        lines.push(bool_change_line("serveStale", before.serve_stale, after.serve_stale));
+        lines.push(bool_change_line(
+            "serveStale",
+            before.serve_stale,
+            after.serve_stale,
+        ));
     }
     if before.serve_expired_ttl != after.serve_expired_ttl {
         lines.push(format!(
@@ -743,14 +758,23 @@ pub fn validate_dns_settings(settings: &DnsSettings) -> ConfigModifyResult<()> {
             validate_control_chars(domain, &format!("DNS server {position} domain"))?;
         }
         for expected in &server.expected_ips {
-            validate_control_chars(expected, &format!("DNS server {position} expectedIPs entry"))?;
+            validate_control_chars(
+                expected,
+                &format!("DNS server {position} expectedIPs entry"),
+            )?;
         }
         for unexpected in &server.unexpected_ips {
-            validate_control_chars(unexpected, &format!("DNS server {position} unexpectedIPs entry"))?;
+            validate_control_chars(
+                unexpected,
+                &format!("DNS server {position} unexpectedIPs entry"),
+            )?;
         }
         validate_optional_control_chars(&server.tag, &format!("DNS server {position} tag"))?;
         validate_optional_control_chars(&server.id, &format!("DNS server {position} id"))?;
-        validate_optional_ip(&server.client_ip, &format!("DNS server {position} clientIP"))?;
+        validate_optional_ip(
+            &server.client_ip,
+            &format!("DNS server {position} clientIP"),
+        )?;
         if let Some(ttl) = server.serve_expired_ttl
             && ttl < 0
         {
@@ -780,7 +804,10 @@ pub fn validate_dns_settings(settings: &DnsSettings) -> ConfigModifyResult<()> {
         if host.targets.is_empty() {
             return Err(ConfigModifyError::new(
                 ConfigModifyErrorKind::ValidationFailed,
-                format!("DNS host entry {position} ({}) must have at least one target", host.domain),
+                format!(
+                    "DNS host entry {position} ({}) must have at least one target",
+                    host.domain
+                ),
             ));
         }
         for target in &host.targets {
@@ -1041,10 +1068,21 @@ mod tests {
                 "multi.example": ["1.1.1.1", "8.8.8.8"]
             }
         }))));
-        let single = settings.hosts.iter().find(|h| h.domain == "single.example").unwrap();
+        let single = settings
+            .hosts
+            .iter()
+            .find(|h| h.domain == "single.example")
+            .unwrap();
         assert_eq!(single.targets, vec!["1.2.3.4".to_owned()]);
-        let multi = settings.hosts.iter().find(|h| h.domain == "multi.example").unwrap();
-        assert_eq!(multi.targets, vec!["1.1.1.1".to_owned(), "8.8.8.8".to_owned()]);
+        let multi = settings
+            .hosts
+            .iter()
+            .find(|h| h.domain == "multi.example")
+            .unwrap();
+        assert_eq!(
+            multi.targets,
+            vec!["1.1.1.1".to_owned(), "8.8.8.8".to_owned()]
+        );
     }
 
     #[test]
@@ -1076,6 +1114,18 @@ mod tests {
                 .iter()
                 .any(|w| w.contains("Unknown DNS query strategy: UseFuture"))
         );
+    }
+
+    #[test]
+    fn explicit_udp_dns_schemes_survive_both_server_forms() {
+        for scheme in ["udp", "udp+local"] {
+            let addr = format!("{scheme}://127.0.0.1:5353");
+            let raw = json!([addr,{"address":addr,"tag":"dns","future":1}]);
+            let mut settings = DnsSettings::defaults();
+            settings.servers = parse_servers(Some(&raw), &mut Vec::new());
+            validate_dns_settings(&settings).unwrap();
+            assert_eq!(dns_settings_to_new_value(&settings)["servers"], raw);
+        }
     }
 
     #[test]
@@ -1121,7 +1171,10 @@ mod tests {
         apply_dns_settings_to_value(&mut value, &cleared).unwrap();
         assert!(value.get("script").is_none());
         let summary = dns_settings_change_summary(&settings, &cleared);
-        assert_eq!(summary, vec!["script:\n/etc/xray/dns.lua → (none)".to_owned()]);
+        assert_eq!(
+            summary,
+            vec!["script:\n/etc/xray/dns.lua → (none)".to_owned()]
+        );
 
         let mut bad = settings;
         bad.script = Some("a\nb".to_owned());
@@ -1132,13 +1185,11 @@ mod tests {
     /// type — before, the object was rebuilt from typed fields only and lost them on Save.
     #[test]
     fn server_object_keeps_id_and_unknown_keys() {
-        let section = section(
-            json!({"servers": [
-                {"id": "cf", "address": "1.1.1.1", "expectIPs": ["geoip:us"], "futureKey": {"a": 1}},
-                {"address": "8.8.8.8", "clientIp": "1.2.3.4"},
-                {"address": "9.9.9.9", "futureKey": true}
-            ]}),
-        );
+        let section = section(json!({"servers": [
+            {"id": "cf", "address": "1.1.1.1", "expectIPs": ["geoip:us"], "futureKey": {"a": 1}},
+            {"address": "8.8.8.8", "clientIp": "1.2.3.4"},
+            {"address": "9.9.9.9", "futureKey": true}
+        ]}));
         let settings = dns_settings_from_section(Some(&section));
         assert_eq!(settings.servers[0].id.as_deref(), Some("cf"));
         assert_eq!(settings.servers[0].extra.len(), 2);
@@ -1161,7 +1212,11 @@ mod tests {
         blank_id.servers[0].id = Some("bad\nid".to_owned());
         assert!(validate_dns_settings(&blank_id).is_err());
         let mut only_id = DnsSettings::defaults();
-        only_id.servers.push(DnsServerEntry { address: "1.1.1.1".to_owned(), id: Some("a".to_owned()), ..DnsServerEntry::blank() });
+        only_id.servers.push(DnsServerEntry {
+            address: "1.1.1.1".to_owned(),
+            id: Some("a".to_owned()),
+            ..DnsServerEntry::blank()
+        });
         let mut value = json!({});
         apply_dns_settings_to_value(&mut value, &only_id).unwrap();
         assert_eq!(value["servers"], json!([{"id": "a", "address": "1.1.1.1"}]));

@@ -15,8 +15,10 @@
 
 use serde_json::{Map, Number, Value};
 
-use crate::xray::config::modify_error::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
 use crate::xray::config::compatibility::XrayCoreVersion;
+use crate::xray::config::modify_error::{
+    ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult,
+};
 
 /// The values `MuxConfig.Build()` accepts for `xudpProxyUDP443` (empty = `reject`).
 pub const MUX_XUDP_PROXY_UDP443_VALUES: &[&str] = &["reject", "allow", "skip"];
@@ -83,19 +85,38 @@ impl OutboundMux {
         let modern = core.is_none_or(|core| core >= XrayCoreVersion::new(26, 11, 9));
         let default_concurrency = if modern { 128 } else { 8 };
         let minimum_positive_concurrency = if modern { 128 } else { 1 };
-        let connection_reuse_limit = if modern { MUX_CONCURRENCY_EFFECTIVE_MAX } else { 128 };
+        let connection_reuse_limit = if modern {
+            MUX_CONCURRENCY_EFFECTIVE_MAX
+        } else {
+            128
+        };
         let effective_concurrency = parse_i16_text(&self.concurrency).ok().map(|value| {
             let value = i64::from(value.unwrap_or(0));
-            if value < 0 { value }
-            else if value == 0 { default_concurrency }
-            else { value.clamp(minimum_positive_concurrency, connection_reuse_limit) }
+            if value < 0 {
+                value
+            } else if value == 0 {
+                default_concurrency
+            } else {
+                value.clamp(minimum_positive_concurrency, connection_reuse_limit)
+            }
         });
-        let effective_xudp_concurrency = parse_i16_text(&self.xudp_concurrency).ok()
+        let effective_xudp_concurrency = parse_i16_text(&self.xudp_concurrency)
+            .ok()
             .map(|value| i64::from(value.unwrap_or(0)).min(connection_reuse_limit));
         MuxBehavior {
-            default_concurrency, minimum_positive_concurrency, connection_reuse_limit,
-            effective_concurrency: if self.foreign.is_none() { effective_concurrency } else { None },
-            effective_xudp_concurrency: if self.foreign.is_none() { effective_xudp_concurrency } else { None },
+            default_concurrency,
+            minimum_positive_concurrency,
+            connection_reuse_limit,
+            effective_concurrency: if self.foreign.is_none() {
+                effective_concurrency
+            } else {
+                None
+            },
+            effective_xudp_concurrency: if self.foreign.is_none() {
+                effective_xudp_concurrency
+            } else {
+                None
+            },
             version_known: core.is_some(),
         }
     }
@@ -138,7 +159,10 @@ pub fn parse_outbound_mux(outbound: &Value) -> OutboundMux {
         }
     }
     if !problems.is_empty() {
-        draft.foreign = Some(format!("{} — Xray-core does not load it", problems.join("; ")));
+        draft.foreign = Some(format!(
+            "{} — Xray-core does not load it",
+            problems.join("; ")
+        ));
     }
     draft
 }
@@ -161,9 +185,14 @@ fn parse_i16_text(text: &str) -> Result<Option<i16>, ()> {
 /// Checks a draft the way `MuxConfig` decodes and builds it.
 pub fn validate_outbound_mux(mux: &OutboundMux) -> Result<(), String> {
     if let Some(reason) = &mux.foreign {
-        return Err(format!("mux on disk cannot be edited here ({reason}); use Raw JSON"));
+        return Err(format!(
+            "mux on disk cannot be edited here ({reason}); use Raw JSON"
+        ));
     }
-    for (key, text) in [("concurrency", &mux.concurrency), ("xudpConcurrency", &mux.xudp_concurrency)] {
+    for (key, text) in [
+        ("concurrency", &mux.concurrency),
+        ("xudpConcurrency", &mux.xudp_concurrency),
+    ] {
         if parse_i16_text(text).is_err() {
             return Err(format!(
                 "mux.{key} \"{}\" must be a whole number from -32768 to 32767 — Xray-core does not \
@@ -203,13 +232,19 @@ pub(super) fn apply_outbound_mux(
     // `extras` never holds a known key (parse sorts them out), so the draft's fields win.
     let mut written = mux.extras.clone();
     written.insert("enabled".to_owned(), Value::Bool(mux.enabled));
-    for (key, text) in [("concurrency", &mux.concurrency), ("xudpConcurrency", &mux.xudp_concurrency)] {
+    for (key, text) in [
+        ("concurrency", &mux.concurrency),
+        ("xudpConcurrency", &mux.xudp_concurrency),
+    ] {
         if let Ok(Some(value)) = parse_i16_text(text) {
             written.insert(key.to_owned(), Value::Number(Number::from(value)));
         }
     }
     if !mux.xudp_proxy_udp443.is_empty() {
-        written.insert("xudpProxyUDP443".to_owned(), Value::String(mux.xudp_proxy_udp443.clone()));
+        written.insert(
+            "xudpProxyUDP443".to_owned(),
+            Value::String(mux.xudp_proxy_udp443.clone()),
+        );
     }
     object.insert("mux".to_owned(), Value::Object(written));
     Ok(())
@@ -237,9 +272,15 @@ mod tests {
         assert_eq!(mux.concurrency, "-1");
         assert_eq!(mux.xudp_concurrency, "16");
         assert_eq!(mux.xudp_proxy_udp443, "skip");
-        assert_eq!(mux.extras, json!({"future": [1]}).as_object().cloned().unwrap());
+        assert_eq!(
+            mux.extras,
+            json!({"future": [1]}).as_object().cloned().unwrap()
+        );
         assert!(mux.foreign.is_none());
-        assert_eq!(parse_outbound_mux(&json!({"mux": null})), OutboundMux::default());
+        assert_eq!(
+            parse_outbound_mux(&json!({"mux": null})),
+            OutboundMux::default()
+        );
         assert_eq!(parse_outbound_mux(&json!({})), OutboundMux::default());
     }
 
@@ -294,7 +335,10 @@ mod tests {
         mux.enabled = false;
         mux.xudp_concurrency.clear();
         let written = apply(&written, &mux).expect("disable");
-        assert_eq!(written["mux"], json!({"future": true, "enabled": false, "concurrency": -1, "xudpProxyUDP443": "allow"}));
+        assert_eq!(
+            written["mux"],
+            json!({"future": true, "enabled": false, "concurrency": -1, "xudpProxyUDP443": "allow"})
+        );
     }
 
     #[test]
@@ -307,7 +351,13 @@ mod tests {
     #[test]
     fn apply_refuses_what_the_core_refuses() {
         let outbound = json!({"protocol": "vless"});
-        for (concurrency, udp443) in [("8.5", ""), ("40000", ""), ("eight", ""), ("8", "Reject"), ("8", "deny")] {
+        for (concurrency, udp443) in [
+            ("8.5", ""),
+            ("40000", ""),
+            ("eight", ""),
+            ("8", "Reject"),
+            ("8", "deny"),
+        ] {
             let mux = OutboundMux {
                 enabled: true,
                 concurrency: concurrency.to_owned(),
@@ -315,16 +365,26 @@ mod tests {
                 ..OutboundMux::default()
             };
             let error = apply(&outbound, &mux).unwrap_err();
-            assert_eq!(error.kind(), ConfigModifyErrorKind::ValidationFailed, "{concurrency} {udp443}");
+            assert_eq!(
+                error.kind(),
+                ConfigModifyErrorKind::ValidationFailed,
+                "{concurrency} {udp443}"
+            );
         }
         // The value is checked with Mux disabled too, like `MuxConfig.Build()`.
-        let disabled = OutboundMux { xudp_proxy_udp443: "x".to_owned(), ..OutboundMux::default() };
+        let disabled = OutboundMux {
+            xudp_proxy_udp443: "x".to_owned(),
+            ..OutboundMux::default()
+        };
         assert!(apply(&outbound, &disabled).is_err());
     }
 
     #[test]
     fn effective_concurrency_follows_the_core() {
-        let with = |text: &str| OutboundMux { concurrency: text.to_owned(), ..OutboundMux::default() };
+        let with = |text: &str| OutboundMux {
+            concurrency: text.to_owned(),
+            ..OutboundMux::default()
+        };
         assert_eq!(with("").effective_concurrency(), Some(128));
         assert_eq!(with("0").effective_concurrency(), Some(128));
         assert_eq!(with("-1").effective_concurrency(), Some(-1));
@@ -337,20 +397,42 @@ mod tests {
         let old = Some(XrayCoreVersion::new(26, 10, 31));
         let new = Some(XrayCoreVersion::new(26, 11, 9));
         for (text, before, after) in [
-            ("", 8, 128), ("0", 8, 128), ("1", 1, 128), ("127", 127, 128),
-            ("128", 128, 128), ("129", 128, 129), ("1024", 128, 1024),
-            ("32767", 128, 1024), ("-1", -1, -1), ("-32768", -32768, -32768),
+            ("", 8, 128),
+            ("0", 8, 128),
+            ("1", 1, 128),
+            ("127", 127, 128),
+            ("128", 128, 128),
+            ("129", 128, 129),
+            ("1024", 128, 1024),
+            ("32767", 128, 1024),
+            ("-1", -1, -1),
+            ("-32768", -32768, -32768),
         ] {
             let original = serde_json::json!({"mux": {"enabled": true, "concurrency": text.parse::<i16>().unwrap_or(0),
                 "xudpConcurrency": 300, "future": true}});
             let draft = parse_outbound_mux(&original);
             let mut with_text = draft.clone();
             with_text.concurrency = text.to_owned();
-            assert_eq!(with_text.behavior_for_core(old).effective_concurrency, Some(before));
-            assert_eq!(with_text.behavior_for_core(new).effective_concurrency, Some(after));
-            assert_eq!(with_text.behavior_for_core(None).effective_concurrency, Some(after));
-            assert_eq!(with_text.behavior_for_core(old).effective_xudp_concurrency, Some(128));
-            assert_eq!(with_text.behavior_for_core(new).effective_xudp_concurrency, Some(300));
+            assert_eq!(
+                with_text.behavior_for_core(old).effective_concurrency,
+                Some(before)
+            );
+            assert_eq!(
+                with_text.behavior_for_core(new).effective_concurrency,
+                Some(after)
+            );
+            assert_eq!(
+                with_text.behavior_for_core(None).effective_concurrency,
+                Some(after)
+            );
+            assert_eq!(
+                with_text.behavior_for_core(old).effective_xudp_concurrency,
+                Some(128)
+            );
+            assert_eq!(
+                with_text.behavior_for_core(new).effective_xudp_concurrency,
+                Some(300)
+            );
             assert_eq!(apply(&original, &draft).unwrap(), original);
         }
     }

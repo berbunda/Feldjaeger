@@ -149,15 +149,17 @@ pub fn build_backups_page_model(
 /// precision, unlike `format_unix_date` (date-only), since a busy host can create several
 /// backups of the same file on the same day.
 pub fn format_backup_timestamp(unix: u64) -> String {
-    chrono::DateTime::from_timestamp(unix as i64, 0)
-        .map(|dt| dt.format("%Y-%m-%d %H:%M:%S UTC").to_string())
+    crate::timestamps::utc_from_unix(unix)
+        .map(|dt| format!("{} UTC", crate::timestamps::date_time(dt)))
         .unwrap_or_else(|| unix.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::xray::{ConfigSource, EditableXrayConfig, InitSystemKind, XrayConfigParser, XrayInstallation};
+    use crate::xray::{
+        ConfigSource, EditableXrayConfig, InitSystemKind, XrayConfigParser, XrayInstallation,
+    };
 
     fn succeeded(config_source: ConfigSource) -> DiscoveryState {
         DiscoveryState::Succeeded(XrayInstallation {

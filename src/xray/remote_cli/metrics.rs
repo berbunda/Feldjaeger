@@ -96,7 +96,11 @@ async fn run_wget<S: SshSession + Sync>(session: &S, url: &str) -> ToolOutcome {
     run_tool(session, "wget", args).await
 }
 
-async fn run_tool<S: SshSession + Sync>(session: &S, program: &str, args: Vec<String>) -> ToolOutcome {
+async fn run_tool<S: SshSession + Sync>(
+    session: &S,
+    program: &str,
+    args: Vec<String>,
+) -> ToolOutcome {
     let command = match RemoteCommand::new(program, args) {
         Ok(command) => command,
         Err(error) => {
@@ -444,7 +448,10 @@ mod tests {
         }
 
         async fn exec(&self, command: &RemoteCommand) -> SshResult<ExecResult> {
-            self.calls.lock().unwrap().push(command.program().to_owned());
+            self.calls
+                .lock()
+                .unwrap()
+                .push(command.program().to_owned());
             let mut responses = self.responses.lock().unwrap();
             let (expected_program, result) = responses
                 .pop_front()
@@ -511,7 +518,10 @@ mod tests {
 
     #[tokio::test]
     async fn neither_tool_available_is_a_clear_error() {
-        let session = session(vec![("curl", not_found_result()), ("wget", not_found_result())]);
+        let session = session(vec![
+            ("curl", not_found_result()),
+            ("wget", not_found_result()),
+        ]);
         let error = run_metrics_scrape(&session, "127.0.0.1:11111", "/debug/vars")
             .await
             .unwrap_err();
@@ -552,7 +562,10 @@ mod tests {
     #[test]
     fn empty_body_yields_default_snapshot() {
         assert_eq!(parse_debug_vars_stdout("").unwrap(), DebugVars::default());
-        assert_eq!(parse_debug_vars_stdout("   ").unwrap(), DebugVars::default());
+        assert_eq!(
+            parse_debug_vars_stdout("   ").unwrap(),
+            DebugVars::default()
+        );
     }
 
     #[test]

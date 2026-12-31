@@ -100,7 +100,11 @@ pub(super) fn join_path(dir: &str, file_name: &str) -> WarpResult<RemotePath> {
 /// Rewrites an error's kind to `permission_kind` when its (already sanitized)
 /// detail looks like a permission failure; otherwise returns it unchanged.
 pub(super) fn as_permission_error(error: WarpError, permission_kind: WarpErrorKind) -> WarpError {
-    if error.detail().to_ascii_lowercase().contains("permission denied") {
+    if error
+        .detail()
+        .to_ascii_lowercase()
+        .contains("permission denied")
+    {
         WarpError::new(permission_kind, error.detail().to_owned())
     } else {
         error

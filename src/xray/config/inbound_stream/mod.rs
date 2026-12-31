@@ -7,7 +7,9 @@
 
 use serde_json::{Map, Value};
 
-use crate::xray::config::modify_error::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
+use crate::xray::config::modify_error::{
+    ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult,
+};
 use crate::xray::config::stream::{FinalMaskChain, StreamDirection, mkcp_legacy_layers_from_kcp};
 
 mod xhttp;
@@ -15,28 +17,29 @@ mod xhttp;
 // FinalMask, quicParams and sockopt live in the direction-aware `stream` module (Roadmap §2.6
 // stage 0.4); re-exported here so the inbound API is unchanged.
 pub use crate::xray::config::stream::{
-    ADDRESS_PORT_STRATEGIES, ClientFinalMask, DOMAIN_STRATEGIES, FinalMaskLayerDraft, FragmentMaskSettings,
-    HappyEyeballsDraft, NoiseMaskItem, NoiseMaskSettings, PacketValue, PortListValue,
-    QuicParamsDraft, RangeValue, RealmSettings, SalamanderSettings, SockoptDraft, SudokuSettings,
-    TCP_CONGESTION_PRESETS, TCP_FINALMASK_TYPES, TPROXY_MODES, TcpFastOpenDraft,
-    UDP_FINALMASK_TYPES, UdpHopSettings, XdnsSettings, XicmpSettings,
-    finalmask_layers_to_value, fragment_mask_settings_to_value, client_finalmask, hy2_share_obfs,
-    ServerFinalMaskImport, server_finalmask_from_client,
-    noise_mask_settings_to_value, parse_finalmask_layers, parse_fragment_mask_settings,
-    parse_noise_mask_settings, parse_quic_params, parse_range_values, parse_realm_settings,
-    parse_salamander_settings, parse_sockopt, parse_sudoku_settings, parse_udphop_settings,
+    ADDRESS_PORT_STRATEGIES, ClientFinalMask, DOMAIN_STRATEGIES, FinalMaskLayerDraft,
+    FragmentMaskSettings, HappyEyeballsDraft, NoiseMaskItem, NoiseMaskSettings, PacketValue,
+    PortListValue, QuicParamsDraft, RangeValue, RealmSettings, SalamanderSettings,
+    ServerFinalMaskImport, SockoptDraft, SudokuSettings, TCP_CONGESTION_PRESETS,
+    TCP_FINALMASK_TYPES, TPROXY_MODES, TcpFastOpenDraft, TsudokuSettings, UDP_FINALMASK_TYPES,
+    UdpHopSettings, XdnsSettings, XicmpSettings, client_finalmask, finalmask_layers_to_value,
+    fragment_mask_settings_to_value, hy2_share_obfs, noise_mask_settings_to_value,
+    parse_finalmask_layers, parse_fragment_mask_settings, parse_noise_mask_settings,
+    parse_quic_params, parse_range_values, parse_realm_settings, parse_salamander_settings,
+    parse_sockopt, parse_sudoku_settings, parse_tsudoku_settings, parse_udphop_settings,
     parse_xdns_settings, parse_xicmp_settings, quic_params_to_value, range_values_from_lines,
     range_values_to_lines, realm_settings_to_value, salamander_settings_to_value,
-    sockopt_to_value, sudoku_settings_to_value, udphop_settings_to_value,
-    validate_finalmask_layers, validate_quic_params, validate_sockopt, xdns_settings_to_value,
-    xicmp_settings_to_value,
+    server_finalmask_from_client, sockopt_to_value, sudoku_settings_to_value,
+    tsudoku_settings_to_value, udphop_settings_to_value, validate_finalmask_layers,
+    validate_quic_params, validate_sockopt, xdns_settings_to_value, xicmp_settings_to_value,
 };
+pub(crate) use xhttp::validate_post_size;
 pub use xhttp::{
     XHTTP_DEFAULT_PADDING_FROM, XHTTP_DEFAULT_PADDING_TO, XHTTP_DEFAULT_SC_MAX_BUFFERED_POSTS,
     XHTTP_DEFAULT_SC_MAX_EACH_POST, XHTTP_DEFAULT_SC_MIN_POSTS_INTERVAL_MS,
     XHTTP_DEFAULT_SC_STREAM_UP_FROM, XHTTP_DEFAULT_SC_STREAM_UP_TO,
-    XHTTP_DEFAULT_SERVER_MAX_HEADER_BYTES, XHTTP_DOWNLOAD_SECURITIES, XHTTP_MODES,
-    XHTTP_MODE_DEFAULT, XHTTP_PADDING_METHODS, XHTTP_PATH_DEFAULT, XHTTP_PLACEMENTS,
+    XHTTP_DEFAULT_SERVER_MAX_HEADER_BYTES, XHTTP_DOWNLOAD_SECURITIES, XHTTP_MODE_DEFAULT,
+    XHTTP_MODES, XHTTP_PADDING_METHODS, XHTTP_PATH_DEFAULT, XHTTP_PLACEMENTS,
     XHTTP_SESSION_ID_TABLES, XHTTP_UPLINK_METHODS, XhttpCoreSettings, XhttpDownloadDraft,
     XhttpRange, XhttpStreamSettings, XmuxDraft, parse_xhttp, validate_xhttp_settings,
     xhttp_extra_json, xhttp_extra_object, xhttp_to_object,
@@ -259,20 +262,25 @@ impl Default for KcpStreamSettings {
 impl KcpStreamSettings {
     /// True when [`Self::extras`] still holds keys the core ignores ([`KCP_IGNORED_FIELDS`]).
     pub fn has_ignored_fields(&self) -> bool {
-        KCP_IGNORED_FIELDS.iter().any(|key| self.extras.contains_key(*key))
+        KCP_IGNORED_FIELDS
+            .iter()
+            .any(|key| self.extras.contains_key(*key))
     }
 
     /// Drops the [`KCP_IGNORED_FIELDS`] from [`Self::extras`] (the explicit "remove" action);
     /// returns true when anything was removed. Legacy `header`/`seed` are kept for migration.
     pub fn remove_ignored_fields(&mut self) -> bool {
         let before = self.extras.len();
-        self.extras.retain(|key, _| !KCP_IGNORED_FIELDS.contains(&key.as_str()));
+        self.extras
+            .retain(|key, _| !KCP_IGNORED_FIELDS.contains(&key.as_str()));
         self.extras.len() != before
     }
 
     /// True when [`Self::extras`] holds the legacy [`KCP_LEGACY_OBFUSCATION_FIELDS`].
     pub fn has_legacy_obfuscation(&self) -> bool {
-        KCP_LEGACY_OBFUSCATION_FIELDS.iter().any(|key| self.extras.contains_key(*key))
+        KCP_LEGACY_OBFUSCATION_FIELDS
+            .iter()
+            .any(|key| self.extras.contains_key(*key))
     }
 }
 
@@ -288,15 +296,19 @@ impl InboundStreamDraft {
     /// not read.
     pub fn migrate_kcp_legacy_obfuscation(&mut self) -> Result<usize, String> {
         if self.method != Some(StreamMethod::Mkcp) {
-            return Err("the mKCP header/seed migration applies to the mKCP transport only".to_owned());
+            return Err(
+                "the mKCP header/seed migration applies to the mKCP transport only".to_owned(),
+            );
         }
         if !self.kcp.has_legacy_obfuscation() {
             return Err("kcpSettings has no header or seed to migrate".to_owned());
         }
         if self.finalmask_foreign {
-            return Err("streamSettings.finalmask is not a JSON object; fix or remove it on the Raw \
+            return Err(
+                "streamSettings.finalmask is not a JSON object; fix or remove it on the Raw \
                         JSON tab first"
-                .to_owned());
+                    .to_owned(),
+            );
         }
         if !self.finalmask_udp.is_empty() {
             return Err(format!(
@@ -305,7 +317,10 @@ impl InboundStreamDraft {
                 self.finalmask_udp.len()
             ));
         }
-        let layers = mkcp_legacy_layers_from_kcp(self.kcp.extras.get("header"), self.kcp.extras.get("seed"))?;
+        let layers = mkcp_legacy_layers_from_kcp(
+            self.kcp.extras.get("header"),
+            self.kcp.extras.get("seed"),
+        )?;
         let added = layers.len();
         for key in KCP_LEGACY_OBFUSCATION_FIELDS {
             self.kcp.extras.remove(*key);
@@ -387,8 +402,10 @@ pub struct InboundStreamDraft {
 impl Default for InboundStreamDraft {
     fn default() -> Self {
         Self {
-            xdrive: Default::default(), write_xdrive: false,
-            xdrive_security: Default::default(), write_xdrive_security: false,
+            xdrive: Default::default(),
+            write_xdrive: false,
+            xdrive_security: Default::default(),
+            write_xdrive_security: false,
             method: Some(StreamMethod::Tcp),
             other_method: None,
             method_key: StreamMethodKey::Network,
@@ -450,7 +467,11 @@ pub fn parse_inbound_stream(inbound: &Value) -> InboundStreamDraft {
         return InboundStreamDraft::default();
     };
 
-    let (wire, method_key) = if let Some(m) = stream.get("method").filter(|v| !v.is_null()).and_then(Value::as_str) {
+    let (wire, method_key) = if let Some(m) = stream
+        .get("method")
+        .filter(|v| !v.is_null())
+        .and_then(Value::as_str)
+    {
         (m.to_owned(), StreamMethodKey::Method)
     } else if let Some(n) = stream.get("network").and_then(Value::as_str) {
         (n.to_owned(), StreamMethodKey::Network)
@@ -461,11 +482,7 @@ pub fn parse_inbound_stream(inbound: &Value) -> InboundStreamDraft {
     };
 
     let method = StreamMethod::from_wire(&wire);
-    let other_method = if method.is_none() {
-        Some(wire)
-    } else {
-        None
-    };
+    let other_method = if method.is_none() { Some(wire) } else { None };
 
     let mut extras = Map::new();
     let reserved = [
@@ -550,21 +567,19 @@ pub fn parse_inbound_stream(inbound: &Value) -> InboundStreamDraft {
         .get("finalmask")
         .and_then(|f| f.get("tcp"))
         .and_then(Value::as_array)
+        && let Some(layers) = parse_finalmask_layers(tcp)
     {
-        if let Some(layers) = parse_finalmask_layers(tcp) {
-            draft.finalmask_tcp = layers;
-            draft.write_finalmask_tcp = true;
-        }
+        draft.finalmask_tcp = layers;
+        draft.write_finalmask_tcp = true;
     }
     if let Some(udp) = stream
         .get("finalmask")
         .and_then(|f| f.get("udp"))
         .and_then(Value::as_array)
+        && let Some(layers) = parse_finalmask_layers(udp)
     {
-        if let Some(layers) = parse_finalmask_layers(udp) {
-            draft.finalmask_udp = layers;
-            draft.write_finalmask_udp = true;
-        }
+        draft.finalmask_udp = layers;
+        draft.write_finalmask_udp = true;
     }
     if let Some(sockopt) = stream.get("sockopt").and_then(Value::as_object) {
         draft.sockopt = parse_sockopt(sockopt);
@@ -728,11 +743,17 @@ pub fn validate_kcp_settings(kcp: &KcpStreamSettings) -> ConfigModifyResult<()> 
             "kcpSettings.cwndMultiplier must be at least {KCP_CWND_MULTIPLIER_MIN} (got {cwnd})"
         ));
     }
-    let window = kcp.max_sending_window.unwrap_or(KCP_DEFAULT_MAX_SENDING_WINDOW);
+    let window = kcp
+        .max_sending_window
+        .unwrap_or(KCP_DEFAULT_MAX_SENDING_WINDOW);
     if window / kcp.mtu == 0 {
         return invalid(format!(
             "kcpSettings.maxSendingWindow ({window}{}) must be at least mtu ({})",
-            if kcp.max_sending_window.is_none() { ", the default" } else { "" },
+            if kcp.max_sending_window.is_none() {
+                ", the default"
+            } else {
+                ""
+            },
             kcp.mtu
         ));
     }
@@ -746,8 +767,14 @@ pub(crate) fn kcp_settings_to_object(kcp: &KcpStreamSettings) -> Map<String, Val
     let mut object = Map::new();
     object.insert("mtu".to_owned(), Value::Number(kcp.mtu.into()));
     object.insert("tti".to_owned(), Value::Number(kcp.tti.into()));
-    object.insert("uplinkCapacity".to_owned(), Value::Number(kcp.uplink_capacity.into()));
-    object.insert("downlinkCapacity".to_owned(), Value::Number(kcp.downlink_capacity.into()));
+    object.insert(
+        "uplinkCapacity".to_owned(),
+        Value::Number(kcp.uplink_capacity.into()),
+    );
+    object.insert(
+        "downlinkCapacity".to_owned(),
+        Value::Number(kcp.downlink_capacity.into()),
+    );
     if let Some(cwnd) = kcp.cwnd_multiplier {
         object.insert("cwndMultiplier".to_owned(), Value::Number(cwnd.into()));
     }
@@ -835,13 +862,16 @@ pub fn apply_inbound_stream(
     draft: &InboundStreamDraft,
 ) -> ConfigModifyResult<()> {
     if draft.write_xdrive {
-        super::stream::xdrive::validate_xdrive_settings(&draft.xdrive)
-            .map_err(|message| ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed, message))?;
+        super::stream::xdrive::validate_xdrive_settings(&draft.xdrive).map_err(|message| {
+            ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed, message)
+        })?;
     }
     if draft.write_xdrive_security {
         super::outbound_stream::validate_outbound_security(&draft.xdrive_security)?;
     }
-    if draft.method == Some(StreamMethod::Xdrive) { return apply_xdrive_stream(inbound,draft); }
+    if draft.method == Some(StreamMethod::Xdrive) {
+        return apply_xdrive_stream(inbound, draft);
+    }
     if draft.other_method.is_some() && draft.method.is_none() {
         // Read-only exotic method: do not rewrite streamSettings method/network.
         return Ok(());
@@ -861,7 +891,8 @@ pub fn apply_inbound_stream(
         )
     })?;
 
-    if !root.contains_key("streamSettings") || root.get("streamSettings").is_some_and(Value::is_null)
+    if !root.contains_key("streamSettings")
+        || root.get("streamSettings").is_some_and(Value::is_null)
     {
         root.insert("streamSettings".to_owned(), Value::Object(Map::new()));
     }
@@ -920,7 +951,7 @@ pub fn apply_inbound_stream(
     }
 
     match method {
-        StreamMethod::Xdrive => {},
+        StreamMethod::Xdrive => {}
         StreamMethod::Tcp => {
             let key = draft.tcp.nested_key.as_str();
             let mut object = Map::new();
@@ -979,7 +1010,10 @@ pub fn apply_inbound_stream(
         }
         StreamMethod::Mkcp => {
             validate_kcp_settings(&draft.kcp)?;
-            stream.insert("kcpSettings".to_owned(), Value::Object(kcp_settings_to_object(&draft.kcp)));
+            stream.insert(
+                "kcpSettings".to_owned(),
+                Value::Object(kcp_settings_to_object(&draft.kcp)),
+            );
         }
         StreamMethod::Hysteria => {
             let mut object = Map::new();
@@ -1011,7 +1045,9 @@ pub fn apply_inbound_stream(
     if let Some(value) = tls {
         stream.insert("tlsSettings".to_owned(), value);
     }
-    if draft.write_xdrive && let Some(value) = super::stream::xdrive::xdrive_settings_to_value(&draft.xdrive) {
+    if draft.write_xdrive
+        && let Some(value) = super::stream::xdrive::xdrive_settings_to_value(&draft.xdrive)
+    {
         stream.insert("xdriveSettings".to_owned(), value);
     }
     if method == StreamMethod::Xdrive && draft.write_xdrive_security {
@@ -1056,35 +1092,87 @@ fn reject_foreign_finalmask_write(
     }
 }
 
-fn apply_xdrive_stream(inbound:&mut Value,draft:&InboundStreamDraft)->ConfigModifyResult<()> {
-    let original=parse_inbound_stream(inbound);
-    let was_xdrive=crate::xray::xdrive_is_active(inbound);
-    let mut edits=draft.clone();
+fn apply_xdrive_stream(inbound: &mut Value, draft: &InboundStreamDraft) -> ConfigModifyResult<()> {
+    let original = parse_inbound_stream(inbound);
+    let was_xdrive = crate::xray::xdrive_is_active(inbound);
+    let mut edits = draft.clone();
     // Read flags on older Stream drafts also mean ownership. For storage, write only actual
     // changes so unrelated edits preserve raw QUIC/sockopt/layer shapes and method aliases.
-    edits.write_quic_params &= edits.quic_params!=original.quic_params;
-    edits.write_finalmask_tcp &= edits.finalmask_tcp!=original.finalmask_tcp;
-    edits.write_finalmask_udp &= edits.finalmask_udp!=original.finalmask_udp;
-    edits.write_sockopt &= edits.sockopt!=original.sockopt;
-    for (write,layers,chain) in [(edits.write_finalmask_tcp,&edits.finalmask_tcp,FinalMaskChain::Tcp),
-        (edits.write_finalmask_udp,&edits.finalmask_udp,FinalMaskChain::Udp)] {
-        if write{validate_finalmask_layers(layers,chain,StreamDirection::Outbound)?;}
+    edits.write_quic_params &= edits.quic_params != original.quic_params;
+    edits.write_finalmask_tcp &= edits.finalmask_tcp != original.finalmask_tcp;
+    edits.write_finalmask_udp &= edits.finalmask_udp != original.finalmask_udp;
+    edits.write_sockopt &= edits.sockopt != original.sockopt;
+    for (write, layers, chain) in [
+        (
+            edits.write_finalmask_tcp,
+            &edits.finalmask_tcp,
+            FinalMaskChain::Tcp,
+        ),
+        (
+            edits.write_finalmask_udp,
+            &edits.finalmask_udp,
+            FinalMaskChain::Udp,
+        ),
+    ] {
+        if write {
+            validate_finalmask_layers(layers, chain, StreamDirection::Outbound)?;
+        }
     }
-    if edits.write_quic_params{validate_quic_params(&edits.quic_params).map_err(|message|ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed,message))?;}
-    if edits.write_sockopt{validate_sockopt(&edits.sockopt)?;}
-    let mut candidate=inbound.clone();
-    let root=candidate.as_object_mut().ok_or_else(||ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed,"inbound must be an object".to_owned()))?;
-    let value=root.entry("streamSettings").or_insert_with(||Value::Object(Map::new()));
-    if value.is_null(){*value=Value::Object(Map::new());}
-    let stream=value.as_object_mut().ok_or_else(||ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed,"streamSettings must be an object".to_owned()))?;
-    reject_foreign_finalmask_write(stream,edits.writes_finalmask())?;
-    if !was_xdrive{stream.insert(match draft.method_key{StreamMethodKey::Method=>"method",StreamMethodKey::Network=>"network"}.to_owned(),Value::String("xdrive".to_owned()));}
-    if edits.write_xdrive && let Some(value)=crate::xray::xdrive_settings_to_value(&edits.xdrive){stream.insert("xdriveSettings".to_owned(),value);}
-    if edits.write_xdrive_security{super::outbound_stream::apply_storage_client_security(stream,&edits.xdrive_security)?;}
-    write_finalmask_draft(stream,&edits,true);
-    if edits.write_sockopt{stream.insert("sockopt".to_owned(),sockopt_to_value(&edits.sockopt));}
-    super::stream::validate_stream_quic_params(&Value::Object(stream.clone())).map_err(|message|ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed,message))?;
-    *inbound=candidate;Ok(())
+    if edits.write_quic_params {
+        validate_quic_params(&edits.quic_params).map_err(|message| {
+            ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed, message)
+        })?;
+    }
+    if edits.write_sockopt {
+        validate_sockopt(&edits.sockopt)?;
+    }
+    let mut candidate = inbound.clone();
+    let root = candidate.as_object_mut().ok_or_else(|| {
+        ConfigModifyError::new(
+            ConfigModifyErrorKind::ValidationFailed,
+            "inbound must be an object".to_owned(),
+        )
+    })?;
+    let value = root
+        .entry("streamSettings")
+        .or_insert_with(|| Value::Object(Map::new()));
+    if value.is_null() {
+        *value = Value::Object(Map::new());
+    }
+    let stream = value.as_object_mut().ok_or_else(|| {
+        ConfigModifyError::new(
+            ConfigModifyErrorKind::ValidationFailed,
+            "streamSettings must be an object".to_owned(),
+        )
+    })?;
+    reject_foreign_finalmask_write(stream, edits.writes_finalmask())?;
+    if !was_xdrive {
+        stream.insert(
+            match draft.method_key {
+                StreamMethodKey::Method => "method",
+                StreamMethodKey::Network => "network",
+            }
+            .to_owned(),
+            Value::String("xdrive".to_owned()),
+        );
+    }
+    if edits.write_xdrive
+        && let Some(value) = crate::xray::xdrive_settings_to_value(&edits.xdrive)
+    {
+        stream.insert("xdriveSettings".to_owned(), value);
+    }
+    if edits.write_xdrive_security {
+        super::outbound_stream::apply_storage_client_security(stream, &edits.xdrive_security)?;
+    }
+    write_finalmask_draft(stream, &edits, true);
+    if edits.write_sockopt {
+        stream.insert("sockopt".to_owned(), sockopt_to_value(&edits.sockopt));
+    }
+    super::stream::validate_stream_quic_params(&Value::Object(stream.clone())).map_err(
+        |message| ConfigModifyError::new(ConfigModifyErrorKind::ValidationFailed, message),
+    )?;
+    *inbound = candidate;
+    Ok(())
 }
 
 /// Validates the `finalmask` parts the draft writes; `with_quic_params` is false where the
@@ -1094,10 +1182,18 @@ fn validate_finalmask_draft(
     with_quic_params: bool,
 ) -> ConfigModifyResult<()> {
     if draft.write_finalmask_tcp {
-        validate_finalmask_layers(&draft.finalmask_tcp, FinalMaskChain::Tcp, StreamDirection::Inbound)?;
+        validate_finalmask_layers(
+            &draft.finalmask_tcp,
+            FinalMaskChain::Tcp,
+            StreamDirection::Inbound,
+        )?;
     }
     if draft.write_finalmask_udp {
-        validate_finalmask_layers(&draft.finalmask_udp, FinalMaskChain::Udp, StreamDirection::Inbound)?;
+        validate_finalmask_layers(
+            &draft.finalmask_udp,
+            FinalMaskChain::Udp,
+            StreamDirection::Inbound,
+        )?;
     }
     if with_quic_params && draft.write_quic_params {
         validate_quic_params(&draft.quic_params).map_err(|message| {
@@ -1128,13 +1224,22 @@ fn write_finalmask_draft(
         _ => Map::new(),
     };
     if write_quic_params {
-        finalmask.insert("quicParams".to_owned(), quic_params_to_value(&draft.quic_params));
+        finalmask.insert(
+            "quicParams".to_owned(),
+            quic_params_to_value(&draft.quic_params),
+        );
     }
     if draft.write_finalmask_tcp {
-        finalmask.insert("tcp".to_owned(), finalmask_layers_to_value(&draft.finalmask_tcp));
+        finalmask.insert(
+            "tcp".to_owned(),
+            finalmask_layers_to_value(&draft.finalmask_tcp),
+        );
     }
     if draft.write_finalmask_udp {
-        finalmask.insert("udp".to_owned(), finalmask_layers_to_value(&draft.finalmask_udp));
+        finalmask.insert(
+            "udp".to_owned(),
+            finalmask_layers_to_value(&draft.finalmask_udp),
+        );
     }
     stream.insert("finalmask".to_owned(), Value::Object(finalmask));
 }
@@ -1172,7 +1277,8 @@ pub fn apply_tunnel_stream(
             "inbound must be a JSON object".to_owned(),
         )
     })?;
-    if !root.contains_key("streamSettings") || root.get("streamSettings").is_some_and(Value::is_null)
+    if !root.contains_key("streamSettings")
+        || root.get("streamSettings").is_some_and(Value::is_null)
     {
         root.insert("streamSettings".to_owned(), Value::Object(Map::new()));
     }
@@ -1264,7 +1370,14 @@ mod tests {
         assert_eq!(draft.ws.ed, Some(2560));
         assert_eq!(draft.ws.host, "example.com");
         assert!(draft.ws.accept_proxy_protocol);
-        assert_eq!(draft.ws.extras.get("headers").and_then(|v| v.get("User-Agent")), Some(&json!("x")));
+        assert_eq!(
+            draft
+                .ws
+                .extras
+                .get("headers")
+                .and_then(|v| v.get("User-Agent")),
+            Some(&json!("x"))
+        );
 
         draft.ws.path = "/v".to_owned();
         draft.ws.ed = Some(2048);
@@ -1362,12 +1475,23 @@ mod tests {
         assert_eq!(stream["kcpSettings"]["mtu"], KCP_DEFAULT_MTU);
         assert_eq!(stream["kcpSettings"]["tti"], KCP_DEFAULT_TTI);
         assert_eq!(stream["kcpSettings"]["uplinkCapacity"], KCP_DEFAULT_UPLINK);
-        assert_eq!(stream["kcpSettings"]["downlinkCapacity"], KCP_DEFAULT_DOWNLINK);
+        assert_eq!(
+            stream["kcpSettings"]["downlinkCapacity"],
+            KCP_DEFAULT_DOWNLINK
+        );
         // Keys Xray-core ignores are never written for a fresh mKCP transport, and the optional
         // core fields stay absent (the core applies its own defaults).
-        let kcp = stream["kcpSettings"].as_object().expect("kcpSettings object");
-        for key in KCP_IGNORED_FIELDS.iter().chain(&["cwndMultiplier", "maxSendingWindow"]) {
-            assert!(!kcp.contains_key(*key), "{key} must not be written by default");
+        let kcp = stream["kcpSettings"]
+            .as_object()
+            .expect("kcpSettings object");
+        for key in KCP_IGNORED_FIELDS
+            .iter()
+            .chain(&["cwndMultiplier", "maxSendingWindow"])
+        {
+            assert!(
+                !kcp.contains_key(*key),
+                "{key} must not be written by default"
+            );
         }
     }
 
@@ -1453,11 +1577,17 @@ mod tests {
         let draft = parse_inbound_stream(&inbound);
         assert_eq!(draft.kcp.cwnd_multiplier, Some(2));
         assert_eq!(draft.kcp.max_sending_window, None);
-        assert_eq!(draft.kcp.extras.get("maxSendingWindow"), Some(&json!("big")));
+        assert_eq!(
+            draft.kcp.extras.get("maxSendingWindow"),
+            Some(&json!("big"))
+        );
         apply_inbound_stream(&mut inbound, &draft).unwrap();
         let kcp = &inbound["streamSettings"]["kcpSettings"];
         assert_eq!(kcp["cwndMultiplier"], 2);
-        assert_eq!(kcp["maxSendingWindow"], "big", "an unrepresentable value is not dropped");
+        assert_eq!(
+            kcp["maxSendingWindow"], "big",
+            "an unrepresentable value is not dropped"
+        );
     }
 
     #[test]
@@ -1477,9 +1607,14 @@ mod tests {
         let mut draft = parse_inbound_stream(&inbound);
         assert!(draft.kcp.remove_ignored_fields());
         assert!(!draft.kcp.has_ignored_fields());
-        assert!(!draft.kcp.remove_ignored_fields(), "second call removes nothing");
+        assert!(
+            !draft.kcp.remove_ignored_fields(),
+            "second call removes nothing"
+        );
         apply_inbound_stream(&mut inbound, &draft).unwrap();
-        let kcp = inbound["streamSettings"]["kcpSettings"].as_object().expect("object");
+        let kcp = inbound["streamSettings"]["kcpSettings"]
+            .as_object()
+            .expect("object");
         for key in KCP_IGNORED_FIELDS {
             assert!(!kcp.contains_key(*key), "{key}");
         }
@@ -1534,16 +1669,22 @@ mod tests {
         not_kcp.method = Some(StreamMethod::Tcp);
         refused(not_kcp, "mKCP transport only");
         refused(
-            parse_inbound_stream(&json!({"streamSettings": {"network": "mkcp", "kcpSettings": {}}})),
+            parse_inbound_stream(
+                &json!({"streamSettings": {"network": "mkcp", "kcpSettings": {}}}),
+            ),
             "no header or seed",
         );
         refused(
-            parse_inbound_stream(&json!({"streamSettings": {"network": "mkcp", "kcpSettings": {"seed": ""}}})),
+            parse_inbound_stream(
+                &json!({"streamSettings": {"network": "mkcp", "kcpSettings": {"seed": ""}}}),
+            ),
             "empty string",
         );
         refused(
-            parse_inbound_stream(&json!({"streamSettings": {"network": "mkcp", "kcpSettings": {"seed": "s"},
-                                         "finalmask": "opaque"}})),
+            parse_inbound_stream(
+                &json!({"streamSettings": {"network": "mkcp", "kcpSettings": {"seed": "s"},
+                                         "finalmask": "opaque"}}),
+            ),
             "not a JSON object",
         );
     }
@@ -1623,14 +1764,19 @@ mod tests {
         let draft = parse_inbound_stream(&inbound);
         assert!(draft.write_quic_params);
         apply_inbound_stream(&mut inbound, &draft).unwrap();
-        assert_eq!(inbound["streamSettings"]["finalmask"]["quicParams"], quic_params);
+        assert_eq!(
+            inbound["streamSettings"]["finalmask"]["quicParams"],
+            quic_params
+        );
 
         // …and an edit the core's Build() refuses is refused before anything is written.
         let mut broken = draft.clone();
         broken.quic_params.brutal_up.clear();
         let error = apply_inbound_stream(&mut inbound.clone(), &broken).unwrap_err();
         assert!(
-            error.to_string().contains("streamSettings.finalmask.quicParams.congestion force-brutal requires brutalUp"),
+            error.to_string().contains(
+                "streamSettings.finalmask.quicParams.congestion force-brutal requires brutalUp"
+            ),
             "{error}"
         );
         // A number where the core wants a Bandwidth string is kept, not converted — and refused.
@@ -1639,7 +1785,12 @@ mod tests {
         });
         let draft = parse_inbound_stream(&numeric);
         let error = apply_inbound_stream(&mut numeric, &draft).unwrap_err();
-        assert!(error.to_string().contains("quicParams.brutalUp must be a string"), "{error}");
+        assert!(
+            error
+                .to_string()
+                .contains("quicParams.brutalUp must be a string"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -1703,7 +1854,10 @@ mod tests {
             let draft = parse_inbound_stream(&inbound);
             assert_eq!(draft.finalmask_foreign, foreign, "{finalmask}");
             if foreign {
-                assert!(!draft.writes_finalmask(), "{finalmask}: parse must not claim it");
+                assert!(
+                    !draft.writes_finalmask(),
+                    "{finalmask}: parse must not claim it"
+                );
             }
         }
         assert!(!parse_inbound_stream(&json!({"streamSettings": {}})).finalmask_foreign);
@@ -1739,9 +1893,16 @@ mod tests {
                 _ => (draft.finalmask_udp, draft.write_finalmask_udp) = (layer, true),
             }
             let err = apply_inbound_stream(&mut inbound, &draft).unwrap_err();
-            assert_eq!(err.kind(), ConfigModifyErrorKind::ValidationFailed, "{edit}");
+            assert_eq!(
+                err.kind(),
+                ConfigModifyErrorKind::ValidationFailed,
+                "{edit}"
+            );
             let message = err.to_string();
-            assert!(message.contains("a string") && !message.contains("not-an-object"), "{message}");
+            assert!(
+                message.contains("a string") && !message.contains("not-an-object"),
+                "{message}"
+            );
             assert!(!message.contains("_preserved"));
             assert_eq!(inbound, original, "{edit}: nothing may change on rejection");
         }
@@ -1913,12 +2074,18 @@ mod tests {
         let stream = &inbound["streamSettings"];
         assert_eq!(stream["finalmask"]["tcp"][0]["type"], "sudoku");
         assert_eq!(stream["finalmask"]["udp"][0]["type"], "salamander");
-        assert_eq!(stream["finalmask"]["quicParams"], json!({"brutalUp": 1000000}));
+        assert_eq!(
+            stream["finalmask"]["quicParams"],
+            json!({"brutalUp": 1000000})
+        );
         assert_eq!(stream["finalmask"]["other"], "keep");
         assert_eq!(stream["network"], "tcp");
         assert_eq!(stream["security"], "none");
         assert_eq!(stream["futureField"], "keep");
-        assert!(stream.get("sockopt").is_none(), "an untouched sockopt is not created");
+        assert!(
+            stream.get("sockopt").is_none(),
+            "an untouched sockopt is not created"
+        );
     }
 
     #[test]
@@ -1942,7 +2109,10 @@ mod tests {
             draft.write_finalmask_tcp = true;
             draft.sockopt.tproxy = "tproxy".to_owned();
             draft.write_sockopt = true;
-            assert!(apply_tunnel_stream(&mut inbound, &draft).is_err(), "{original}");
+            assert!(
+                apply_tunnel_stream(&mut inbound, &draft).is_err(),
+                "{original}"
+            );
             assert_eq!(inbound, original);
         }
     }

@@ -1,19 +1,23 @@
 [package]
 name = "feldjaeger-ssh"
-version = "0.1.0-7"
+version = "0.1.2-2"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Backend-agnostic SSH transport library for Feldjaeger"
 readme = "README.md"
 
 [dependencies]
-russh = { version = "0.65.1", default-features = false, features = ["ring", "flate2", "rsa"] }
-tracing = "0.1.44"
-russh-sftp = "3.0.1"
-serde = { version = "1.0.229", features = ["derive"] }
-tokio = { version = "1.54.1", features = ["io-util", "net", "rt", "sync", "time"] }
+russh = { version = "0.67.1", default-features = false, features = [
+    "ring", "flate2", "rsa", "key-ecdsa", "key-encryption",
+    "hash-sha1", # OpenSSH hashed known_hosts entries
+] }
+tracing = "0.1.45"
+russh-sftp = "4.0.0"
+serde = { version = "1.0.230", features = ["derive"] }
+tokio = { version = "1.55.1", features = ["io-util", "net", "rt", "sync", "time"] }
 
-uuid = { version = "1.29.2", features = ["v4"] }
+uuid = { version = "1.30.1", features = ["v4"] }
 
 [dev-dependencies]
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+rand = "0.10"
+tokio = { version = "1.55.1", features = ["macros", "rt-multi-thread"] }

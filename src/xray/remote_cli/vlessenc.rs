@@ -126,10 +126,7 @@ fn parse_quoted_field(line: &str, key: &str) -> Option<String> {
 
 fn require_field(value: Option<String>, label: &str) -> RemoteCliResult<String> {
     value.filter(|s| !s.is_empty()).ok_or_else(|| {
-        RemoteCliError::new(
-            RemoteCliErrorKind::ParseFailed,
-            format!("missing {label}"),
-        )
+        RemoteCliError::new(RemoteCliErrorKind::ParseFailed, format!("missing {label}"))
     })
 }
 
@@ -147,7 +144,10 @@ pub async fn run_vlessenc<S: SshSession + Sync>(
     }
 
     let command = RemoteCommand::new(binary, vec!["vlessenc".to_owned()]).map_err(|error| {
-        RemoteCliError::new(RemoteCliErrorKind::CommandFailed, error.message().to_owned())
+        RemoteCliError::new(
+            RemoteCliErrorKind::CommandFailed,
+            error.message().to_owned(),
+        )
     })?;
 
     let result = session.exec(&command).await.map_err(classify_exec_error)?;
@@ -159,7 +159,10 @@ pub async fn run_vlessenc<S: SshSession + Sync>(
     }
 
     let stdout = String::from_utf8_lossy(&result.stdout);
-    debug!(stdout_len = stdout.len(), "parsed remote xray vlessenc stdout");
+    debug!(
+        stdout_len = stdout.len(),
+        "parsed remote xray vlessenc stdout"
+    );
     parse_vlessenc_stdout(&stdout)
 }
 
@@ -183,8 +186,16 @@ mod tests {
 
     /// What every `vlessenc` run looks like: both auth blocks, native mode, ML-KEM keys longer.
     fn assert_vlessenc_shape(out: &VlessEncOutput) {
-        assert!(out.x25519.decryption.starts_with("mlkem768x25519plus.native.600s."));
-        assert!(out.x25519.encryption.starts_with("mlkem768x25519plus.native.0rtt."));
+        assert!(
+            out.x25519
+                .decryption
+                .starts_with("mlkem768x25519plus.native.600s.")
+        );
+        assert!(
+            out.x25519
+                .encryption
+                .starts_with("mlkem768x25519plus.native.0rtt.")
+        );
         assert!(out.mlkem768.decryption.len() > out.x25519.decryption.len());
         assert!(out.mlkem768.encryption.len() > out.x25519.encryption.len());
         assert_ne!(out.x25519.decryption, out.mlkem768.decryption);

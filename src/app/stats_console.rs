@@ -80,7 +80,11 @@ impl TrafficCategory {
 
 /// Builds the exact Xray counter name for one tag + direction, e.g.
 /// `inbound>>>proxy-in>>>traffic>>>uplink`.
-pub fn traffic_counter_name(category: TrafficCategory, tag: &str, direction: StatDirection) -> String {
+pub fn traffic_counter_name(
+    category: TrafficCategory,
+    tag: &str,
+    direction: StatDirection,
+) -> String {
     format!(
         "{}>>>{}>>>traffic>>>{}",
         category.xray_prefix(),
@@ -331,21 +335,39 @@ pub fn build_stats_page_model(
     } else {
         None
     };
-    let wiring_warnings = sections
-        .map(stats_wiring_warnings)
-        .unwrap_or_default();
+    let wiring_warnings = sections.map(stats_wiring_warnings).unwrap_or_default();
 
     let mut known_names: HashSet<String> = HashSet::new();
     let mut traffic = Vec::new();
     for (category, tags) in [
-        (TrafficCategory::Inbound, config.inbounds().iter().filter_map(|i| i.tag.as_deref()).collect::<Vec<_>>()),
-        (TrafficCategory::Outbound, config.outbounds().iter().filter_map(|o| o.tag.as_deref()).collect::<Vec<_>>()),
+        (
+            TrafficCategory::Inbound,
+            config
+                .inbounds()
+                .iter()
+                .filter_map(|i| i.tag.as_deref())
+                .collect::<Vec<_>>(),
+        ),
+        (
+            TrafficCategory::Outbound,
+            config
+                .outbounds()
+                .iter()
+                .filter_map(|o| o.tag.as_deref())
+                .collect::<Vec<_>>(),
+        ),
     ] {
         for tag in tags {
             for direction in [StatDirection::Uplink, StatDirection::Downlink] {
                 let name = traffic_counter_name(category, tag, direction);
                 known_names.insert(name.clone());
-                traffic.push(build_traffic_series(category, tag, direction, &name, query.history));
+                traffic.push(build_traffic_series(
+                    category,
+                    tag,
+                    direction,
+                    &name,
+                    query.history,
+                ));
             }
         }
     }
@@ -518,7 +540,9 @@ mod tests {
     fn rate_since_previous_sample_ignores_too_short_gap() {
         let mut series = VecDeque::new();
         let t0 = Instant::now();
-        let t1 = t0.checked_add(std::time::Duration::from_millis(10)).unwrap();
+        let t1 = t0
+            .checked_add(std::time::Duration::from_millis(10))
+            .unwrap();
         series.push_back((t0, 0));
         series.push_back((t1, 500));
         assert_eq!(rate_since_previous_sample(&series), None);
@@ -616,17 +640,24 @@ mod tests {
         let inbound_uplink = model
             .traffic
             .iter()
-            .find(|s| s.category == TrafficCategory::Inbound && s.direction == StatDirection::Uplink)
+            .find(|s| {
+                s.category == TrafficCategory::Inbound && s.direction == StatDirection::Uplink
+            })
             .unwrap();
         assert_eq!(inbound_uplink.current_display, "1000 B");
         let outbound_uplink = model
             .traffic
             .iter()
-            .find(|s| s.category == TrafficCategory::Outbound && s.direction == StatDirection::Uplink)
+            .find(|s| {
+                s.category == TrafficCategory::Outbound && s.direction == StatDirection::Uplink
+            })
             .unwrap();
         assert_eq!(outbound_uplink.current_display, "No data yet");
         assert_eq!(model.other_counters.len(), 1);
-        assert_eq!(model.other_counters[0].name, "user>>>someone@example.com>>>traffic>>>uplink");
+        assert_eq!(
+            model.other_counters[0].name,
+            "user>>>someone@example.com>>>traffic>>>uplink"
+        );
         assert!(model.stats_service_warning.is_some()); // StatsService not in api.services
     }
 
@@ -641,8 +672,10 @@ mod tests {
         );
         let config = loaded(Some(editable), Vec::new(), Vec::new());
         let history = HashMap::new();
-        let error: RemoteCliResult<Vec<StatCounter>> =
-            Err(RemoteCliError::new(RemoteCliErrorKind::NonZeroExit, "boom".to_owned()));
+        let error: RemoteCliResult<Vec<StatCounter>> = Err(RemoteCliError::new(
+            RemoteCliErrorKind::NonZeroExit,
+            "boom".to_owned(),
+        ));
 
         let model = build_stats_page_model(
             SshStatus::Connected,

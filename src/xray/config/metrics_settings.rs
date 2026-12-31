@@ -150,7 +150,10 @@ pub fn metrics_settings_to_new_value(settings: &MetricsSettings) -> Value {
 }
 
 /// Human-readable change lines for the save confirmation summary.
-pub fn metrics_settings_change_summary(before: &MetricsSettings, after: &MetricsSettings) -> Vec<String> {
+pub fn metrics_settings_change_summary(
+    before: &MetricsSettings,
+    after: &MetricsSettings,
+) -> Vec<String> {
     let mut lines = Vec::new();
 
     if before.tag != after.tag {

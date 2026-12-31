@@ -84,7 +84,8 @@ fn collect_outbound_tag_refs(routing: &Value, outbound_tag: &str, refs: &mut Vec
                 continue;
             };
             for selector in selectors {
-                let Some(prefix) = selector.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                let Some(prefix) = selector.as_str().map(str::trim).filter(|s| !s.is_empty())
+                else {
                     continue;
                 };
                 // Xray balancer selector is a prefix match against outbound tags.
@@ -126,7 +127,9 @@ mod tests {
     /// Audit v26.10.10 C: the Lua routing script is a rename-preview line, never a Delete block.
     #[test]
     fn routing_script_is_an_uncheckable_reference() {
-        let with_script = sections_from(json!({"routing": {"script": "/etc/xray/route.lua"}, "outbounds": [{"tag": "proxy", "protocol": "freedom"}]}));
+        let with_script = sections_from(
+            json!({"routing": {"script": "/etc/xray/route.lua"}, "outbounds": [{"tag": "proxy", "protocol": "freedom"}]}),
+        );
         assert_eq!(
             routing_script_reference(&with_script).as_deref(),
             Some("routing.script \"/etc/xray/route.lua\" (Lua — not inspected)")

@@ -9,25 +9,25 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 
 use super::api_settings::{ApiSettings, api_settings_from_section};
-use super::dns_settings::{DnsSettings, dns_settings_from_section};
-use super::fakedns_settings::{FakeDnsSettings, fakedns_settings_from_section};
 use super::burst_observatory_settings::{
     BurstObservatorySettings, burst_observatory_settings_from_section,
 };
+use super::dns_settings::{DnsSettings, dns_settings_from_section};
 use super::env_settings::{EnvSettings, env_settings_from_section};
-use super::version_settings::{VersionSettings, version_settings_from_section};
+use super::fakedns_settings::{FakeDnsSettings, fakedns_settings_from_section};
 use super::geodata_settings::{GeodataSettings, geodata_settings_from_section};
 use super::log_settings::{LogSettings, log_settings_from_section};
 use super::metrics_settings::{MetricsSettings, metrics_settings_from_section};
+use super::modify_error::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
 use super::observatory_settings::{ObservatorySettings, observatory_settings_from_section};
 use super::policy_settings::{PolicySettings, policy_settings_from_section};
 use super::routing_settings::{RoutingSettings, routing_settings_from_section};
-use super::stats_settings::{StatsSettings, stats_settings_from_section};
-use super::modify_error::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
 use super::sections::XrayConfigSections;
 use super::serialize::serialize_json_value;
 use super::sourced_section::SourcedSection;
+use super::stats_settings::{StatsSettings, stats_settings_from_section};
 use super::users::extract_vless_clients;
+use super::version_settings::{VersionSettings, version_settings_from_section};
 use super::{
     BurstObservatorySummary, DnsSummary, FakeDnsSummary, InboundSummary, ObservatorySummary,
     OutboundSummary, PolicySummary, RoutingSummary, VlessClientSummary, burst_observatory_summary,
@@ -991,8 +991,10 @@ impl EditableXrayConfig {
 
         match &value {
             Some(new_value) => {
-                self.sections
-                    .set_stats(Some(SourcedSection::new(source_file.clone(), new_value.clone())));
+                self.sections.set_stats(Some(SourcedSection::new(
+                    source_file.clone(),
+                    new_value.clone(),
+                )));
             }
             None => {
                 self.sections.set_stats(None);
@@ -1328,10 +1330,7 @@ impl EditableXrayConfig {
     /// SHA-256 fingerprint of the full inbound object at `inbound_index`.
     ///
     /// Available for any protocol (including unsupported) — used by Delete.
-    pub fn inbound_object_fingerprint(
-        &self,
-        inbound_index: usize,
-    ) -> ConfigModifyResult<String> {
+    pub fn inbound_object_fingerprint(&self, inbound_index: usize) -> ConfigModifyResult<String> {
         use super::inbound_clients::inbound_fingerprint;
 
         let _ = self.locate_inbound(inbound_index)?;
@@ -1342,16 +1341,17 @@ impl EditableXrayConfig {
     }
 
     /// SHA-256 fingerprint of the full outbound object at `outbound_index`.
-    pub fn outbound_object_fingerprint(
-        &self,
-        outbound_index: usize,
-    ) -> ConfigModifyResult<String> {
+    pub fn outbound_object_fingerprint(&self, outbound_index: usize) -> ConfigModifyResult<String> {
         use super::inbound_clients::inbound_fingerprint;
 
         let _ = self.locate_outbound(outbound_index)?;
-        let outbound = self.sections.outbounds().get(outbound_index).ok_or_else(|| {
-            ConfigModifyError::new(ConfigModifyErrorKind::OutboundNotFound, String::new())
-        })?;
+        let outbound = self
+            .sections
+            .outbounds()
+            .get(outbound_index)
+            .ok_or_else(|| {
+                ConfigModifyError::new(ConfigModifyErrorKind::OutboundNotFound, String::new())
+            })?;
         inbound_fingerprint(outbound.value())
     }
 
@@ -1411,9 +1411,13 @@ impl EditableXrayConfig {
 
     /// Locates an outbound by merged index.
     pub fn locate_outbound(&self, outbound_index: usize) -> ConfigModifyResult<OutboundLocation> {
-        let outbound = self.sections.outbounds().get(outbound_index).ok_or_else(|| {
-            ConfigModifyError::new(ConfigModifyErrorKind::OutboundNotFound, String::new())
-        })?;
+        let outbound = self
+            .sections
+            .outbounds()
+            .get(outbound_index)
+            .ok_or_else(|| {
+                ConfigModifyError::new(ConfigModifyErrorKind::OutboundNotFound, String::new())
+            })?;
 
         let source_file = outbound.source_file().to_owned();
         let within_file_index = self
@@ -1563,16 +1567,21 @@ impl EditableXrayConfig {
                     "outbound tag must not be empty".to_owned(),
                 ));
             }
-            let conflict = self.sections.outbounds().iter().enumerate().any(|(index, entry)| {
-                if index == location.outbound_index {
-                    return false;
-                }
-                entry
-                    .value()
-                    .get("tag")
-                    .and_then(Value::as_str)
-                    .is_some_and(|existing| existing.eq_ignore_ascii_case(trimmed))
-            });
+            let conflict = self
+                .sections
+                .outbounds()
+                .iter()
+                .enumerate()
+                .any(|(index, entry)| {
+                    if index == location.outbound_index {
+                        return false;
+                    }
+                    entry
+                        .value()
+                        .get("tag")
+                        .and_then(Value::as_str)
+                        .is_some_and(|existing| existing.eq_ignore_ascii_case(trimmed))
+                });
             if conflict {
                 return Err(ConfigModifyError::new(
                     ConfigModifyErrorKind::OutboundTagConflict,
@@ -1619,10 +1628,15 @@ impl EditableXrayConfig {
     }
 
     /// Removes the outbound at `outbound_index` from the merged model and its file root.
-    pub fn remove_outbound_at(&mut self, outbound_index: usize) -> ConfigModifyResult<OutboundLocation> {
+    pub fn remove_outbound_at(
+        &mut self,
+        outbound_index: usize,
+    ) -> ConfigModifyResult<OutboundLocation> {
         let location = self.locate_outbound(outbound_index)?;
 
-        self.sections.outbounds_mut().remove(location.outbound_index);
+        self.sections
+            .outbounds_mut()
+            .remove(location.outbound_index);
 
         {
             let root = self
@@ -1654,7 +1668,10 @@ impl EditableXrayConfig {
     }
 
     /// Removes the inbound at `inbound_index` from the merged model and its file root.
-    pub fn remove_inbound_at(&mut self, inbound_index: usize) -> ConfigModifyResult<InboundLocation> {
+    pub fn remove_inbound_at(
+        &mut self,
+        inbound_index: usize,
+    ) -> ConfigModifyResult<InboundLocation> {
         let location = self.locate_inbound(inbound_index)?;
 
         if location.inbound_index >= self.sections.inbounds().len() {
@@ -1663,7 +1680,9 @@ impl EditableXrayConfig {
                 String::new(),
             ));
         }
-        self.sections.inbounds_list_mut().remove(location.inbound_index);
+        self.sections
+            .inbounds_list_mut()
+            .remove(location.inbound_index);
 
         {
             let root = self
@@ -1872,16 +1891,16 @@ pub(crate) fn clients_array_key(inbound: &Value) -> ConfigModifyResult<&'static 
 
 /// Mutable access to the clients/users array, creating the protocol default when absent.
 pub(crate) fn clients_array_mut(inbound: &mut Value) -> ConfigModifyResult<&mut Vec<Value>> {
-    use super::inbound_clients::{
-        InboundClientProtocol, resolve_or_create_clients_array_key,
-    };
+    use super::inbound_clients::{InboundClientProtocol, resolve_or_create_clients_array_key};
 
     let protocol = inbound
         .get("protocol")
         .and_then(Value::as_str)
         .and_then(InboundClientProtocol::from_wire)
         .unwrap_or(InboundClientProtocol::Vless);
-    let key = resolve_or_create_clients_array_key(inbound, protocol)?.as_str().to_owned();
+    let key = resolve_or_create_clients_array_key(inbound, protocol)?
+        .as_str()
+        .to_owned();
     let settings = ensure_settings_object(inbound)?;
 
     if !settings.contains_key(&key) {
@@ -2034,7 +2053,9 @@ fn resolve_policy_target_file(file_roots: &BTreeMap<String, Value>) -> ConfigMod
     Ok(file_roots.keys().next().expect("non-empty").clone())
 }
 
-fn resolve_observatory_target_file(file_roots: &BTreeMap<String, Value>) -> ConfigModifyResult<String> {
+fn resolve_observatory_target_file(
+    file_roots: &BTreeMap<String, Value>,
+) -> ConfigModifyResult<String> {
     if file_roots.is_empty() {
         return Err(ConfigModifyError::new(
             ConfigModifyErrorKind::ValidationFailed,

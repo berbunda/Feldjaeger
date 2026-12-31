@@ -323,7 +323,10 @@ mod tests {
             "probeInterval": "10s",
             "enableConcurrency": true
         }))));
-        assert_eq!(settings.subject_selectors, vec!["proxy".to_owned(), "warp".to_owned()]);
+        assert_eq!(
+            settings.subject_selectors,
+            vec!["proxy".to_owned(), "warp".to_owned()]
+        );
         assert_eq!(
             settings.probe_url.as_deref(),
             Some("https://www.google.com/generate_204")
@@ -356,12 +359,7 @@ mod tests {
             "subjectSelector": ["proxy", 42]
         }))));
         assert_eq!(settings.subject_selectors, vec!["proxy".to_owned()]);
-        assert!(
-            settings
-                .warnings
-                .iter()
-                .any(|w| w.contains("entry #2"))
-        );
+        assert!(settings.warnings.iter().any(|w| w.contains("entry #2")));
     }
 
     #[test]

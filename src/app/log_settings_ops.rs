@@ -3,7 +3,9 @@
 use feldjaeger_ssh::{RemotePath, SshBackend, SshSession};
 use tracing::{info, warn};
 
-use crate::app::config_write::{RemoteConfigValidateHint, map_app_error_to_modify, write_config_validated};
+use crate::app::config_write::{
+    RemoteConfigValidateHint, map_app_error_to_modify, write_config_validated,
+};
 use crate::app::connection_secrets::ConnectionSecrets;
 use crate::app::connection_test::build_connect_request;
 use crate::remote::RemoteAdmin;
@@ -52,9 +54,7 @@ where
                 detail = %crate::logging::redact::sanitize_detail(error.message().as_str()),
                 "Xray log settings validation failed"
             );
-            return LogSettingsMutationOutcome {
-                result: Err(error),
-            };
+            return LogSettingsMutationOutcome { result: Err(error) };
         }
     };
 
@@ -78,8 +78,7 @@ where
         }
     };
 
-    let write_result =
-        write_with_conflict_check(remote, &session, &outcome, &validate_hint).await;
+    let write_result = write_with_conflict_check(remote, &session, &outcome, &validate_hint).await;
 
     if let Err(error) = session.disconnect().await {
         warn!(
@@ -96,9 +95,7 @@ where
                 result: Ok(LogSettingsMutationSuccess { editable }),
             }
         }
-        Err(error) => LogSettingsMutationOutcome {
-            result: Err(error),
-        },
+        Err(error) => LogSettingsMutationOutcome { result: Err(error) },
     }
 }
 

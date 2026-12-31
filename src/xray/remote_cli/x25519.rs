@@ -76,13 +76,13 @@ pub async fn run_x25519<S: SshSession + Sync>(
     }
 
     let command = RemoteCommand::new(binary, vec!["x25519".to_owned()]).map_err(|error| {
-        RemoteCliError::new(RemoteCliErrorKind::CommandFailed, error.message().to_owned())
+        RemoteCliError::new(
+            RemoteCliErrorKind::CommandFailed,
+            error.message().to_owned(),
+        )
     })?;
 
-    let result = session
-        .exec(&command)
-        .await
-        .map_err(classify_exec_error)?;
+    let result = session.exec(&command).await.map_err(classify_exec_error)?;
 
     if result.exit_code != 0 {
         return Err(RemoteCliError::new(
@@ -128,10 +128,15 @@ mod tests {
     /// Xray).
     #[test]
     fn parses_local_xray_output() {
-        let Some(stdout) = crate::xray::local_xray::local_xray_stdout(&["x25519", "-i", PRIVATE_KEY]) else {
+        let Some(stdout) =
+            crate::xray::local_xray::local_xray_stdout(&["x25519", "-i", PRIVATE_KEY])
+        else {
             return;
         };
-        assert_eq!(parse_x25519_stdout(&stdout).unwrap(), parse_x25519_stdout(FIXTURE).unwrap());
+        assert_eq!(
+            parse_x25519_stdout(&stdout).unwrap(),
+            parse_x25519_stdout(FIXTURE).unwrap()
+        );
     }
 
     #[test]

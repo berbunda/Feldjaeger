@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use super::error::{WarpError, WarpErrorKind, WarpResult};
 use super::types::{
-    SecretString, WarpCredentials, WarpProposedChange, CLOUDFLARE_WARP_PEER_PUBLIC_KEY,
+    CLOUDFLARE_WARP_PEER_PUBLIC_KEY, SecretString, WarpCredentials, WarpProposedChange,
 };
 
 /// Parses generated Xray outbound JSON bytes into [`WarpCredentials`].
@@ -245,18 +245,10 @@ pub fn outbound_value_with_tag(credentials: &WarpCredentials, tag: &str) -> Valu
     if let Some(object) = value.as_object_mut() {
         object.insert("tag".to_owned(), Value::String(tag.to_owned()));
         if !object.contains_key("protocol") {
-            object.insert(
-                "protocol".to_owned(),
-                Value::String("wireguard".to_owned()),
-            );
+            object.insert("protocol".to_owned(), Value::String("wireguard".to_owned()));
         }
-        if let Some(settings) = object
-            .get_mut("settings")
-            .and_then(Value::as_object_mut)
-        {
-            settings
-                .entry("noKernelTun")
-                .or_insert(Value::Bool(true));
+        if let Some(settings) = object.get_mut("settings").and_then(Value::as_object_mut) {
+            settings.entry("noKernelTun").or_insert(Value::Bool(true));
             // No longer read by Xray-core v26.9.30+ (XTLS/Xray-core#6771); don't write a dead key.
             settings.remove("domainStrategy");
         }
@@ -386,24 +378,32 @@ mod tests {
 
     fn with_setting(key: &str, setting: Value) -> Value {
         let mut source = sample_outbound(None, true);
-        source["settings"].as_object_mut().unwrap().insert(key.to_owned(), setting);
+        source["settings"]
+            .as_object_mut()
+            .unwrap()
+            .insert(key.to_owned(), setting);
         source
     }
 
     #[test]
     fn remote_dns_must_be_ip_addresses() {
         for bad in ["local", "dns.google"] {
-            let err = parse_generated_xray_value(with_setting("remoteDNS", json!(["1.1.1.1", bad])))
-                .expect_err(bad);
+            let err =
+                parse_generated_xray_value(with_setting("remoteDNS", json!(["1.1.1.1", bad])))
+                    .expect_err(bad);
             assert_eq!(err.kind(), WarpErrorKind::GeneratedConfigurationInvalid);
         }
-        let ok = parse_generated_xray_value(with_setting("remoteDNS", json!(["1.1.1.1", "2606:4700:4700::1111"])));
+        let ok = parse_generated_xray_value(with_setting(
+            "remoteDNS",
+            json!(["1.1.1.1", "2606:4700:4700::1111"]),
+        ));
         assert_eq!(ok.unwrap().remote_dns.len(), 2);
     }
 
     #[test]
     fn outbound_value_with_tag_drops_ignored_domain_strategy() {
-        let creds = parse_generated_xray_value(with_setting("domainStrategy", json!("ForceIPv4"))).unwrap();
+        let creds =
+            parse_generated_xray_value(with_setting("domainStrategy", json!("ForceIPv4"))).unwrap();
         let value = outbound_value_with_tag(&creds, "warp-out");
         assert!(value["settings"].get("domainStrategy").is_none());
     }

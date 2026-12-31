@@ -82,12 +82,7 @@ pub enum XrayLogLineLimit {
 
 impl XrayLogLineLimit {
     /// All selectable limits in display order.
-    pub const ALL: &'static [Self] = &[
-        Self::Ten,
-        Self::Twenty,
-        Self::Fifty,
-        Self::Hundred,
-    ];
+    pub const ALL: &'static [Self] = &[Self::Ten, Self::Twenty, Self::Fifty, Self::Hundred];
 
     /// Default limit for first read.
     pub const DEFAULT: Self = Self::Ten;

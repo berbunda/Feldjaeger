@@ -323,7 +323,11 @@ fn non_empty(input: &str) -> Option<String> {
 
 fn show_output_text(ui: &mut Ui, text: &str) {
     if text.is_empty() {
-        ui.label(RichText::new("(empty output)").size(12.0).color(MUTED_COLOR));
+        ui.label(
+            RichText::new("(empty output)")
+                .size(12.0)
+                .color(MUTED_COLOR),
+        );
         return;
     }
     egui::ScrollArea::vertical()
@@ -347,11 +351,7 @@ fn show_read_result(ui: &mut Ui, service: &ApplicationService, request: &ApiCall
         None => {}
         Some(Ok(text)) => show_output_text(ui, text),
         Some(Err(error)) => {
-            ui.label(
-                RichText::new(error.message())
-                    .size(12.0)
-                    .color(ERROR_COLOR),
-            );
+            ui.label(RichText::new(error.message()).size(12.0).color(ERROR_COLOR));
         }
     }
 }
@@ -382,7 +382,12 @@ fn set_mutation_error(ui: &Ui, message: Option<String>) {
     });
 }
 
-fn submit_mutation_button(ui: &mut Ui, service: &mut ApplicationService, text: &str, request: ApiCallRequest) {
+fn submit_mutation_button(
+    ui: &mut Ui,
+    service: &mut ApplicationService,
+    text: &str,
+    request: ApiCallRequest,
+) {
     let busy = service.is_running_api_mutation();
     if ui.add_enabled(!busy, egui::Button::new(text)).clicked() {
         if let Err(message) = service.start_api_mutation(request) {
@@ -437,6 +442,9 @@ fn show_removal_dialog(ui: &mut Ui, service: &mut ApplicationService) {
         .open(&mut open)
         .show(ui.ctx(), |ui| {
             ui.label(RichText::new(pending.description.clone()).size(14.0));
+            if matches!(pending.request.subcommand,"rmi"|"rmu"){
+                ui.colored_label(WARN_COLOR,"Since Xray 26.12.22, removing an inbound or user also closes their active connections immediately. Restoring the configuration cannot restore those sessions.");
+            }
             ui.add_space(6.0);
             ui.label(
                 RichText::new(
@@ -453,10 +461,7 @@ fn show_removal_dialog(ui: &mut Ui, service: &mut ApplicationService) {
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 let busy = service.is_running_api_mutation();
-                if ui
-                    .add_enabled(!busy, egui::Button::new("Remove"))
-                    .clicked()
-                {
+                if ui.add_enabled(!busy, egui::Button::new("Remove")).clicked() {
                     match service.start_api_mutation(pending.request.clone()) {
                         Ok(()) => closed = true,
                         Err(message) => pending.error = Some(message),
@@ -524,9 +529,15 @@ fn show_inbounds_section(ui: &mut Ui, service: &mut ApplicationService, form: &m
 
             ui.add_space(8.0);
             ui.label(RichText::new("Remove — tags (comma/newline separated)").size(12.0));
-            ui.add(egui::TextEdit::singleline(&mut form.remove_inbound_tags).desired_width(f32::INFINITY));
+            ui.add(
+                egui::TextEdit::singleline(&mut form.remove_inbound_tags)
+                    .desired_width(f32::INFINITY),
+            );
             let tags = parse_list(&form.remove_inbound_tags);
-            if ui.add_enabled(!tags.is_empty(), egui::Button::new("Remove inbound(s)")).clicked() {
+            if ui
+                .add_enabled(!tags.is_empty(), egui::Button::new("Remove inbound(s)"))
+                .clicked()
+            {
                 open_removal_dialog(
                     ui,
                     format!("Remove {} live inbound(s): {}", tags.len(), tags.join(", ")),
@@ -538,7 +549,11 @@ fn show_inbounds_section(ui: &mut Ui, service: &mut ApplicationService, form: &m
 
 // ─── Outbounds (live) ─────────────────────────────────────────────────────
 
-fn show_outbounds_section(ui: &mut Ui, service: &mut ApplicationService, form: &mut ApiConsoleForm) {
+fn show_outbounds_section(
+    ui: &mut Ui,
+    service: &mut ApplicationService,
+    form: &mut ApiConsoleForm,
+) {
     egui::CollapsingHeader::new("Outbounds (live)")
         .default_open(false)
         .show(ui, |ui| {
@@ -565,12 +580,22 @@ fn show_outbounds_section(ui: &mut Ui, service: &mut ApplicationService, form: &
 
             ui.add_space(8.0);
             ui.label(RichText::new("Remove — tags (comma/newline separated)").size(12.0));
-            ui.add(egui::TextEdit::singleline(&mut form.remove_outbound_tags).desired_width(f32::INFINITY));
+            ui.add(
+                egui::TextEdit::singleline(&mut form.remove_outbound_tags)
+                    .desired_width(f32::INFINITY),
+            );
             let tags = parse_list(&form.remove_outbound_tags);
-            if ui.add_enabled(!tags.is_empty(), egui::Button::new("Remove outbound(s)")).clicked() {
+            if ui
+                .add_enabled(!tags.is_empty(), egui::Button::new("Remove outbound(s)"))
+                .clicked()
+            {
                 open_removal_dialog(
                     ui,
-                    format!("Remove {} live outbound(s): {}", tags.len(), tags.join(", ")),
+                    format!(
+                        "Remove {} live outbound(s): {}",
+                        tags.len(),
+                        tags.join(", ")
+                    ),
                     remove_outbounds_request(tags),
                 );
             }
@@ -586,11 +611,15 @@ fn show_users_section(ui: &mut Ui, service: &mut ApplicationService, form: &mut 
             ui.horizontal(|ui| {
                 super::help_button(ui, "Inbound users (live)", HELP_API_USERS);
                 ui.label("Inbound tag:");
-                ui.add(egui::TextEdit::singleline(&mut form.users_inbound_tag).desired_width(200.0));
+                ui.add(
+                    egui::TextEdit::singleline(&mut form.users_inbound_tag).desired_width(200.0),
+                );
             });
             ui.horizontal(|ui| {
                 ui.label("Email filter (optional):");
-                ui.add(egui::TextEdit::singleline(&mut form.users_email_filter).desired_width(200.0));
+                ui.add(
+                    egui::TextEdit::singleline(&mut form.users_email_filter).desired_width(200.0),
+                );
             });
             let tag = form.users_inbound_tag.trim().to_owned();
             ui.horizontal(|ui| {
@@ -651,7 +680,10 @@ fn show_users_section(ui: &mut Ui, service: &mut ApplicationService, form: &mut 
             ui.label(RichText::new("Remove — inbound tag").size(12.0));
             ui.add(egui::TextEdit::singleline(&mut form.remove_user_tag).desired_width(200.0));
             ui.label(RichText::new("Emails (comma/newline separated)").size(12.0));
-            ui.add(egui::TextEdit::singleline(&mut form.remove_user_emails).desired_width(f32::INFINITY));
+            ui.add(
+                egui::TextEdit::singleline(&mut form.remove_user_emails)
+                    .desired_width(f32::INFINITY),
+            );
             let remove_tag = form.remove_user_tag.trim().to_owned();
             let emails = parse_list(&form.remove_user_emails);
             if ui
@@ -689,7 +721,9 @@ fn show_rules_section(ui: &mut Ui, service: &mut ApplicationService, form: &mut 
             show_read_result(ui, service, &list_request);
 
             ui.add_space(8.0);
-            ui.label(RichText::new("Add — JSON body (`{\"routing\": {\"rules\": [...]}}`)").size(12.0));
+            ui.label(
+                RichText::new("Add — JSON body (`{\"routing\": {\"rules\": [...]}}`)").size(12.0),
+            );
             ui.checkbox(
                 &mut form.add_rules_replace,
                 "Replace ALL live rules and balancers (instead of appending)",
@@ -713,17 +747,29 @@ fn show_rules_section(ui: &mut Ui, service: &mut ApplicationService, form: &mut 
                 ui,
                 service,
                 "Add rule(s)",
-                add_rules_request(form.add_rules_json.as_bytes().to_vec(), !form.add_rules_replace),
+                add_rules_request(
+                    form.add_rules_json.as_bytes().to_vec(),
+                    !form.add_rules_replace,
+                ),
             );
 
             ui.add_space(8.0);
             ui.label(RichText::new("Remove — rule tags (comma/newline separated)").size(12.0));
-            ui.add(egui::TextEdit::singleline(&mut form.remove_rule_tags).desired_width(f32::INFINITY));
+            ui.add(
+                egui::TextEdit::singleline(&mut form.remove_rule_tags).desired_width(f32::INFINITY),
+            );
             let rule_tags = parse_list(&form.remove_rule_tags);
-            if ui.add_enabled(!rule_tags.is_empty(), egui::Button::new("Remove rule(s)")).clicked() {
+            if ui
+                .add_enabled(!rule_tags.is_empty(), egui::Button::new("Remove rule(s)"))
+                .clicked()
+            {
                 open_removal_dialog(
                     ui,
-                    format!("Remove {} live routing rule(s): {}", rule_tags.len(), rule_tags.join(", ")),
+                    format!(
+                        "Remove {} live routing rule(s): {}",
+                        rule_tags.len(),
+                        rule_tags.join(", ")
+                    ),
                     remove_rules_request(rule_tags),
                 );
             }
@@ -746,7 +792,9 @@ fn show_balancer_section(ui: &mut Ui, service: &mut ApplicationService, form: &m
             });
             ui.horizontal(|ui| {
                 ui.label("Balancer tag:");
-                ui.add(egui::TextEdit::singleline(&mut form.balancer_info_tag).desired_width(200.0));
+                ui.add(
+                    egui::TextEdit::singleline(&mut form.balancer_info_tag).desired_width(200.0),
+                );
             });
             let info_tag = form.balancer_info_tag.trim().to_owned();
             let info_request = balancer_info_request(info_tag.clone());
@@ -767,16 +815,26 @@ fn show_balancer_section(ui: &mut Ui, service: &mut ApplicationService, form: &m
             ui.label(RichText::new("Override live selection").size(12.0));
             ui.horizontal(|ui| {
                 ui.label("Balancer tag:");
-                ui.add(egui::TextEdit::singleline(&mut form.balancer_override_tag).desired_width(160.0));
+                ui.add(
+                    egui::TextEdit::singleline(&mut form.balancer_override_tag)
+                        .desired_width(160.0),
+                );
             });
             ui.horizontal(|ui| {
                 ui.label("Outbound tag:");
-                ui.add(egui::TextEdit::singleline(&mut form.balancer_override_outbound).desired_width(160.0));
+                ui.add(
+                    egui::TextEdit::singleline(&mut form.balancer_override_outbound)
+                        .desired_width(160.0),
+                );
             });
             let balancer_tag = form.balancer_override_tag.trim().to_owned();
             ui.horizontal(|ui| {
                 if ui
-                    .add_enabled(!balancer_tag.is_empty() && !form.balancer_override_outbound.trim().is_empty(), egui::Button::new("Apply override"))
+                    .add_enabled(
+                        !balancer_tag.is_empty()
+                            && !form.balancer_override_outbound.trim().is_empty(),
+                        egui::Button::new("Apply override"),
+                    )
                     .clicked()
                 {
                     let request = balancer_override_request(
@@ -786,7 +844,13 @@ fn show_balancer_section(ui: &mut Ui, service: &mut ApplicationService, form: &m
                     );
                     let _ = service.start_api_mutation(request);
                 }
-                if ui.add_enabled(!balancer_tag.is_empty(), egui::Button::new("Remove override")).clicked() {
+                if ui
+                    .add_enabled(
+                        !balancer_tag.is_empty(),
+                        egui::Button::new("Remove override"),
+                    )
+                    .clicked()
+                {
                     let request = balancer_override_request(balancer_tag.clone(), None, true);
                     let _ = service.start_api_mutation(request);
                 }
@@ -828,14 +892,21 @@ fn show_sib_section(ui: &mut Ui, service: &mut ApplicationService, form: &mut Ap
                 "Reset (replace the IP list of an existing rule with this tag)",
             );
             ui.label(RichText::new("Source IPs (comma/newline separated)").size(12.0));
-            ui.add(egui::TextEdit::multiline(&mut form.sib_ips).desired_rows(3).desired_width(f32::INFINITY));
+            ui.add(
+                egui::TextEdit::multiline(&mut form.sib_ips)
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY),
+            );
 
             let outbound = form.sib_outbound.trim().to_owned();
             let ips = parse_list(&form.sib_ips);
             // `sib` without IPs reads the literal `stdin:` as an address and fails — even with
             // Reset, before anything is removed (Xray 26.9.30).
             let can_apply = !outbound.is_empty() && !ips.is_empty();
-            if ui.add_enabled(can_apply, egui::Button::new("Apply")).clicked() {
+            if ui
+                .add_enabled(can_apply, egui::Button::new("Apply"))
+                .clicked()
+            {
                 let request = source_ip_block_request(
                     outbound,
                     non_empty(&form.sib_inbound),

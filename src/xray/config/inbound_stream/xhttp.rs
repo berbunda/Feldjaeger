@@ -5,7 +5,9 @@
 
 use serde_json::{Map, Number, Value};
 
-use crate::xray::config::modify_error::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
+use crate::xray::config::modify_error::{
+    ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult,
+};
 
 /// Allowed `mode` values.
 pub const XHTTP_MODES: &[&str] = &["auto", "packet-up", "stream-one", "stream-up"];
@@ -50,15 +52,7 @@ pub const XHTTP_PADDING_METHODS: &[&str] = &["repeat-x", "tokenish"];
 pub const XHTTP_UPLINK_METHODS: &[&str] = &["POST", "GET", "PUT", "OPTIONS"];
 /// Predefined `sessionIDTable` names from Xray.
 pub const XHTTP_SESSION_ID_TABLES: &[&str] = &[
-    "ALPHABET",
-    "Alphabet",
-    "BASE36",
-    "Base62",
-    "HEX",
-    "alphabet",
-    "base36",
-    "hex",
-    "number",
+    "ALPHABET", "Alphabet", "BASE36", "Base62", "HEX", "alphabet", "base36", "hex", "number",
 ];
 /// Download `security` choices.
 pub const XHTTP_DOWNLOAD_SECURITIES: &[&str] = &["none", "tls", "reality"];
@@ -222,10 +216,7 @@ impl Default for XhttpCoreSettings {
             path: XHTTP_PATH_DEFAULT.to_owned(),
             mode: XHTTP_MODE_DEFAULT.to_owned(),
             headers: Vec::new(),
-            x_padding_bytes: XhttpRange::span(
-                XHTTP_DEFAULT_PADDING_FROM,
-                XHTTP_DEFAULT_PADDING_TO,
-            ),
+            x_padding_bytes: XhttpRange::span(XHTTP_DEFAULT_PADDING_FROM, XHTTP_DEFAULT_PADDING_TO),
             no_grpc_header: false,
             no_sse_header: false,
             sc_max_each_post_bytes: XhttpRange::fixed(XHTTP_DEFAULT_SC_MAX_EACH_POST),
@@ -402,7 +393,7 @@ fn parse_core(object: &Map<String, Value>) -> XhttpCoreSettings {
         .get("noSSEHeader")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    if let Some(range) = object.get("scMaxEachPostBytes").and_then(parse_range_value) {
+    if let Some(range) = object.get("scMaxEachPostBytes").and_then(parse_post_range) {
         core.sc_max_each_post_bytes = range;
     }
     if let Some(range) = object
@@ -513,12 +504,11 @@ fn parse_download(object: &Map<String, Value>) -> XhttpDownloadDraft {
         }
     }
     if let Some(reality) = object.get("realitySettings").and_then(Value::as_object) {
-        if server_name.is_empty() {
-            if let Some(names) = reality.get("serverNames").and_then(Value::as_array) {
-                if let Some(first) = names.first().and_then(Value::as_str) {
-                    server_name = first.to_owned();
-                }
-            }
+        if server_name.is_empty()
+            && let Some(names) = reality.get("serverNames").and_then(Value::as_array)
+            && let Some(first) = names.first().and_then(Value::as_str)
+        {
+            server_name = first.to_owned();
         }
         extras.insert("realitySettings".to_owned(), Value::Object(reality.clone()));
     }
@@ -544,10 +534,7 @@ fn parse_download(object: &Map<String, Value>) -> XhttpDownloadDraft {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_owned(),
-        port: object
-            .get("port")
-            .and_then(Value::as_u64)
-            .unwrap_or(443),
+        port: object.get("port").and_then(Value::as_u64).unwrap_or(443),
         network: object
             .get("network")
             .and_then(Value::as_str)
@@ -669,11 +656,19 @@ fn core_to_object(core: &XhttpCoreSettings) -> Map<String, Value> {
     insert_nonempty_string(&mut object, "xPaddingPlacement", &core.x_padding_placement);
     insert_nonempty_string(&mut object, "xPaddingMethod", &core.x_padding_method);
     insert_nonempty_string(&mut object, "uplinkHTTPMethod", &core.uplink_http_method);
-    insert_nonempty_string(&mut object, "sessionIDPlacement", &core.session_id_placement);
+    insert_nonempty_string(
+        &mut object,
+        "sessionIDPlacement",
+        &core.session_id_placement,
+    );
     insert_nonempty_string(&mut object, "sessionIDKey", &core.session_id_key);
     insert_nonempty_string(&mut object, "seqPlacement", &core.seq_placement);
     insert_nonempty_string(&mut object, "seqKey", &core.seq_key);
-    insert_nonempty_string(&mut object, "uplinkDataPlacement", &core.uplink_data_placement);
+    insert_nonempty_string(
+        &mut object,
+        "uplinkDataPlacement",
+        &core.uplink_data_placement,
+    );
     insert_nonempty_string(&mut object, "uplinkDataKey", &core.uplink_data_key);
     if core.uplink_chunk_size.from != 0 || core.uplink_chunk_size.to != 0 {
         object.insert(
@@ -806,10 +801,10 @@ fn download_to_object(download: &XhttpDownloadDraft) -> Map<String, Value> {
     let mut nested = core_to_object(&download.xhttp);
     // Restore nested unknown keys stashed as xhttpSettings.*
     for (k, v) in &download.extras {
-        if let Some(rest) = k.strip_prefix("xhttpSettings.") {
-            if !nested.contains_key(rest) {
-                nested.insert(rest.to_owned(), v.clone());
-            }
+        if let Some(rest) = k.strip_prefix("xhttpSettings.")
+            && !nested.contains_key(rest)
+        {
+            nested.insert(rest.to_owned(), v.clone());
         }
     }
     if let Some(deep) = download.extras.get("_nestedDownloadSettings") {
@@ -835,12 +830,14 @@ fn download_to_object(download: &XhttpDownloadDraft) -> Map<String, Value> {
 /// Hard-validate XHTTP draft before write.
 pub fn validate_xhttp_settings(settings: &XhttpStreamSettings) -> ConfigModifyResult<()> {
     validate_core(&settings.core, "xhttpSettings")?;
+    if let Some(extra) = settings.extras.get("extra") {
+        validate_post_size(extra)?;
+    }
     if let Some(download) = &settings.download {
         if download.address.trim().is_empty() {
             return Err(ConfigModifyError::new(
                 ConfigModifyErrorKind::ValidationFailed,
-                "downloadSettings.address is required when downloadSettings is enabled"
-                    .to_owned(),
+                "downloadSettings.address is required when downloadSettings is enabled".to_owned(),
             ));
         }
         if download.port == 0 {
@@ -868,6 +865,45 @@ pub fn validate_xhttp_settings(settings: &XhttpStreamSettings) -> ConfigModifyRe
     Ok(())
 }
 
+// Int32Range splits after the sign and sorts its bounds. A negative lower
+// endpoint must never turn into the editor default when a config is loaded.
+fn parse_post_range(value: &Value) -> Option<XhttpRange> {
+    let mut range = if let Some(text) = value.as_str() {
+        let text = text.trim();
+        let offset = usize::from(text.starts_with('-'));
+        if let Some(pos) = text[offset..].find('-').map(|i| i + offset) {
+            XhttpRange {
+                from: text[..pos].parse().ok()?,
+                to: text[pos + 1..].parse().ok()?,
+            }
+        } else {
+            XhttpRange::fixed(text.parse().ok()?)
+        }
+    } else {
+        parse_range_value(value)?
+    };
+    if range.from > range.to {
+        std::mem::swap(&mut range.from, &mut range.to);
+    }
+    Some(range)
+}
+
+pub(crate) fn validate_post_size(settings: &Value) -> ConfigModifyResult<()> {
+    let effective = settings.get("extra").unwrap_or(settings);
+    if let Some(value) = effective.get("scMaxEachPostBytes").filter(|v| !v.is_null()) {
+        let range = parse_post_range(value).ok_or_else(|| {
+            ConfigModifyError::new(
+                ConfigModifyErrorKind::ValidationFailed,
+                "Invalid scMaxEachPostBytes range",
+            )
+        })?;
+        if !range_is_zero(range) {
+            validate_range(range, "scMaxEachPostBytes", 1, i32::MAX as i64)?;
+        }
+    }
+    Ok(())
+}
+
 fn validate_core(core: &XhttpCoreSettings, prefix: &str) -> ConfigModifyResult<()> {
     let mode = core.mode.trim();
     if !mode.is_empty() && !XHTTP_MODES.contains(&mode) {
@@ -876,13 +912,20 @@ fn validate_core(core: &XhttpCoreSettings, prefix: &str) -> ConfigModifyResult<(
             format!("{prefix}.mode must be one of {XHTTP_MODES:?} (got {mode})"),
         ));
     }
-    validate_range(core.x_padding_bytes, &format!("{prefix}.xPaddingBytes"), 0, 1_000_000)?;
     validate_range(
-        core.sc_max_each_post_bytes,
-        &format!("{prefix}.scMaxEachPostBytes"),
-        1,
-        100_000_000,
+        core.x_padding_bytes,
+        &format!("{prefix}.xPaddingBytes"),
+        0,
+        1_000_000,
     )?;
+    if !range_is_zero(core.sc_max_each_post_bytes) {
+        validate_range(
+            core.sc_max_each_post_bytes,
+            &format!("{prefix}.scMaxEachPostBytes"),
+            1,
+            i32::MAX as i64,
+        )?;
+    }
     validate_range(
         core.sc_min_posts_interval_ms,
         &format!("{prefix}.scMinPostsIntervalMs"),
@@ -908,7 +951,10 @@ fn validate_core(core: &XhttpCoreSettings, prefix: &str) -> ConfigModifyResult<(
             format!("{prefix}.serverMaxHeaderBytes must be >= 0"),
         ));
     }
-    validate_optional_placement(core.x_padding_placement.trim(), &format!("{prefix}.xPaddingPlacement"))?;
+    validate_optional_placement(
+        core.x_padding_placement.trim(),
+        &format!("{prefix}.xPaddingPlacement"),
+    )?;
     validate_optional_placement(
         core.session_id_placement.trim(),
         &format!("{prefix}.sessionIDPlacement"),
@@ -934,9 +980,7 @@ fn validate_core(core: &XhttpCoreSettings, prefix: &str) -> ConfigModifyResult<(
         if conc_on && conn_on {
             return Err(ConfigModifyError::new(
                 ConfigModifyErrorKind::ValidationFailed,
-                format!(
-                    "{prefix}.xmux: maxConcurrency and maxConnections conflict — set only one"
-                ),
+                format!("{prefix}.xmux: maxConcurrency and maxConnections conflict — set only one"),
             ));
         }
         validate_range(
@@ -962,28 +1006,32 @@ fn validate_optional_placement(value: &str, field: &str) -> ConfigModifyResult<(
     if !XHTTP_PLACEMENTS.contains(&value) {
         return Err(ConfigModifyError::new(
             ConfigModifyErrorKind::ValidationFailed,
-            format!("{field} must be one of {:?} (got {value})", XHTTP_PLACEMENTS),
+            format!(
+                "{field} must be one of {:?} (got {value})",
+                XHTTP_PLACEMENTS
+            ),
         ));
     }
     Ok(())
 }
 
-fn validate_range(
-    range: XhttpRange,
-    field: &str,
-    min: i64,
-    max: i64,
-) -> ConfigModifyResult<()> {
+fn validate_range(range: XhttpRange, field: &str, min: i64, max: i64) -> ConfigModifyResult<()> {
     if range.from > range.to {
         return Err(ConfigModifyError::new(
             ConfigModifyErrorKind::ValidationFailed,
-            format!("{field}: from ({}) must be <= to ({})", range.from, range.to),
+            format!(
+                "{field}: from ({}) must be <= to ({})",
+                range.from, range.to
+            ),
         ));
     }
     if range.from < min || range.to > max {
         return Err(ConfigModifyError::new(
             ConfigModifyErrorKind::ValidationFailed,
-            format!("{field}: values must be in {min}..={max} (got {}-{})", range.from, range.to),
+            format!(
+                "{field}: values must be in {min}..={max} (got {}-{})",
+                range.from, range.to
+            ),
         ));
     }
     Ok(())
@@ -1149,7 +1197,10 @@ mod tests {
         .clone();
         let parsed = parse_xhttp(&object);
         assert_eq!(parsed.core.x_padding_bytes, XhttpRange::fixed(500));
-        assert_eq!(parsed.core.sc_max_each_post_bytes, XhttpRange::span(1000, 2000));
+        assert_eq!(
+            parsed.core.sc_max_each_post_bytes,
+            XhttpRange::span(1000, 2000)
+        );
         assert_eq!(parsed.core.headers.len(), 2);
         assert!(parsed.extras.contains_key("keep"));
     }
@@ -1186,10 +1237,7 @@ mod tests {
         });
         assert!(validate_xhttp_settings(&settings).is_ok());
         let object = xhttp_to_object(&settings);
-        assert_eq!(
-            object["downloadSettings"]["address"],
-            json!("dl.example")
-        );
+        assert_eq!(object["downloadSettings"]["address"], json!("dl.example"));
         assert_eq!(object["downloadSettings"]["network"], json!("xhttp"));
         let extra = xhttp_extra_json(&settings).expect("extra");
         let parsed: Value = serde_json::from_str(&extra).unwrap();

@@ -69,7 +69,9 @@ pub fn g11_shadowsocks_tcp_only(protocol: &str, transport: &str) -> bool {
 }
 
 fn protocol_allows_editable_transport(protocol: &str, method: StreamMethod) -> bool {
-    if method == StreamMethod::Xdrive { return protocol.trim().eq_ignore_ascii_case("vless"); }
+    if method == StreamMethod::Xdrive {
+        return protocol.trim().eq_ignore_ascii_case("vless");
+    }
     match protocol.trim().to_ascii_lowercase().as_str() {
         "shadowsocks" | "tunnel" => method == StreamMethod::Tcp,
         "hysteria" => method == StreamMethod::Hysteria,
@@ -254,7 +256,11 @@ pub fn inbound_finalmask_chain_use(inbound: &Value) -> Option<FinalMaskChainUse>
         .and_then(Value::as_str)
         .is_some_and(|listen| listen.starts_with('/') || listen.starts_with('@'));
     let mut used = FinalMaskChainUse::default();
-    let stream_worker = if unix_listen { networks.unix } else { networks.tcp };
+    let stream_worker = if unix_listen {
+        networks.unix
+    } else {
+        networks.tcp
+    };
     if stream_worker {
         used.mark(transport_finalmask_chain(inbound)?);
     }
@@ -328,9 +334,22 @@ fn transport_finalmask_chain(inbound: &Value) -> Option<FinalMaskChain> {
         "xhttp" | "splithttp" => {
             let h3 = inbound.get("streamSettings").and_then(quic_transport_of)
                 == Some(QuicTransport::XhttpH3);
-            Some(if h3 { FinalMaskChain::Udp } else { FinalMaskChain::Tcp })
+            Some(if h3 {
+                FinalMaskChain::Udp
+            } else {
+                FinalMaskChain::Tcp
+            })
         }
         "mkcp" | "hysteria" => Some(FinalMaskChain::Udp),
+        _ => None,
+    }
+}
+
+/// Only these protocols lost nested outbound settings in December.
+pub(crate) fn removed_endpoint_key(protocol: &str) -> Option<&'static str> {
+    match protocol {
+        "vless" | "vmess" => Some("vnext"),
+        "socks" | "trojan" | "http" | "shadowsocks" => Some("servers"),
         _ => None,
     }
 }
@@ -562,10 +581,22 @@ mod tests {
         assert!(transport_security_allowed("tcp", "none"));
     }
 
-    const TCP: Option<FinalMaskChainUse> = Some(FinalMaskChainUse { tcp: true, udp: false });
-    const UDP: Option<FinalMaskChainUse> = Some(FinalMaskChainUse { tcp: false, udp: true });
-    const BOTH: Option<FinalMaskChainUse> = Some(FinalMaskChainUse { tcp: true, udp: true });
-    const NONE: Option<FinalMaskChainUse> = Some(FinalMaskChainUse { tcp: false, udp: false });
+    const TCP: Option<FinalMaskChainUse> = Some(FinalMaskChainUse {
+        tcp: true,
+        udp: false,
+    });
+    const UDP: Option<FinalMaskChainUse> = Some(FinalMaskChainUse {
+        tcp: false,
+        udp: true,
+    });
+    const BOTH: Option<FinalMaskChainUse> = Some(FinalMaskChainUse {
+        tcp: true,
+        udp: true,
+    });
+    const NONE: Option<FinalMaskChainUse> = Some(FinalMaskChainUse {
+        tcp: false,
+        udp: false,
+    });
 
     /// Roadmap §2.6 stage 4.3: the transport picks the chain of a TCP-only proxy.
     #[test]
@@ -577,18 +608,34 @@ mod tests {
             (json!({"network": "ws"}), TCP),
             (json!({"network": "grpc"}), TCP),
             (json!({"network": "httpupgrade"}), TCP),
-            (json!({"network": "xhttp", "security": "tls", "tlsSettings": {"alpn": ["h3", "h2"]}}), TCP),
-            (json!({"network": "xhttp", "security": "tls", "tlsSettings": {"alpn": ["h3"]}}), UDP),
-            (json!({"method": "splithttp", "security": "tls", "tlsSettings": {"alpn": "h3"}}), UDP),
+            (
+                json!({"network": "xhttp", "security": "tls", "tlsSettings": {"alpn": ["h3", "h2"]}}),
+                TCP,
+            ),
+            (
+                json!({"network": "xhttp", "security": "tls", "tlsSettings": {"alpn": ["h3"]}}),
+                UDP,
+            ),
+            (
+                json!({"method": "splithttp", "security": "tls", "tlsSettings": {"alpn": "h3"}}),
+                UDP,
+            ),
             (json!({"network": "kcp"}), UDP),
             (json!({"network": "masque"}), None),
         ] {
-            assert_eq!(inbound_finalmask_chain_use(&vless(stream.clone())), expected, "{stream}");
+            assert_eq!(
+                inbound_finalmask_chain_use(&vless(stream.clone())),
+                expected,
+                "{stream}"
+            );
         }
         let hysteria = json!({"protocol": "hysteria", "streamSettings": {"network": "hysteria"}});
         assert_eq!(inbound_finalmask_chain_use(&hysteria), UDP);
         // Protocols outside the table: no claim.
-        assert_eq!(inbound_finalmask_chain_use(&json!({"protocol": "vmess"})), None);
+        assert_eq!(
+            inbound_finalmask_chain_use(&json!({"protocol": "vmess"})),
+            None
+        );
         assert_eq!(inbound_finalmask_chain_use(&json!({})), None);
     }
 
@@ -610,7 +657,11 @@ mod tests {
             (json!({"allowedNetwork": 5}), None),
             (json!({"allowedNetwork": ["tcp", 5]}), None),
         ] {
-            assert_eq!(inbound_finalmask_chain_use(&tunnel(settings.clone())), expected, "{settings}");
+            assert_eq!(
+                inbound_finalmask_chain_use(&tunnel(settings.clone())),
+                expected,
+                "{settings}"
+            );
         }
         // The UDP worker does not depend on the transport; the stream worker does.
         let udp_only = json!({"protocol": "dokodemo-door", "settings": {"allowedNetwork": "udp"},
@@ -628,7 +679,8 @@ mod tests {
         let tunnel = json!({"protocol": "tunnel", "listen": "/run/t.sock",
                             "settings": {"allowedNetwork": "tcp,udp"}});
         assert_eq!(inbound_finalmask_chain_use(&tunnel), TCP);
-        let udp_tunnel = json!({"protocol": "tunnel", "listen": "@t", "settings": {"allowedNetwork": "udp"}});
+        let udp_tunnel =
+            json!({"protocol": "tunnel", "listen": "@t", "settings": {"allowedNetwork": "udp"}});
         assert_eq!(inbound_finalmask_chain_use(&udp_tunnel), NONE);
         let hysteria = json!({"protocol": "hysteria", "listen": "/run/hy.sock",
                               "streamSettings": {"network": "hysteria"}});

@@ -113,9 +113,7 @@ pub fn map_config_error_to_warp(error: ConfigModifyError) -> WarpError {
         ConfigModifyErrorKind::XrayValidationFailed | ConfigModifyErrorKind::ValidationFailed => {
             WarpErrorKind::XrayValidationFailed
         }
-        ConfigModifyErrorKind::PermissionDenied => {
-            WarpErrorKind::NoPermissionToModifyConfiguration
-        }
+        ConfigModifyErrorKind::PermissionDenied => WarpErrorKind::NoPermissionToModifyConfiguration,
         ConfigModifyErrorKind::ConnectionLost => WarpErrorKind::NoSshConnection,
         ConfigModifyErrorKind::UploadFailed
         | ConfigModifyErrorKind::SerializationFailed

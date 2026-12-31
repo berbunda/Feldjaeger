@@ -60,7 +60,10 @@ impl WarpConnectivityService {
     }
 }
 
-async fn probe_endpoint_reachability<S: SshSession + Sync>(session: &S, warnings: &mut Vec<String>) {
+async fn probe_endpoint_reachability<S: SshSession + Sync>(
+    session: &S,
+    warnings: &mut Vec<String>,
+) {
     let Ok(command) = RemoteCommand::new(
         "getent",
         vec!["hosts".to_owned(), CLOUDFLARE_WARP_ENDPOINT_HOST.to_owned()],

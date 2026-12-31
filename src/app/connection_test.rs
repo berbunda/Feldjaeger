@@ -132,11 +132,14 @@ pub fn build_connect_request(
     ConnectRequest::new(profile.to_ssh_profile(), credentials)
 }
 
-/// Connects, authenticates, then disconnects without further remote work.
+/// On reconnect resume an interrupted confirmed update before exposing SSH controls.
 pub async fn run_connection_test<B: SshBackend>(
     backend: &B,
     request: &ConnectRequest,
-) -> SshResult<()> {
+) -> SshResult<()>
+where
+    B::Session: Sync,
+{
     info!(
         target: "ssh",
         host = %request.profile.host,
@@ -146,7 +149,14 @@ pub async fn run_connection_test<B: SshBackend>(
     );
 
     let session = backend.connect(request).await?;
+    let recovery =
+        crate::xray::recover_pending(&session, &crate::init::SystemdManager::new()).await;
     session.disconnect().await?;
+    recovery.map_err(|_| {
+        SshError::new(
+            "Pending Xray recovery failed. Check /var/lib/feldjaeger/pending before reconnecting.",
+        )
+    })?;
 
     info!(
         target: "ssh",
@@ -202,6 +212,9 @@ pub fn classify_ssh_error(error: &SshError) -> ConnectionTestFailure {
 
 /// Converts a classified SSH failure into a short user-facing message.
 pub fn user_facing_connection_failure(failure: &ConnectionTestFailure) -> ConnectionTestFailure {
+    if failure.detail.starts_with("Pending Xray recovery failed.") {
+        return failure.clone();
+    }
     ConnectionTestFailure {
         summary: failure.summary,
         detail: crate::logging::redact::user_message_see_log("Unable to connect to server."),
@@ -330,21 +343,22 @@ mod tests {
         }
 
         async fn path_is_file(&self, _path: &RemotePath) -> SshResult<bool> {
-            Ok(true)
+            Ok(false)
         }
 
         async fn exec(&self, _command: &RemoteCommand) -> SshResult<ExecResult> {
             Err(SshError::new("not used"))
         }
 
-    fn exec_with_stdin(
-        &self,
-        command: &feldjaeger_ssh::RemoteCommand,
-        stdin: &[u8],
-    ) -> impl Future<Output = feldjaeger_ssh::SshResult<feldjaeger_ssh::ExecResult>> + Send {
-        let _ = stdin;
-        self.exec(command)
-    }
+        fn exec_with_stdin(
+            &self,
+            command: &feldjaeger_ssh::RemoteCommand,
+            stdin: &[u8],
+        ) -> impl Future<Output = feldjaeger_ssh::SshResult<feldjaeger_ssh::ExecResult>> + Send
+        {
+            let _ = stdin;
+            self.exec(command)
+        }
 
         async fn disconnect(self) -> SshResult<()> {
             self.disconnect_count.fetch_add(1, Ordering::SeqCst);

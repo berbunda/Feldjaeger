@@ -8,8 +8,7 @@ use serde_json::Value;
 pub use crate::xray::secret::SecretString;
 
 /// Well-known Cloudflare WARP WireGuard peer public key (not a secret).
-pub const CLOUDFLARE_WARP_PEER_PUBLIC_KEY: &str =
-    "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=";
+pub const CLOUDFLARE_WARP_PEER_PUBLIC_KEY: &str = "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=";
 
 /// Default outbound tag proposed for a new managed WARP outbound.
 pub const DEFAULT_WARP_OUTBOUND_TAG: &str = "warp";
@@ -330,9 +329,7 @@ pub fn suggest_unique_outbound_tag(existing: &[String], preferred: &str) -> Stri
 }
 
 fn tag_taken(existing: &[String], tag: &str) -> bool {
-    existing
-        .iter()
-        .any(|item| item.eq_ignore_ascii_case(tag))
+    existing.iter().any(|item| item.eq_ignore_ascii_case(tag))
 }
 
 fn uuid_like_suffix() -> String {

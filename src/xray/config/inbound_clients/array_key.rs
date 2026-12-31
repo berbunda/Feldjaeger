@@ -2,8 +2,8 @@
 
 use serde_json::Value;
 
-use crate::xray::config::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
 use crate::xray::config::inbound_clients::InboundClientProtocol;
+use crate::xray::config::{ConfigModifyError, ConfigModifyErrorKind, ConfigModifyResult};
 
 /// Which array key holds inbound clients/users.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -11,7 +11,7 @@ use super::XrayConfigParser;
 use super::editable::EditableXrayConfig;
 use super::inbound_clients::InboundClientProtocol;
 use super::inbound_edit::{
-    InboundGeneral, InboundRef, SniffingSettings, SniffingWriteOutcome, KNOWN_DEST_OVERRIDE,
+    InboundGeneral, InboundRef, KNOWN_DEST_OVERRIDE, SniffingSettings, SniffingWriteOutcome,
 };
 use super::modify::{
     AddOutboundRequest, AddOutboundShellRequest, AddUserRequest, DeleteUserRequest,
@@ -154,7 +154,8 @@ fn add_user_vision_on_xhttp_rejected_by_g3() {
         err.detail()
     );
 
-    let clients = &config.file_roots()["/etc/xray/config.json"]["inbounds"][0]["settings"]["clients"];
+    let clients =
+        &config.file_roots()["/etc/xray/config.json"]["inbounds"][0]["settings"]["clients"];
     assert!(clients.as_array().is_some_and(|a| a.is_empty()));
 }
 
@@ -498,14 +499,15 @@ async fn backup_created_before_write_and_backup_failure_aborts() {
             future::ready(Err(feldjaeger_ssh::SshError::new("unused")))
         }
 
-    fn exec_with_stdin(
-        &self,
-        command: &feldjaeger_ssh::RemoteCommand,
-        stdin: &[u8],
-    ) -> impl Future<Output = feldjaeger_ssh::SshResult<feldjaeger_ssh::ExecResult>> + Send {
-        let _ = stdin;
-        self.exec(command)
-    }
+        fn exec_with_stdin(
+            &self,
+            command: &feldjaeger_ssh::RemoteCommand,
+            stdin: &[u8],
+        ) -> impl Future<Output = feldjaeger_ssh::SshResult<feldjaeger_ssh::ExecResult>> + Send
+        {
+            let _ = stdin;
+            self.exec(command)
+        }
 
         fn disconnect(self) -> impl Future<Output = feldjaeger_ssh::SshResult<()>> + Send {
             future::ready(Ok(()))
@@ -634,11 +636,7 @@ fn update_log_settings_preserves_unknown_fields() {
     );
     let mut settings = config.log_settings();
     settings.log_level = super::log_settings::LogLevel::Debug;
-    update_log_settings(
-        &mut config,
-        UpdateLogSettingsRequest { settings },
-    )
-    .expect("update");
+    update_log_settings(&mut config, UpdateLogSettingsRequest { settings }).expect("update");
 
     let root = config.file_roots().get("/etc/xray/config.json").unwrap();
     assert_eq!(root["log"]["futureField"], true);
@@ -649,12 +647,19 @@ fn update_log_settings_preserves_unknown_fields() {
 #[test]
 fn modern_log_level_confdir_edit_preserves_other_files_and_resolves_aliases_explicitly() {
     let mut config = directory_editable(&[
-        ("/cfg/01-log.json", r#"{"log":{"logLevel":"none","loglevel":"info","future":{"keep":true}}}"#),
-        ("/cfg/02-outbounds.json", r#"{"outbounds":[{"protocol":"vless","streamSettings":{"network":"xdrive","xdriveSettings":{"secrets":["oauth-client","oauth-token"]}}}]}"#),
+        (
+            "/cfg/01-log.json",
+            r#"{"log":{"logLevel":"none","loglevel":"info","future":{"keep":true}}}"#,
+        ),
+        (
+            "/cfg/02-outbounds.json",
+            r#"{"outbounds":[{"protocol":"vless","streamSettings":{"network":"xdrive","xdriveSettings":{"secrets":["oauth-client","oauth-token"]}}}]}"#,
+        ),
     ]);
     let original = config.clone();
     let settings = config.log_settings();
-    let error = update_log_settings(&mut config, UpdateLogSettingsRequest { settings }).unwrap_err();
+    let error =
+        update_log_settings(&mut config, UpdateLogSettingsRequest { settings }).unwrap_err();
     assert_eq!(error.kind(), ConfigModifyErrorKind::UnsupportedLogValue);
     assert_eq!(config, original);
 
@@ -667,7 +672,10 @@ fn modern_log_level_confdir_edit_preserves_other_files_and_resolves_aliases_expl
     assert_eq!(root["log"]["logLevel"], "none");
     assert!(root["log"].get("loglevel").is_none());
     assert_eq!(root["log"]["future"]["keep"], true);
-    assert_eq!(config.file_roots()["/cfg/02-outbounds.json"], original.file_roots()["/cfg/02-outbounds.json"]);
+    assert_eq!(
+        config.file_roots()["/cfg/02-outbounds.json"],
+        original.file_roots()["/cfg/02-outbounds.json"]
+    );
     let view = crate::xray::logs::log_config_view(config.sections().log());
     assert_eq!(view.access, crate::xray::logs::XrayLogDestination::Disabled);
     assert_eq!(view.error, crate::xray::logs::XrayLogDestination::Disabled);
@@ -678,11 +686,8 @@ fn update_log_settings_rejects_invalid_path() {
     let mut config = single_file_editable(r#"{"log":{"loglevel":"warning"}}"#);
     let mut settings = config.log_settings();
     settings.access = super::log_settings::LogOutput::File("relative.log".to_owned());
-    let error = update_log_settings(
-        &mut config,
-        UpdateLogSettingsRequest { settings },
-    )
-    .expect_err("invalid path");
+    let error = update_log_settings(&mut config, UpdateLogSettingsRequest { settings })
+        .expect_err("invalid path");
     assert_eq!(error.kind(), ConfigModifyErrorKind::InvalidFilePath);
 }
 
@@ -691,11 +696,8 @@ fn update_log_settings_rejects_invalid_custom_mask() {
     let mut config = single_file_editable(r#"{"log":{"loglevel":"warning"}}"#);
     let mut settings = config.log_settings();
     settings.mask_address = super::log_settings::MaskAddress::Custom("/12+/32".to_owned());
-    let error = update_log_settings(
-        &mut config,
-        UpdateLogSettingsRequest { settings },
-    )
-    .expect_err("invalid mask");
+    let error = update_log_settings(&mut config, UpdateLogSettingsRequest { settings })
+        .expect_err("invalid mask");
     assert_eq!(error.kind(), ConfigModifyErrorKind::InvalidMaskFormat);
 }
 
@@ -729,11 +731,8 @@ fn update_log_settings_confdir_writes_owning_file_only() {
     ]);
     let mut settings = config.log_settings();
     settings.access = super::log_settings::LogOutput::Disabled;
-    let outcome = update_log_settings(
-        &mut config,
-        UpdateLogSettingsRequest { settings },
-    )
-    .expect("update");
+    let outcome =
+        update_log_settings(&mut config, UpdateLogSettingsRequest { settings }).expect("update");
     assert_eq!(outcome.source_file, "/cfg/01-log.json");
     assert_eq!(
         config.file_roots().get("/cfg/01-log.json").unwrap()["log"]["access"],
@@ -855,14 +854,17 @@ async fn update_log_settings_backup_failure_aborts_write() {
             future::ready(Err(feldjaeger_ssh::SshError::new("unused")))
         }
 
-    fn exec_with_stdin(
-        &self,
-        command: &feldjaeger_ssh::RemoteCommand,
-        stdin: &[u8],
-    ) -> impl std::future::Future<Output = feldjaeger_ssh::SshResult<feldjaeger_ssh::ExecResult>> + Send {
-        let _ = stdin;
-        self.exec(command)
-    }
+        fn exec_with_stdin(
+            &self,
+            command: &feldjaeger_ssh::RemoteCommand,
+            stdin: &[u8],
+        ) -> impl std::future::Future<
+            Output = feldjaeger_ssh::SshResult<feldjaeger_ssh::ExecResult>,
+        > + Send {
+            assert_eq!(command.args(), &["run", "-test", "-c", "stdin:"]);
+            assert!(!stdin.is_empty());
+            future::ready(Ok(feldjaeger_ssh::ExecResult::new(vec![], vec![], 0)))
+        }
 
         fn disconnect(self) -> impl Future<Output = feldjaeger_ssh::SshResult<()>> + Send {
             future::ready(Ok(()))
@@ -892,7 +894,13 @@ async fn update_log_settings_backup_failure_aborts_write() {
         &RemoteAdmin::new(),
         config,
         UpdateLogSettingsRequest { settings },
-        crate::app::config_write::RemoteConfigValidateHint::skip(),
+        crate::app::config_write::RemoteConfigValidateHint {
+            core: None,
+            binary_path: Some("/usr/local/bin/xray".into()),
+            config_source: crate::xray::ConfigSource::SingleFile(
+                feldjaeger_ssh::RemotePath::new("/etc/xray/config.json").unwrap(),
+            ),
+        },
     )
     .await;
 
@@ -1000,14 +1008,16 @@ async fn update_log_settings_detects_remote_conflict() {
             future::ready(Err(feldjaeger_ssh::SshError::new("unused")))
         }
 
-    fn exec_with_stdin(
-        &self,
-        command: &feldjaeger_ssh::RemoteCommand,
-        stdin: &[u8],
-    ) -> impl std::future::Future<Output = feldjaeger_ssh::SshResult<feldjaeger_ssh::ExecResult>> + Send {
-        let _ = stdin;
-        self.exec(command)
-    }
+        fn exec_with_stdin(
+            &self,
+            command: &feldjaeger_ssh::RemoteCommand,
+            stdin: &[u8],
+        ) -> impl std::future::Future<
+            Output = feldjaeger_ssh::SshResult<feldjaeger_ssh::ExecResult>,
+        > + Send {
+            let _ = stdin;
+            self.exec(command)
+        }
 
         fn disconnect(self) -> impl Future<Output = feldjaeger_ssh::SshResult<()>> + Send {
             future::ready(Ok(()))
@@ -1058,11 +1068,7 @@ fn log_source_view_refreshes_after_log_settings_update() {
     let mut settings = config.log_settings();
     settings.access = super::log_settings::LogOutput::Disabled;
     settings.error = super::log_settings::LogOutput::File("/var/log/xray/error.log".to_owned());
-    update_log_settings(
-        &mut config,
-        UpdateLogSettingsRequest { settings },
-    )
-    .expect("update");
+    update_log_settings(&mut config, UpdateLogSettingsRequest { settings }).expect("update");
 
     let after = log_config_view(config.sections().log());
     assert_eq!(after.access, XrayLogDestination::Disabled);
@@ -1227,9 +1233,15 @@ fn add_freedom_outbound_shell_writes_settings() {
     assert_eq!(outbound["protocol"], "freedom");
     assert_eq!(outbound["sendThrough"], "0.0.0.0");
     assert!(outbound["settings"].get("domainStrategy").is_none());
-    assert_eq!(outbound["streamSettings"], serde_json::json!({"sockopt": {"domainStrategy": "UseIP"}}));
+    assert_eq!(
+        outbound["streamSettings"],
+        serde_json::json!({"sockopt": {"domainStrategy": "UseIP"}})
+    );
     assert_eq!(outbound["settings"]["proxyProtocol"], 2);
-    assert_eq!(outbound["settings"]["finalRules"], serde_json::json!([{"action": "block"}]));
+    assert_eq!(
+        outbound["settings"]["finalRules"],
+        serde_json::json!([{"action": "block"}])
+    );
     assert_eq!(outbound["settings"]["redirect"], "127.0.0.1:3366");
     assert_eq!(outbound["settings"]["userLevel"], 1);
     // The deprecated Freedom fragment / noises (Xray-core v26.10.29) are never written by Add.
@@ -1259,10 +1271,11 @@ fn update_freedom_outbound_shell_edits_settings_and_preserves_unrelated_fields()
     let expected_fingerprint = config
         .outbound_object_fingerprint(index)
         .expect("fingerprint");
-    let settings =
-        parse_outbound_settings(config.sections().outbounds()[index].value()).expect("freedom draft");
+    let settings = parse_outbound_settings(config.sections().outbounds()[index].value())
+        .expect("freedom draft");
     assert!(matches!(settings, OutboundSettingsDraft::Freedom(_)));
-    let mut stream = super::outbound_stream::parse_outbound_stream(config.sections().outbounds()[index].value());
+    let mut stream =
+        super::outbound_stream::parse_outbound_stream(config.sections().outbounds()[index].value());
     stream.sockopt.domain_strategy = "UseIPv4".to_owned();
 
     update_outbound_shell(
@@ -1331,7 +1344,11 @@ fn freedom_legacy_domain_strategy_is_preserved_then_migrated() {
             },
         )
         .expect("save");
-        (original, config.sections().outbounds()[0].value().clone(), migration)
+        (
+            original,
+            config.sections().outbounds()[0].value().clone(),
+            migration,
+        )
     };
 
     let legacy = r#"{"outbounds":[{"tag":"direct","protocol":"freedom",
@@ -1340,11 +1357,22 @@ fn freedom_legacy_domain_strategy_is_preserved_then_migrated() {
     let (original, untouched, _) = save(legacy, false);
     assert_eq!(untouched, original, "no migration → nothing changes");
     assert_eq!(outbound_warnings(&untouched, None).len(), 1);
-    assert_eq!(outbound_warnings(&untouched, None)[0].location, "settings.domainStrategy");
+    assert_eq!(
+        outbound_warnings(&untouched, None)[0].location,
+        "settings.domainStrategy"
+    );
 
     let (_, migrated, migration) = save(legacy, true);
-    assert_eq!(migration, Some(LegacyDomainStrategyMigration::Moved { value: "UseIPv4".to_owned() }));
-    assert_eq!(migrated["settings"], serde_json::json!({"redirect": ":443"}));
+    assert_eq!(
+        migration,
+        Some(LegacyDomainStrategyMigration::Moved {
+            value: "UseIPv4".to_owned()
+        })
+    );
+    assert_eq!(
+        migrated["settings"],
+        serde_json::json!({"redirect": ":443"})
+    );
     assert_eq!(
         migrated["streamSettings"]["sockopt"],
         serde_json::json!({"mark": 255, "domainStrategy": "UseIPv4"})
@@ -1355,9 +1383,15 @@ fn freedom_legacy_domain_strategy_is_preserved_then_migrated() {
         "settings":{"domainStrategy":"UseIPv4"},
         "streamSettings":{"sockopt":{"domainStrategy":"ForceIPv6"}}}]}"#;
     let (_, resolved, migration) = save(conflict, true);
-    assert!(matches!(migration, Some(LegacyDomainStrategyMigration::SockoptWins { .. })));
+    assert!(matches!(
+        migration,
+        Some(LegacyDomainStrategyMigration::SockoptWins { .. })
+    ));
     assert_eq!(resolved["settings"], serde_json::json!({}));
-    assert_eq!(resolved["streamSettings"]["sockopt"]["domainStrategy"], "ForceIPv6");
+    assert_eq!(
+        resolved["streamSettings"]["sockopt"]["domainStrategy"],
+        "ForceIPv6"
+    );
 }
 
 /// Gate G14 (Roadmap §4.2): Shell Save of a Freedom outbound that keeps
@@ -1378,13 +1412,19 @@ fn freedom_address_port_strategy_blocks_save_until_removed() {
         assert!(matches!(settings, OutboundSettingsDraft::Freedom(_)));
         let mut stream = super::outbound_stream::parse_outbound_stream(&original);
         if remove {
-            assert_eq!(stream.remove_address_port_strategy().as_deref(), Some("SrvPortOnly"));
+            assert_eq!(
+                stream.remove_address_port_strategy().as_deref(),
+                Some("SrvPortOnly")
+            );
         }
         let expected_fingerprint = config.outbound_object_fingerprint(0).expect("fingerprint");
         update_outbound_shell(
             &mut config,
             UpdateOutboundShellRequest {
-                outbound_ref: OutboundRef { outbound_index: 0, expected_fingerprint },
+                outbound_ref: OutboundRef {
+                    outbound_index: 0,
+                    expected_fingerprint,
+                },
                 general: parse_outbound_general(&original),
                 settings,
                 stream,
@@ -1400,10 +1440,16 @@ fn freedom_address_port_strategy_blocks_save_until_removed() {
     assert!(save(Some(XrayCoreVersion::new(26, 9, 30)), false).is_err());
 
     let old_core = save(Some(XrayCoreVersion::new(26, 7, 28)), false).expect("older core loads it");
-    assert_eq!(old_core["streamSettings"]["sockopt"]["addressPortStrategy"], "SrvPortOnly");
+    assert_eq!(
+        old_core["streamSettings"]["sockopt"]["addressPortStrategy"],
+        "SrvPortOnly"
+    );
 
     let saved = save(None, true).expect("save after removal");
-    assert_eq!(saved["streamSettings"], serde_json::json!({"sockopt": {"mark": 255}}));
+    assert_eq!(
+        saved["streamSettings"],
+        serde_json::json!({"sockopt": {"mark": 255}})
+    );
 }
 
 /// Outbound `sockopt` editor (Roadmap §4.2): in one Save, the General tab's `proxySettings` →
@@ -1420,7 +1466,8 @@ fn outbound_sockopt_edit_merges_with_the_proxy_settings_migration() {
         {"tag":"direct","protocol":"freedom","settings":{},"proxySettings":{"tag":"tor"},
          "streamSettings":{"sockopt":{"tcpFastOpen":true}}},
         {"tag":"tor","protocol":"socks","settings":{"address":"127.0.0.1","port":9050}}]}"#;
-    let save = |edit: fn(&mut super::outbound_stream::OutboundStreamDraft), core: Option<XrayCoreVersion>| {
+    let save = |edit: fn(&mut super::outbound_stream::OutboundStreamDraft),
+                core: Option<XrayCoreVersion>| {
         let mut config = single_file_editable(raw);
         let original = config.sections().outbounds()[0].value().clone();
         let mut general = parse_outbound_general(&original);
@@ -1431,7 +1478,10 @@ fn outbound_sockopt_edit_merges_with_the_proxy_settings_migration() {
         update_outbound_shell(
             &mut config,
             UpdateOutboundShellRequest {
-                outbound_ref: OutboundRef { outbound_index: 0, expected_fingerprint },
+                outbound_ref: OutboundRef {
+                    outbound_index: 0,
+                    expected_fingerprint,
+                },
                 general,
                 settings: parse_outbound_settings(&original).expect("freedom draft"),
                 stream,
@@ -1456,7 +1506,11 @@ fn outbound_sockopt_edit_merges_with_the_proxy_settings_migration() {
     );
 
     // A dialerProxy typed in the editor wins over the migrated tag.
-    let chosen = save(|stream| stream.sockopt.dialer_proxy = "other".to_owned(), None).expect("save");
+    let chosen = save(
+        |stream| stream.sockopt.dialer_proxy = "other".to_owned(),
+        None,
+    )
+    .expect("save");
     assert_eq!(chosen["streamSettings"]["sockopt"]["dialerProxy"], "other");
 
     let set_strategy: fn(&mut super::outbound_stream::OutboundStreamDraft) =
@@ -1855,9 +1909,7 @@ fn lake1_fingerprint_match_allows_update() {
             }]
         }"#,
     );
-    let fingerprint = config
-        .client_fingerprint(0, 0)
-        .expect("fingerprint");
+    let fingerprint = config.client_fingerprint(0, 0).expect("fingerprint");
 
     update_user(
         &mut config,
@@ -1983,7 +2035,8 @@ fn ib_l1_trojan_client_add_strips_flow() {
     )
     .expect("trojan add enabled");
 
-    let clients = &config.file_roots()["/etc/xray/config.json"]["inbounds"][0]["settings"]["clients"];
+    let clients =
+        &config.file_roots()["/etc/xray/config.json"]["inbounds"][0]["settings"]["clients"];
     assert_eq!(clients.as_array().map(Vec::len), Some(2));
     assert_eq!(clients[1]["email"], "x@example.com");
     assert_eq!(clients[1]["password"], "new-pass");
@@ -2335,7 +2388,9 @@ fn shell_sniffing_absent_defaults_is_no_write() {
             }]
         }"#,
     );
-    let before = config.serialize_source_file("/etc/xray/config.json").unwrap();
+    let before = config
+        .serialize_source_file("/etc/xray/config.json")
+        .unwrap();
     let inbound_ref = shell_ref(&config, 0);
     let (outcome, write) = update_inbound_sniffing(
         &mut config,
@@ -2384,10 +2439,7 @@ fn shell_sniffing_creates_minimal_object_when_enabled() {
     let sniffing = &config.file_roots()["/etc/xray/config.json"]["inbounds"][0]["sniffing"];
     assert_eq!(sniffing["enabled"], true);
     assert_eq!(sniffing["routeOnly"], true);
-    assert_eq!(
-        sniffing["destOverride"],
-        serde_json::json!(["http", "tls"])
-    );
+    assert_eq!(sniffing["destOverride"], serde_json::json!(["http", "tls"]));
 }
 
 #[test]
@@ -2406,9 +2458,8 @@ fn shell_sniffing_preserves_unknown_dest_and_extras() {
         }"#,
     );
     let inbound_ref = shell_ref(&config, 0);
-    let mut sniffing = super::inbound_edit::parse_sniffing_settings(
-        config.sections().inbounds()[0].value(),
-    );
+    let mut sniffing =
+        super::inbound_edit::parse_sniffing_settings(config.sections().inbounds()[0].value());
     assert_eq!(sniffing.dest_override, vec!["http".to_owned()]);
     assert_eq!(sniffing.unknown_dest_override, vec!["custom".to_owned()]);
     sniffing.dest_override = vec!["http".to_owned(), "tls".to_owned()];
@@ -2534,7 +2585,10 @@ fn ib_l1_add_vless_writes_default_stream() {
     assert_eq!(inbound["protocol"], "vless");
     assert_eq!(inbound["settings"]["decryption"], "none");
     assert_eq!(inbound["streamSettings"]["network"], "tcp");
-    assert_eq!(inbound["settings"]["clients"].as_array().map(Vec::len), Some(0));
+    assert_eq!(
+        inbound["settings"]["clients"].as_array().map(Vec::len),
+        Some(0)
+    );
 }
 
 #[test]
@@ -2629,16 +2683,12 @@ fn ib_l1_shell_preserves_both_client_arrays_byte_identical() {
             }]
         }"#,
     );
-    let before_clients = config.file_roots()["/etc/xray/config.json"]["inbounds"][0]["settings"]
-        ["clients"]
-        .clone();
-    let before_users = config.file_roots()["/etc/xray/config.json"]["inbounds"][0]["settings"]
-        ["users"]
-        .clone();
+    let before_clients =
+        config.file_roots()["/etc/xray/config.json"]["inbounds"][0]["settings"]["clients"].clone();
+    let before_users =
+        config.file_roots()["/etc/xray/config.json"]["inbounds"][0]["settings"]["users"].clone();
     let inbound_ref = shell_ref(&config, 0);
-    let stream = parse_inbound_stream(
-        &config.file_roots()["/etc/xray/config.json"]["inbounds"][0],
-    );
+    let stream = parse_inbound_stream(&config.file_roots()["/etc/xray/config.json"]["inbounds"][0]);
     update_inbound_shell(
         &mut config,
         UpdateInboundShellRequest {
@@ -2689,9 +2739,7 @@ fn ib_l4_vless_shell_save_with_reality() {
         }"#,
     );
     let inbound_ref = shell_ref(&config, 0);
-    let stream = parse_inbound_stream(
-        &config.file_roots()["/etc/xray/config.json"]["inbounds"][0],
-    );
+    let stream = parse_inbound_stream(&config.file_roots()["/etc/xray/config.json"]["inbounds"][0]);
     update_inbound_shell(
         &mut config,
         UpdateInboundShellRequest {
@@ -2727,16 +2775,15 @@ fn ib_l4_vless_shell_save_with_reality() {
         inbound["streamSettings"]["realitySettings"]["privateKey"],
         "vless-pk"
     );
-    assert_eq!(
-        inbound["settings"]["clients"][0]["email"],
-        "a@example.com"
-    );
+    assert_eq!(inbound["settings"]["clients"][0]["email"], "a@example.com");
 }
 
 #[test]
 fn finalmask_tcp_ok_with_tls_security() {
     use super::inbound_protocol::InboundProtocolDraft;
-    use super::inbound_security::{CertificateDraft, InboundSecurityDraft, InboundSecurityMode, TlsSettingsDraft};
+    use super::inbound_security::{
+        CertificateDraft, InboundSecurityDraft, InboundSecurityMode, TlsSettingsDraft,
+    };
     use super::inbound_stream::{FinalMaskLayerDraft, InboundStreamDraft};
     use super::modify::{AddInboundRequest, add_inbound};
 
@@ -2788,7 +2835,9 @@ fn finalmask_tcp_ok_with_tls_security() {
 fn finalmask_tcp_with_reality_security_is_added_and_warned() {
     use super::compatibility::{CompatibilityWarningId, inbound_warnings};
     use super::inbound_protocol::InboundProtocolDraft;
-    use super::inbound_security::{InboundSecurityDraft, InboundSecurityMode, RealitySettingsDraft};
+    use super::inbound_security::{
+        InboundSecurityDraft, InboundSecurityMode, RealitySettingsDraft,
+    };
     use super::inbound_stream::{FinalMaskLayerDraft, InboundStreamDraft};
     use super::modify::{AddInboundRequest, add_inbound};
 
@@ -2836,7 +2885,10 @@ fn finalmask_tcp_with_reality_security_is_added_and_warned() {
 
     let inbound = &config.file_roots()["/etc/xray/config.json"]["inbounds"][0];
     assert_eq!(inbound["streamSettings"]["security"], "reality");
-    assert_eq!(inbound["streamSettings"]["finalmask"]["tcp"][1]["type"], "sudoku");
+    assert_eq!(
+        inbound["streamSettings"]["finalmask"]["tcp"][1]["type"],
+        "sudoku"
+    );
     let found: Vec<_> = inbound_warnings(inbound, None)
         .into_iter()
         .map(|w| (w.id, w.location))
@@ -2888,7 +2940,8 @@ fn client_add_on_reality_inbound_with_finalmask_tcp_is_not_blocked() {
         },
     )
     .expect("client add on reality + finalmask.tcp");
-    let clients = &config.file_roots()["/etc/xray/config.json"]["inbounds"][0]["settings"]["clients"];
+    let clients =
+        &config.file_roots()["/etc/xray/config.json"]["inbounds"][0]["settings"]["clients"];
     assert_eq!(clients.as_array().map(Vec::len), Some(2));
 }
 
@@ -3062,9 +3115,15 @@ fn wave_c2_shell_save_requires_tls_alpn_for_fallbacks() {
     )
     .expect("shell with fallbacks + alpn");
     let inbound = &config.file_roots()["/etc/xray/config.json"]["inbounds"][0];
-    assert_eq!(inbound["settings"]["fallbacks"].as_array().map(Vec::len), Some(2));
+    assert_eq!(
+        inbound["settings"]["fallbacks"].as_array().map(Vec::len),
+        Some(2)
+    );
     assert_eq!(inbound["settings"]["fallbacks"][0]["dest"], 80);
-    assert_eq!(inbound["settings"]["fallbacks"][1]["dest"], "127.0.0.1:8080");
+    assert_eq!(
+        inbound["settings"]["fallbacks"][1]["dest"],
+        "127.0.0.1:8080"
+    );
     assert_eq!(inbound["settings"]["fallbacks"][1]["xver"], 1);
     assert_eq!(
         inbound["streamSettings"]["tlsSettings"]["alpn"],
@@ -3345,9 +3404,7 @@ fn delete_inbound_removes_from_merged_and_file_root() {
             ]
         }"#,
     );
-    let fingerprint = config
-        .inbound_object_fingerprint(1)
-        .expect("fingerprint");
+    let fingerprint = config.inbound_object_fingerprint(1).expect("fingerprint");
     delete_inbound(
         &mut config,
         DeleteInboundRequest {
@@ -3357,8 +3414,7 @@ fn delete_inbound_removes_from_merged_and_file_root() {
     )
     .expect("delete");
     assert_eq!(config.sections().inbounds().len(), 1);
-    let tags: Vec<_> = config
-        .file_roots()["/etc/xray/config.json"]["inbounds"]
+    let tags: Vec<_> = config.file_roots()["/etc/xray/config.json"]["inbounds"]
         .as_array()
         .expect("array")
         .iter()
@@ -3381,9 +3437,7 @@ fn delete_unsupported_inbound_ok() {
             }]
         }"#,
     );
-    let fingerprint = config
-        .inbound_object_fingerprint(0)
-        .expect("fingerprint");
+    let fingerprint = config.inbound_object_fingerprint(0).expect("fingerprint");
     delete_inbound(
         &mut config,
         DeleteInboundRequest {
@@ -3634,7 +3688,8 @@ fn replace_outbound_raw_json_replaces_whole_object() {
     let mut config = single_file_editable(
         r#"{"outbounds":[{"tag":"direct","protocol":"freedom"},{"tag":"vmess-out","protocol":"vmess","settings":{}}]}"#,
     );
-    let new_value = serde_json::json!({"tag": "vmess-out", "protocol": "vmess", "settings": {"vnext": []}});
+    let new_value =
+        serde_json::json!({"tag": "vmess-out", "protocol": "vmess", "settings": {"vnext": []}});
     replace_outbound_raw_json(
         &mut config,
         ReplaceOutboundRawJsonRequest {
@@ -3682,11 +3737,8 @@ fn duplicate_inbound_appends_unique_tag_copy() {
             }]
         }"#,
     );
-    duplicate_inbound(
-        &mut config,
-        DuplicateInboundRequest { inbound_index: 0 },
-    )
-    .expect("duplicate");
+    duplicate_inbound(&mut config, DuplicateInboundRequest { inbound_index: 0 })
+        .expect("duplicate");
     assert_eq!(config.sections().inbounds().len(), 2);
     let inbounds = config.file_roots()["/etc/xray/config.json"]["inbounds"]
         .as_array()
@@ -3694,13 +3746,13 @@ fn duplicate_inbound_appends_unique_tag_copy() {
     assert_eq!(inbounds[0]["tag"], "vless-in");
     assert_eq!(inbounds[1]["tag"], "vless-in-copy");
     assert_eq!(inbounds[1]["port"], 443);
-    assert_eq!(inbounds[1]["settings"]["clients"][0]["email"], "a@example.com");
+    assert_eq!(
+        inbounds[1]["settings"]["clients"][0]["email"],
+        "a@example.com"
+    );
 
-    duplicate_inbound(
-        &mut config,
-        DuplicateInboundRequest { inbound_index: 0 },
-    )
-    .expect("second duplicate");
+    duplicate_inbound(&mut config, DuplicateInboundRequest { inbound_index: 0 })
+        .expect("second duplicate");
     let inbounds = config.file_roots()["/etc/xray/config.json"]["inbounds"]
         .as_array()
         .expect("array");
@@ -3721,24 +3773,21 @@ fn duplicate_outbound_appends_unique_tag_copy() {
             }]
         }"#,
     );
-    duplicate_outbound(
-        &mut config,
-        DuplicateOutboundRequest { outbound_index: 0 },
-    )
-    .expect("duplicate");
+    duplicate_outbound(&mut config, DuplicateOutboundRequest { outbound_index: 0 })
+        .expect("duplicate");
     assert_eq!(config.sections().outbounds().len(), 2);
     let outbounds = config.file_roots()["/etc/xray/config.json"]["outbounds"]
         .as_array()
         .expect("array");
     assert_eq!(outbounds[0]["tag"], "direct");
     assert_eq!(outbounds[1]["tag"], "direct-copy");
-    assert_eq!(outbounds[1]["streamSettings"]["sockopt"]["domainStrategy"], "UseIP");
+    assert_eq!(
+        outbounds[1]["streamSettings"]["sockopt"]["domainStrategy"],
+        "UseIP"
+    );
 
-    duplicate_outbound(
-        &mut config,
-        DuplicateOutboundRequest { outbound_index: 0 },
-    )
-    .expect("second duplicate");
+    duplicate_outbound(&mut config, DuplicateOutboundRequest { outbound_index: 0 })
+        .expect("second duplicate");
     let outbounds = config.file_roots()["/etc/xray/config.json"]["outbounds"]
         .as_array()
         .expect("array");
@@ -3762,11 +3811,8 @@ fn duplicate_outbound_rejects_non_shell_protocol() {
             }]
         }"#,
     );
-    let err = duplicate_outbound(
-        &mut config,
-        DuplicateOutboundRequest { outbound_index: 0 },
-    )
-    .expect_err("not shell-editable");
+    let err = duplicate_outbound(&mut config, DuplicateOutboundRequest { outbound_index: 0 })
+        .expect_err("not shell-editable");
     assert_eq!(err.kind(), ConfigModifyErrorKind::ValidationFailed);
     assert_eq!(config.sections().outbounds().len(), 1);
 }
@@ -3781,7 +3827,8 @@ fn loopback_outbound_shell_add_edit_duplicate() {
     use super::outbound_stream::parse_outbound_stream;
 
     let mut config = single_file_editable(r#"{"outbounds":[]}"#);
-    let OutboundSettingsDraft::Loopback(mut draft) = OutboundSettingsDraft::loopback_default() else {
+    let OutboundSettingsDraft::Loopback(mut draft) = OutboundSettingsDraft::loopback_default()
+    else {
         panic!("loopback draft expected");
     };
     draft.inbound_tag = "repeat".to_owned();
@@ -3790,7 +3837,10 @@ fn loopback_outbound_shell_add_edit_duplicate() {
     add_outbound_shell(
         &mut config,
         AddOutboundShellRequest {
-            general: OutboundGeneral { tag: Some("lb".to_owned()), ..OutboundGeneral::default() },
+            general: OutboundGeneral {
+                tag: Some("lb".to_owned()),
+                ..OutboundGeneral::default()
+            },
             settings: OutboundSettingsDraft::Loopback(draft),
             stream: Default::default(),
             core_version: None,
@@ -3820,7 +3870,10 @@ fn loopback_outbound_shell_add_edit_duplicate() {
     update_outbound_shell(
         &mut config,
         UpdateOutboundShellRequest {
-            outbound_ref: OutboundRef { outbound_index: 0, expected_fingerprint },
+            outbound_ref: OutboundRef {
+                outbound_index: 0,
+                expected_fingerprint,
+            },
             general: parse_outbound_general(&original),
             settings,
             stream: parse_outbound_stream(&original),
@@ -3830,10 +3883,14 @@ fn loopback_outbound_shell_add_edit_duplicate() {
     .expect("edit loopback");
     let edited = config.sections().outbounds()[0].value();
     assert_eq!(edited["settings"]["inboundTag"], "again");
-    assert_eq!(edited["settings"]["sniffing"], original["settings"]["sniffing"]);
+    assert_eq!(
+        edited["settings"]["sniffing"],
+        original["settings"]["sniffing"]
+    );
     assert_eq!(edited["settings"]["future"], 1);
 
-    duplicate_outbound(&mut config, DuplicateOutboundRequest { outbound_index: 0 }).expect("duplicate loopback");
+    duplicate_outbound(&mut config, DuplicateOutboundRequest { outbound_index: 0 })
+        .expect("duplicate loopback");
     assert_eq!(config.sections().outbounds().len(), 2);
 }
 
@@ -3853,11 +3910,19 @@ fn trojan_outbound_shell_add_edit_duplicate() {
     draft.address = "10.0.0.1".to_owned();
     draft.port = "443".to_owned();
     draft.password = "secret".to_owned();
-    let mux = OutboundMux { enabled: true, concurrency: "4".to_owned(), ..OutboundMux::default() };
+    let mux = OutboundMux {
+        enabled: true,
+        concurrency: "4".to_owned(),
+        ..OutboundMux::default()
+    };
     add_outbound_shell(
         &mut config,
         AddOutboundShellRequest {
-            general: OutboundGeneral { tag: Some("tj".to_owned()), mux: Some(mux), ..OutboundGeneral::default() },
+            general: OutboundGeneral {
+                tag: Some("tj".to_owned()),
+                mux: Some(mux),
+                ..OutboundGeneral::default()
+            },
             settings: OutboundSettingsDraft::Trojan(draft),
             stream: Default::default(),
             core_version: None,
@@ -3887,7 +3952,10 @@ fn trojan_outbound_shell_add_edit_duplicate() {
     update_outbound_shell(
         &mut config,
         UpdateOutboundShellRequest {
-            outbound_ref: OutboundRef { outbound_index: 0, expected_fingerprint },
+            outbound_ref: OutboundRef {
+                outbound_index: 0,
+                expected_fingerprint,
+            },
             general: parse_outbound_general(&original),
             settings,
             stream: parse_outbound_stream(&original),
@@ -3900,7 +3968,8 @@ fn trojan_outbound_shell_add_edit_duplicate() {
     assert_eq!(edited["settings"]["future"], 1);
     assert_eq!(edited["mux"], original["mux"]);
 
-    duplicate_outbound(&mut config, DuplicateOutboundRequest { outbound_index: 0 }).expect("duplicate trojan");
+    duplicate_outbound(&mut config, DuplicateOutboundRequest { outbound_index: 0 })
+        .expect("duplicate trojan");
     assert_eq!(config.sections().outbounds().len(), 2);
 }
 
@@ -3914,7 +3983,8 @@ fn hysteria_outbound_shell_add_edit_duplicate() {
     use super::outbound_stream::{OutboundStreamDraft, parse_outbound_stream};
 
     let mut config = single_file_editable(r#"{"outbounds":[]}"#);
-    let OutboundSettingsDraft::Hysteria(mut draft) = OutboundSettingsDraft::hysteria_default() else {
+    let OutboundSettingsDraft::Hysteria(mut draft) = OutboundSettingsDraft::hysteria_default()
+    else {
         panic!("hysteria draft expected");
     };
     draft.address = "example.com".to_owned();
@@ -3924,7 +3994,10 @@ fn hysteria_outbound_shell_add_edit_duplicate() {
     add_outbound_shell(
         &mut config,
         AddOutboundShellRequest {
-            general: OutboundGeneral { tag: Some("hy".to_owned()), ..OutboundGeneral::default() },
+            general: OutboundGeneral {
+                tag: Some("hy".to_owned()),
+                ..OutboundGeneral::default()
+            },
             settings: OutboundSettingsDraft::Hysteria(draft),
             stream,
             core_version: None,
@@ -3933,12 +4006,21 @@ fn hysteria_outbound_shell_add_edit_duplicate() {
     )
     .expect("add hysteria");
     let added = config.sections().outbounds()[0].value().clone();
-    assert_eq!(added["settings"], serde_json::json!({"version": 2, "address": "example.com", "port": 443}));
+    assert_eq!(
+        added["settings"],
+        serde_json::json!({"version": 2, "address": "example.com", "port": 443})
+    );
     assert_eq!(added["streamSettings"]["network"], "hysteria");
     assert_eq!(added["streamSettings"]["security"], "tls");
     assert_eq!(added["streamSettings"]["hysteriaSettings"]["version"], 2);
-    assert_eq!(added["streamSettings"]["hysteriaSettings"]["auth"], "secret");
-    assert!(crate::xray::outbound_warnings(&added, None).is_empty(), "a complete Hysteria outbound");
+    assert_eq!(
+        added["streamSettings"]["hysteriaSettings"]["auth"],
+        "secret"
+    );
+    assert!(
+        crate::xray::outbound_warnings(&added, None).is_empty(),
+        "a complete Hysteria outbound"
+    );
 
     // Edit: new port; the unknown settings key stays.
     let mut config = single_file_editable(
@@ -3956,7 +4038,10 @@ fn hysteria_outbound_shell_add_edit_duplicate() {
     update_outbound_shell(
         &mut config,
         UpdateOutboundShellRequest {
-            outbound_ref: OutboundRef { outbound_index: 0, expected_fingerprint },
+            outbound_ref: OutboundRef {
+                outbound_index: 0,
+                expected_fingerprint,
+            },
             general: parse_outbound_general(&original),
             settings,
             stream: parse_outbound_stream(&original),
@@ -3969,7 +4054,8 @@ fn hysteria_outbound_shell_add_edit_duplicate() {
     assert_eq!(edited["settings"]["future"], 1);
     assert_eq!(edited["streamSettings"], original["streamSettings"]);
 
-    duplicate_outbound(&mut config, DuplicateOutboundRequest { outbound_index: 0 }).expect("duplicate hysteria");
+    duplicate_outbound(&mut config, DuplicateOutboundRequest { outbound_index: 0 })
+        .expect("duplicate hysteria");
     assert_eq!(config.sections().outbounds().len(), 2);
 }
 
@@ -3991,7 +4077,10 @@ fn socks_outbound_shell_add_edit_duplicate() {
     add_outbound_shell(
         &mut config,
         AddOutboundShellRequest {
-            general: OutboundGeneral { tag: Some("tor".to_owned()), ..OutboundGeneral::default() },
+            general: OutboundGeneral {
+                tag: Some("tor".to_owned()),
+                ..OutboundGeneral::default()
+            },
             settings: OutboundSettingsDraft::Socks(draft),
             stream: Default::default(),
             core_version: None,
@@ -4015,7 +4104,10 @@ fn socks_outbound_shell_add_edit_duplicate() {
     update_outbound_shell(
         &mut config,
         UpdateOutboundShellRequest {
-            outbound_ref: OutboundRef { outbound_index: 0, expected_fingerprint },
+            outbound_ref: OutboundRef {
+                outbound_index: 0,
+                expected_fingerprint,
+            },
             general: parse_outbound_general(&original),
             settings,
             stream: parse_outbound_stream(&original),
@@ -4028,7 +4120,8 @@ fn socks_outbound_shell_add_edit_duplicate() {
         serde_json::json!({"address": "127.0.0.1", "port": 1080, "user": "u", "pass": "p"})
     );
 
-    duplicate_outbound(&mut config, DuplicateOutboundRequest { outbound_index: 0 }).expect("duplicate socks");
+    duplicate_outbound(&mut config, DuplicateOutboundRequest { outbound_index: 0 })
+        .expect("duplicate socks");
     assert_eq!(config.sections().outbounds().len(), 2);
 }
 
@@ -4080,7 +4173,12 @@ fn rename_outbound_tag_updates_tag_and_warns_on_refs() {
     .expect("rename direct (balancer-referenced)");
     assert_eq!(result.old_tag, "direct");
     assert_eq!(result.new_tag, "direct-2");
-    assert!(result.stale_references.iter().any(|r| r.contains("selector")));
+    assert!(
+        result
+            .stale_references
+            .iter()
+            .any(|r| r.contains("selector"))
+    );
     let outbounds = config.file_roots()["/etc/xray/config.json"]["outbounds"]
         .as_array()
         .expect("array");
@@ -4097,7 +4195,12 @@ fn rename_outbound_tag_updates_tag_and_warns_on_refs() {
     .expect("rename block (rule-referenced)");
     assert_eq!(result.old_tag, "block");
     assert_eq!(result.new_tag, "block-2");
-    assert!(result.stale_references.iter().any(|r| r.contains("outboundTag")));
+    assert!(
+        result
+            .stale_references
+            .iter()
+            .any(|r| r.contains("outboundTag"))
+    );
 }
 
 #[test]
@@ -4343,9 +4446,8 @@ fn tunnel_shell_save_edits_tproxy_and_preserves_other_stream_fields() {
         }"#,
     );
     let inbound_ref = shell_ref(&config, 0);
-    let mut stream = parse_inbound_stream(
-        &config.file_roots()["/etc/xray/config.json"]["inbounds"][0],
-    );
+    let mut stream =
+        parse_inbound_stream(&config.file_roots()["/etc/xray/config.json"]["inbounds"][0]);
     assert!(stream.write_sockopt);
     stream.sockopt.tproxy = "tproxy".to_owned();
     update_inbound_shell(
@@ -4406,9 +4508,8 @@ fn tunnel_shell_save_writes_finalmask_udp_and_preserves_other_stream_fields() {
         }"#,
     );
     let inbound_ref = shell_ref(&config, 0);
-    let mut stream = parse_inbound_stream(
-        &config.file_roots()["/etc/xray/config.json"]["inbounds"][0],
-    );
+    let mut stream =
+        parse_inbound_stream(&config.file_roots()["/etc/xray/config.json"]["inbounds"][0]);
     stream.finalmask_udp = vec![FinalMaskLayerDraft {
         layer_type: "salamander".to_owned(),
         settings: serde_json::json!({"password": "secret-pw"}),
@@ -4440,7 +4541,10 @@ fn tunnel_shell_save_writes_finalmask_udp_and_preserves_other_stream_fields() {
     let stream_settings =
         &config.file_roots()["/etc/xray/config.json"]["inbounds"][0]["streamSettings"];
     assert_eq!(stream_settings["finalmask"]["udp"][0]["type"], "salamander");
-    assert_eq!(stream_settings["finalmask"]["udp"][0]["settings"]["password"], "secret-pw");
+    assert_eq!(
+        stream_settings["finalmask"]["udp"][0]["settings"]["password"],
+        "secret-pw"
+    );
     assert!(stream_settings["finalmask"].get("tcp").is_none());
     assert_eq!(stream_settings["sockopt"]["tproxy"], "off");
     assert_eq!(stream_settings["network"], "tcp");
@@ -4471,9 +4575,8 @@ fn sockopt_shell_save_edits_field_and_preserves_unknown_field() {
         }"#,
     );
     let inbound_ref = shell_ref(&config, 0);
-    let mut stream = parse_inbound_stream(
-        &config.file_roots()["/etc/xray/config.json"]["inbounds"][0],
-    );
+    let mut stream =
+        parse_inbound_stream(&config.file_roots()["/etc/xray/config.json"]["inbounds"][0]);
     assert!(stream.write_sockopt);
     stream.sockopt.tproxy = "redirect".to_owned();
     stream.sockopt.accept_proxy_protocol = true;
@@ -4496,8 +4599,8 @@ fn sockopt_shell_save_edits_field_and_preserves_unknown_field() {
         },
     )
     .expect("vless sockopt shell save");
-    let sockopt = &config.file_roots()["/etc/xray/config.json"]["inbounds"][0]["streamSettings"]
-        ["sockopt"];
+    let sockopt =
+        &config.file_roots()["/etc/xray/config.json"]["inbounds"][0]["streamSettings"]["sockopt"];
     assert_eq!(sockopt["tproxy"], "redirect");
     assert_eq!(sockopt["acceptProxyProtocol"], true);
     assert_eq!(sockopt["futureField"], "keep-me");
@@ -4534,7 +4637,8 @@ fn shell_save_refuses_brutal_congestion_on_xhttp3_only() {
     };
     let save = |config: &mut super::editable::EditableXrayConfig, congestion: &str| {
         let inbound_ref = shell_ref(config, 0);
-        let mut stream = parse_inbound_stream(&config.file_roots()["/etc/xray/config.json"]["inbounds"][0]);
+        let mut stream =
+            parse_inbound_stream(&config.file_roots()["/etc/xray/config.json"]["inbounds"][0]);
         assert!(stream.write_quic_params);
         stream.quic_params.congestion = congestion.to_owned();
         update_inbound_shell(
@@ -4560,11 +4664,14 @@ fn shell_save_refuses_brutal_congestion_on_xhttp3_only() {
     let mut h3 = config_with(r#"["h3"]"#);
     let error = save(&mut h3, "brutal").unwrap_err();
     assert!(
-        error.to_string().contains("streamSettings.finalmask.quicParams.congestion \"brutal\" is not supported on XHTTP/3"),
+        error.to_string().contains(
+            "streamSettings.finalmask.quicParams.congestion \"brutal\" is not supported on XHTTP/3"
+        ),
         "{error}"
     );
     assert_eq!(
-        h3.file_roots()["/etc/xray/config.json"]["inbounds"][0]["streamSettings"]["finalmask"]["quicParams"]["congestion"],
+        h3.file_roots()["/etc/xray/config.json"]["inbounds"][0]["streamSettings"]["finalmask"]["quicParams"]
+            ["congestion"],
         "bbr",
         "a refused Save leaves the inbound as it was"
     );
@@ -4767,7 +4874,10 @@ fn update_vless_outbound_shell_writes_stream_only_when_changed() {
         update_outbound_shell(
             &mut config,
             UpdateOutboundShellRequest {
-                outbound_ref: OutboundRef { outbound_index: 0, expected_fingerprint },
+                outbound_ref: OutboundRef {
+                    outbound_index: 0,
+                    expected_fingerprint,
+                },
                 general: parse_outbound_general(&original),
                 settings: parse_outbound_settings(&original).expect("vless"),
                 stream,
@@ -4818,7 +4928,10 @@ fn api_observatory_service_needs_an_observatory_section_in_the_config() {
     )
     .unwrap_err();
     assert_eq!(error.kind(), ConfigModifyErrorKind::ValidationFailed);
-    assert!(without.sections().api().is_none(), "nothing written on rejection");
+    assert!(
+        without.sections().api().is_none(),
+        "nothing written on rejection"
+    );
 
     for observatory in [
         r#""observatory":{"subjectSelector":["direct"]}"#,

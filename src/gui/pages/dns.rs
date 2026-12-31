@@ -12,7 +12,9 @@
 use egui::{Color32, RichText, TextEdit, Ui};
 
 use crate::app::{ApplicationService, DnsPageState};
-use crate::gui::pages::{HelpText, field_label, help_button, help_checkbox, help_multiline_list_row};
+use crate::gui::pages::{
+    HelpText, field_label, help_button, help_checkbox, help_multiline_list_row,
+};
 use crate::xray::{DnsHostEntry, DnsServerEntry, DnsSettings, QueryStrategy};
 
 // ─── Field help text (Roadmap §4.4) ──────────────────────────────────────────
@@ -87,12 +89,12 @@ const HELP_TAG: HelpText = HelpText::new(
 
 // DNS servers.
 const HELP_SERVER_ADDRESS: HelpText = HelpText::new(
-    "The DNS server: an IP (plain UDP), tcp://host or https://host/dns-query (DoH); the +local \
-     forms tcp+local://, https+local:// and quic+local:// (DNS over QUIC, local only) connect \
+    "The DNS server: an IP (plain UDP), udp://host (26.12.22+), tcp://host or https://host/dns-query (DoH); the +local \
+     forms udp+local:// (26.12.22+), tcp+local://, https+local:// and quic+local:// (DNS over QUIC, local only) connect \
      directly instead of through routing. localhost = the system resolver; fakedns = answer \
      from the FakeDNS pool.",
-    "DNS-сервер: IP (обычный UDP), tcp://host или https://host/dns-query (DoH); формы с +local — \
-     tcp+local://, https+local:// и quic+local:// (DNS over QUIC, только local) — подключаются \
+    "DNS-сервер: IP (обычный UDP), udp://host (с 26.12.22), tcp://host или https://host/dns-query (DoH); формы с +local — \
+     udp+local:// (с 26.12.22), tcp+local://, https+local:// и quic+local:// (DNS over QUIC, только local) — подключаются \
      напрямую, минуя маршрутизацию. localhost — системный резолвер; fakedns — ответ из пула \
      FakeDNS.",
 );
@@ -230,7 +232,10 @@ const DNS_SERVER_PRESET_GROUPS: &[DnsPresetGroup] = &[
             ("1.1.1.1", "1.1.1.1"),
             ("1.0.0.1", "1.0.0.1"),
             ("2606:4700:4700::1111 (IPv6)", "2606:4700:4700::1111"),
-            ("DoH — cloudflare-dns.com", "https://cloudflare-dns.com/dns-query"),
+            (
+                "DoH — cloudflare-dns.com",
+                "https://cloudflare-dns.com/dns-query",
+            ),
         ],
     },
     DnsPresetGroup {
@@ -263,7 +268,10 @@ const DNS_SERVER_PRESET_GROUPS: &[DnsPresetGroup] = &[
         servers: &[
             ("94.140.14.14", "94.140.14.14"),
             ("94.140.15.15", "94.140.15.15"),
-            ("DoH — dns.adguard-dns.com", "https://dns.adguard-dns.com/dns-query"),
+            (
+                "DoH — dns.adguard-dns.com",
+                "https://dns.adguard-dns.com/dns-query",
+            ),
         ],
     },
     DnsPresetGroup {
@@ -282,24 +290,15 @@ const DNS_SERVER_PRESET_GROUPS: &[DnsPresetGroup] = &[
     },
     DnsPresetGroup {
         name: "Comodo Secure DNS",
-        servers: &[
-            ("8.26.56.26", "8.26.56.26"),
-            ("8.20.247.20", "8.20.247.20"),
-        ],
+        servers: &[("8.26.56.26", "8.26.56.26"), ("8.20.247.20", "8.20.247.20")],
     },
     DnsPresetGroup {
         name: "Yandex DNS",
-        servers: &[
-            ("77.88.8.8", "77.88.8.8"),
-            ("77.88.8.1", "77.88.8.1"),
-        ],
+        servers: &[("77.88.8.8", "77.88.8.8"), ("77.88.8.1", "77.88.8.1")],
     },
     DnsPresetGroup {
         name: "Verisign",
-        servers: &[
-            ("64.6.64.6", "64.6.64.6"),
-            ("64.6.65.6", "64.6.65.6"),
-        ],
+        servers: &[("64.6.64.6", "64.6.64.6"), ("64.6.65.6", "64.6.65.6")],
     },
     DnsPresetGroup {
         name: "Special (Xray-documented)",
@@ -439,11 +438,19 @@ fn show_view(ui: &mut Ui, settings: &DnsSettings) {
         .num_columns(2)
         .spacing([20.0, 6.0])
         .show(ui, |ui| {
-            view_row(ui, "clientIp", settings.client_ip.as_deref().unwrap_or("(none)"));
+            view_row(
+                ui,
+                "clientIp",
+                settings.client_ip.as_deref().unwrap_or("(none)"),
+            );
             view_row(ui, "queryStrategy", settings.query_strategy.as_str());
             view_row(ui, "disableCache", bool_str(settings.disable_cache));
             view_row(ui, "serveStale", bool_str(settings.serve_stale));
-            view_row(ui, "serveExpiredTTL", &settings.serve_expired_ttl.to_string());
+            view_row(
+                ui,
+                "serveExpiredTTL",
+                &settings.serve_expired_ttl.to_string(),
+            );
             view_row(ui, "disableFallback", bool_str(settings.disable_fallback));
             view_row(
                 ui,
@@ -479,7 +486,11 @@ fn show_view(ui: &mut Ui, settings: &DnsSettings) {
     ui.strong(format!("DNS servers ({})", settings.servers.len()));
     ui.add_space(4.0);
     if settings.servers.is_empty() {
-        ui.label(RichText::new("No DNS servers configured.").size(13.0).color(MUTED_COLOR));
+        ui.label(
+            RichText::new("No DNS servers configured.")
+                .size(13.0)
+                .color(MUTED_COLOR),
+        );
     } else {
         for (index, server) in settings.servers.iter().enumerate() {
             show_server_view_row(ui, index, server);
@@ -490,7 +501,11 @@ fn show_view(ui: &mut Ui, settings: &DnsSettings) {
     ui.strong(format!("Static hosts ({})", settings.hosts.len()));
     ui.add_space(4.0);
     if settings.hosts.is_empty() {
-        ui.label(RichText::new("No static hosts configured.").size(13.0).color(MUTED_COLOR));
+        ui.label(
+            RichText::new("No static hosts configured.")
+                .size(13.0)
+                .color(MUTED_COLOR),
+        );
     } else {
         egui::Grid::new("dns_hosts_view_grid")
             .num_columns(2)
@@ -522,7 +537,14 @@ fn show_server_view_row(ui: &mut Ui, index: usize, server: &DnsServerEntry) {
                 .num_columns(2)
                 .spacing([16.0, 4.0])
                 .show(ui, |ui| {
-                    view_row(ui, "port", &server.port.map(|p| p.to_string()).unwrap_or_else(|| "(default 53)".to_owned()));
+                    view_row(
+                        ui,
+                        "port",
+                        &server
+                            .port
+                            .map(|p| p.to_string())
+                            .unwrap_or_else(|| "(default 53)".to_owned()),
+                    );
                     view_row(ui, "domains", &join_or_none(&server.domains));
                     view_row(ui, "expectedIPs", &join_or_none(&server.expected_ips));
                     view_row(ui, "unexpectedIPs", &join_or_none(&server.unexpected_ips));
@@ -540,9 +562,17 @@ fn show_server_view_row(ui: &mut Ui, index: usize, server: &DnsServerEntry) {
                     view_row(ui, "id", server.id.as_deref().unwrap_or("(none)"));
                     if !server.extra.is_empty() {
                         let keys: Vec<&str> = server.extra.keys().map(String::as_str).collect();
-                        view_row(ui, "other keys", &format!("{} (kept as is)", keys.join(", ")));
+                        view_row(
+                            ui,
+                            "other keys",
+                            &format!("{} (kept as is)", keys.join(", ")),
+                        );
                     }
-                    view_row(ui, "clientIP", server.client_ip.as_deref().unwrap_or("(none)"));
+                    view_row(
+                        ui,
+                        "clientIP",
+                        server.client_ip.as_deref().unwrap_or("(none)"),
+                    );
                     view_row(
                         ui,
                         "queryStrategy",
@@ -602,31 +632,75 @@ fn show_edit_form(ui: &mut Ui, service: &mut ApplicationService) {
     ui.strong("General information");
     ui.add_space(4.0);
 
-    super::optional_text_row(ui, "clientIp", HELP_CLIENT_IP, &mut draft.client_ip, "1.2.3.4", 220.0, "dns_client_ip");
-    super::optional_text_row(ui, "script", HELP_SCRIPT, &mut draft.script, "/usr/local/etc/xray/dns.lua", 320.0, "dns_script");
+    super::optional_text_row(
+        ui,
+        "clientIp",
+        HELP_CLIENT_IP,
+        &mut draft.client_ip,
+        "1.2.3.4",
+        220.0,
+        "dns_client_ip",
+    );
+    super::optional_text_row(
+        ui,
+        "script",
+        HELP_SCRIPT,
+        &mut draft.script,
+        "/usr/local/etc/xray/dns.lua",
+        320.0,
+        "dns_script",
+    );
 
     ui.horizontal(|ui| {
         field_label(ui, "queryStrategy", HELP_QUERY_STRATEGY);
         query_strategy_combo(ui, "dns_query_strategy", &mut draft.query_strategy);
     });
 
-    help_checkbox(ui, "disableCache", HELP_DISABLE_CACHE, &mut draft.disable_cache);
+    help_checkbox(
+        ui,
+        "disableCache",
+        HELP_DISABLE_CACHE,
+        &mut draft.disable_cache,
+    );
     help_checkbox(ui, "serveStale", HELP_SERVE_STALE, &mut draft.serve_stale);
     ui.horizontal(|ui| {
         field_label(ui, "serveExpiredTTL", HELP_SERVE_EXPIRED_TTL);
         ui.add(egui::DragValue::new(&mut draft.serve_expired_ttl).range(0..=i64::MAX));
     });
-    help_checkbox(ui, "disableFallback", HELP_DISABLE_FALLBACK, &mut draft.disable_fallback);
+    help_checkbox(
+        ui,
+        "disableFallback",
+        HELP_DISABLE_FALLBACK,
+        &mut draft.disable_fallback,
+    );
     help_checkbox(
         ui,
         "disableFallbackIfMatch",
         HELP_DISABLE_FALLBACK_IF_MATCH,
         &mut draft.disable_fallback_if_match,
     );
-    help_checkbox(ui, "enableParallelQuery", HELP_ENABLE_PARALLEL_QUERY, &mut draft.enable_parallel_query);
-    help_checkbox(ui, "useSystemHosts", HELP_USE_SYSTEM_HOSTS, &mut draft.use_system_hosts);
+    help_checkbox(
+        ui,
+        "enableParallelQuery",
+        HELP_ENABLE_PARALLEL_QUERY,
+        &mut draft.enable_parallel_query,
+    );
+    help_checkbox(
+        ui,
+        "useSystemHosts",
+        HELP_USE_SYSTEM_HOSTS,
+        &mut draft.use_system_hosts,
+    );
 
-    super::optional_text_row(ui, "tag", HELP_TAG, &mut draft.tag, "dns-out", 220.0, "dns_tag");
+    super::optional_text_row(
+        ui,
+        "tag",
+        HELP_TAG,
+        &mut draft.tag,
+        "dns-out",
+        220.0,
+        "dns_tag",
+    );
 
     ui.add_space(16.0);
     ui.separator();
@@ -635,8 +709,9 @@ fn show_edit_form(ui: &mut Ui, service: &mut ApplicationService) {
 
     let mut remove_server: Option<usize> = None;
     for index in 0..draft.servers.len() {
-        egui::Frame::group(ui.style())
-            .show(ui, |ui| show_server_edit_form(ui, draft, index, &mut remove_server));
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            show_server_edit_form(ui, draft, index, &mut remove_server)
+        });
         ui.add_space(6.0);
     }
     if let Some(index) = remove_server {
@@ -656,8 +731,9 @@ fn show_edit_form(ui: &mut Ui, service: &mut ApplicationService) {
 
     let mut remove_host: Option<usize> = None;
     for index in 0..draft.hosts.len() {
-        egui::Frame::group(ui.style())
-            .show(ui, |ui| show_host_edit_form(ui, draft, index, &mut remove_host));
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            show_host_edit_form(ui, draft, index, &mut remove_host)
+        });
         ui.add_space(6.0);
     }
     if let Some(index) = remove_host {
@@ -704,11 +780,27 @@ fn show_server_edit_form(
 
     ui.horizontal(|ui| {
         field_label(ui, "address", HELP_SERVER_ADDRESS);
-        ui.add(TextEdit::singleline(&mut server.address).desired_width(220.0).hint_text("8.8.8.8 or https://dns.google/dns-query"));
+        ui.add(
+            TextEdit::singleline(&mut server.address)
+                .desired_width(220.0)
+                .hint_text("8.8.8.8 or https://dns.google/dns-query"),
+        );
     });
 
-    optional_u16_row(ui, "port", HELP_SERVER_PORT, &mut server.port, ("dns_server_port", index));
-    help_multiline_list_row(ui, "domains (one per line)", HELP_SERVER_DOMAINS, &mut server.domains, ("dns_server_domains", index));
+    optional_u16_row(
+        ui,
+        "port",
+        HELP_SERVER_PORT,
+        &mut server.port,
+        ("dns_server_port", index),
+    );
+    help_multiline_list_row(
+        ui,
+        "domains (one per line)",
+        HELP_SERVER_DOMAINS,
+        &mut server.domains,
+        ("dns_server_domains", index),
+    );
     help_multiline_list_row(
         ui,
         "expectedIPs (one per line)",
@@ -723,24 +815,76 @@ fn show_server_edit_form(
         &mut server.unexpected_ips,
         ("dns_server_unexpected", index),
     );
-    help_checkbox(ui, "skipFallback", HELP_SERVER_SKIP_FALLBACK, &mut server.skip_fallback);
-    help_checkbox(ui, "finalQuery", HELP_SERVER_FINAL_QUERY, &mut server.final_query);
-    optional_u32_row(ui, "timeoutMs", HELP_SERVER_TIMEOUT, &mut server.timeout_ms, ("dns_server_timeout", index));
-    super::optional_text_row(ui, "tag", HELP_SERVER_TAG, &mut server.tag, "server-tag", 220.0, ("dns_server_tag", index));
-    super::optional_text_row(ui, "id", HELP_SERVER_ID, &mut server.id, "cloudflare", 220.0, ("dns_server_id", index));
-    super::optional_text_row(ui, "clientIP", HELP_SERVER_CLIENT_IP, &mut server.client_ip, "1.2.3.4", 220.0, ("dns_server_client_ip", index));
+    help_checkbox(
+        ui,
+        "skipFallback",
+        HELP_SERVER_SKIP_FALLBACK,
+        &mut server.skip_fallback,
+    );
+    help_checkbox(
+        ui,
+        "finalQuery",
+        HELP_SERVER_FINAL_QUERY,
+        &mut server.final_query,
+    );
+    optional_u32_row(
+        ui,
+        "timeoutMs",
+        HELP_SERVER_TIMEOUT,
+        &mut server.timeout_ms,
+        ("dns_server_timeout", index),
+    );
+    super::optional_text_row(
+        ui,
+        "tag",
+        HELP_SERVER_TAG,
+        &mut server.tag,
+        "server-tag",
+        220.0,
+        ("dns_server_tag", index),
+    );
+    super::optional_text_row(
+        ui,
+        "id",
+        HELP_SERVER_ID,
+        &mut server.id,
+        "cloudflare",
+        220.0,
+        ("dns_server_id", index),
+    );
+    super::optional_text_row(
+        ui,
+        "clientIP",
+        HELP_SERVER_CLIENT_IP,
+        &mut server.client_ip,
+        "1.2.3.4",
+        220.0,
+        ("dns_server_client_ip", index),
+    );
 
     ui.horizontal(|ui| {
         field_label(ui, "queryStrategy", HELP_SERVER_QUERY_STRATEGY);
-        optional_query_strategy_combo(ui, ("dns_server_query_strategy", index), &mut server.query_strategy);
+        optional_query_strategy_combo(
+            ui,
+            ("dns_server_query_strategy", index),
+            &mut server.query_strategy,
+        );
     });
     ui.horizontal(|ui| {
         field_label(ui, "disableCache", HELP_SERVER_DISABLE_CACHE);
-        optional_bool_combo(ui, ("dns_server_disable_cache", index), &mut server.disable_cache);
+        optional_bool_combo(
+            ui,
+            ("dns_server_disable_cache", index),
+            &mut server.disable_cache,
+        );
     });
     ui.horizontal(|ui| {
         field_label(ui, "serveStale", HELP_SERVER_SERVE_STALE);
-        optional_bool_combo(ui, ("dns_server_serve_stale", index), &mut server.serve_stale);
+        optional_bool_combo(
+            ui,
+            ("dns_server_serve_stale", index),
+            &mut server.serve_stale,
+        );
     });
     optional_i64_row(
         ui,
@@ -766,9 +910,19 @@ fn show_host_edit_form(
     });
     ui.horizontal(|ui| {
         field_label(ui, "domain", HELP_HOST_DOMAIN);
-        ui.add(TextEdit::singleline(&mut host.domain).desired_width(220.0).hint_text("example.com"));
+        ui.add(
+            TextEdit::singleline(&mut host.domain)
+                .desired_width(220.0)
+                .hint_text("example.com"),
+        );
     });
-    help_multiline_list_row(ui, "targets (one per line)", HELP_HOST_TARGETS, &mut host.targets, ("dns_host_targets", index));
+    help_multiline_list_row(
+        ui,
+        "targets (one per line)",
+        HELP_HOST_TARGETS,
+        &mut host.targets,
+        ("dns_host_targets", index),
+    );
 }
 
 // ─── Small editing widgets ──────────────────────────────────────────────────
@@ -805,7 +959,10 @@ fn optional_u32_row(
         ui.horizontal(|ui| {
             help_button(ui, label, help);
             ui.checkbox(&mut enabled, label);
-            ui.add_enabled(enabled, egui::DragValue::new(&mut number).range(0..=u32::MAX));
+            ui.add_enabled(
+                enabled,
+                egui::DragValue::new(&mut number).range(0..=u32::MAX),
+            );
         });
     });
     *value = if enabled { Some(number) } else { None };
@@ -824,13 +981,20 @@ fn optional_i64_row(
         ui.horizontal(|ui| {
             help_button(ui, label, help);
             ui.checkbox(&mut enabled, label);
-            ui.add_enabled(enabled, egui::DragValue::new(&mut number).range(0..=i64::MAX));
+            ui.add_enabled(
+                enabled,
+                egui::DragValue::new(&mut number).range(0..=i64::MAX),
+            );
         });
     });
     *value = if enabled { Some(number) } else { None };
 }
 
-fn query_strategy_combo(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, value: &mut QueryStrategy) {
+fn query_strategy_combo(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    value: &mut QueryStrategy,
+) {
     egui::ComboBox::from_id_salt(id)
         .selected_text(value.display_label())
         .show_ui(ui, |ui| {
@@ -871,7 +1035,11 @@ fn optional_query_strategy_combo(
         });
 }
 
-fn optional_bool_combo(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, value: &mut Option<bool>) {
+fn optional_bool_combo(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    value: &mut Option<bool>,
+) {
     let selected_text = match value {
         Some(true) => "On",
         Some(false) => "Off",
@@ -885,4 +1053,3 @@ fn optional_bool_combo(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, 
             ui.selectable_value(value, Some(false), "Off");
         });
 }
-

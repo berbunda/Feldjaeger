@@ -137,7 +137,10 @@ pub fn realm_settings_to_value(draft: &RealmSettings) -> Value {
     }
     apply_optional_string(&mut object, "ipMode", &draft.ip_mode);
     if let Some(port_mapping) = &draft.port_mapping {
-        object.insert("portMapping".to_owned(), port_mapping_to_value(port_mapping));
+        object.insert(
+            "portMapping".to_owned(),
+            port_mapping_to_value(port_mapping),
+        );
     }
     apply_extras(&mut object, &draft.extras);
     Value::Object(object)
@@ -145,7 +148,10 @@ pub fn realm_settings_to_value(draft: &RealmSettings) -> Value {
 
 /// `true` when the core recognizes `ip_mode` (case-insensitive) or it is empty (= `dual`).
 pub fn realm_ip_mode_is_known(ip_mode: &str) -> bool {
-    ip_mode.is_empty() || REALM_IP_MODES.iter().any(|mode| ip_mode.eq_ignore_ascii_case(mode))
+    ip_mode.is_empty()
+        || REALM_IP_MODES
+            .iter()
+            .any(|mode| ip_mode.eq_ignore_ascii_case(mode))
 }
 
 /// Validates a `realm` layer like `Realm.Build()` (`url`, non-empty `stunServers` that split as
@@ -164,7 +170,8 @@ pub fn validate_realm_settings(draft: &RealmSettings) -> Result<(), String> {
         return Err("stunServers: at least one host:port is required".to_owned());
     }
     for server in &draft.stun_servers {
-        let (_, port) = split_host_port(server).map_err(|error| format!("stunServers: \"{server}\": {error}"))?;
+        let (_, port) = split_host_port(server)
+            .map_err(|error| format!("stunServers: \"{server}\": {error}"))?;
         if parse_port(port).is_none() {
             return Err(format!(
                 "stunServers: \"{server}\": port must be a number 1–65535 (Xray-core skips the server otherwise)"
@@ -291,7 +298,11 @@ pub fn parse_realm_url(text: &str) -> Result<RealmUrl, String> {
     let scheme = match scheme.to_ascii_lowercase().as_str() {
         "realm" => RealmScheme::Https,
         "realm+http" => RealmScheme::Http,
-        _ => return Err(format!("invalid scheme \"{scheme}\" (expected realm or realm+http)")),
+        _ => {
+            return Err(format!(
+                "invalid scheme \"{scheme}\" (expected realm or realm+http)"
+            ));
+        }
     };
     // Fragment first, then query — the order `url.Parse` uses.
     let suffix_at = rest.find(['?', '#']).unwrap_or(rest.len());
@@ -317,7 +328,8 @@ pub fn parse_realm_url(text: &str) -> Result<RealmUrl, String> {
         token: percent_decode(userinfo).map_err(|error| format!("token: {error}"))?,
         host: host.to_owned(),
         port: port.to_owned(),
-        id: percent_decode(path.strip_prefix('/').unwrap_or(path)).map_err(|error| format!("id: {error}"))?,
+        id: percent_decode(path.strip_prefix('/').unwrap_or(path))
+            .map_err(|error| format!("id: {error}"))?,
         suffix: suffix.to_owned(),
     })
 }
@@ -394,7 +406,12 @@ fn percent_decode(text: &str) -> Result<String, String> {
             let hex = text
                 .get(index + 1..index + 3)
                 .filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
-                .ok_or_else(|| format!("invalid escape \"{}\"", &text[index..text.len().min(index + 3)]))?;
+                .ok_or_else(|| {
+                    format!(
+                        "invalid escape \"{}\"",
+                        &text[index..text.len().min(index + 3)]
+                    )
+                })?;
             decoded.push(u8::from_str_radix(hex, 16).map_err(|error| error.to_string())?);
             index += 3;
         } else {
@@ -444,14 +461,23 @@ mod tests {
 
     #[test]
     fn unrepresentable_port_mapping_falls_back_to_raw_json() {
-        for mapping in [json!("on"), json!({"enabled": "yes"}), json!({"timeout": 1.5}), json!({"lifetime": "10"})] {
-            assert!(parse_realm_settings(&json!({"portMapping": mapping})).is_none(), "{mapping}");
+        for mapping in [
+            json!("on"),
+            json!({"enabled": "yes"}),
+            json!({"timeout": 1.5}),
+            json!({"lifetime": "10"}),
+        ] {
+            assert!(
+                parse_realm_settings(&json!({"portMapping": mapping})).is_none(),
+                "{mapping}"
+            );
         }
     }
 
     #[test]
     fn url_parses_like_build() {
-        let url = parse_realm_url("REALM+HTTP://a%3Ab+c@[2001:db8::1]:8080/team%2Fone/x?q=1#f").expect("parsed");
+        let url = parse_realm_url("REALM+HTTP://a%3Ab+c@[2001:db8::1]:8080/team%2Fone/x?q=1#f")
+            .expect("parsed");
         assert_eq!(
             url,
             RealmUrl {
@@ -464,7 +490,10 @@ mod tests {
             }
         );
         // A `:` in the userinfo is part of the token (Build() reads `u.User.String()`).
-        assert_eq!(parse_realm_url("realm://user:pass@h/id").unwrap().token, "user:pass");
+        assert_eq!(
+            parse_realm_url("realm://user:pass@h/id").unwrap().token,
+            "user:pass"
+        );
         // `@` in the token: the last `@` ends the userinfo, like `url.Parse`.
         assert_eq!(parse_realm_url("realm://a@b@h/id").unwrap().token, "a@b");
         // Empty port = scheme default.
@@ -496,7 +525,11 @@ mod tests {
         assert!(check("realm://t@h/").unwrap_err().contains("id"));
         assert!(check("realm://t@h").unwrap_err().contains("id"));
         assert!(check("realm://t@h:0/id").unwrap_err().contains("1–65535"));
-        assert!(check("realm://t@h:70000/id").unwrap_err().contains("1–65535"));
+        assert!(
+            check("realm://t@h:70000/id")
+                .unwrap_err()
+                .contains("1–65535")
+        );
     }
 
     #[test]
@@ -524,33 +557,67 @@ mod tests {
             assert_eq!(parse_realm_url(&text), Ok(url), "{text}");
         }
         assert_eq!(
-            RealmUrl { host: "h".to_owned(), token: "t".to_owned(), id: "r".to_owned(), ..RealmUrl::default() }
-                .to_url_text(),
+            RealmUrl {
+                host: "h".to_owned(),
+                token: "t".to_owned(),
+                id: "r".to_owned(),
+                ..RealmUrl::default()
+            }
+            .to_url_text(),
             "realm://t@h/r"
         );
     }
 
     #[test]
     fn settings_validation_mirrors_build_and_runtime() {
-        let valid = |settings: Value| validate_realm_settings(&parse_realm_settings(&settings).expect("parsed"));
+        let valid = |settings: Value| {
+            validate_realm_settings(&parse_realm_settings(&settings).expect("parsed"))
+        };
         let base = |extra: Value| {
-            let mut settings = json!({"url": "realm://t@h/id", "stunServers": ["stun.example.com:3478"]});
-            settings.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            let mut settings =
+                json!({"url": "realm://t@h/id", "stunServers": ["stun.example.com:3478"]});
+            settings
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
             settings
         };
         assert_eq!(valid(base(json!({}))), Ok(()));
-        assert_eq!(valid(base(json!({"stunServers": ["[::1]:3478", "1.2.3.4:19302"]}))), Ok(()));
+        assert_eq!(
+            valid(base(
+                json!({"stunServers": ["[::1]:3478", "1.2.3.4:19302"]})
+            )),
+            Ok(())
+        );
         // An unknown ipMode is not an error in the core (it means dual).
         assert_eq!(valid(base(json!({"ipMode": "both"}))), Ok(()));
         for (bad, needle) in [
-            (json!({"stunServers": ["stun.example.com:3478"]}), "url is required"),
+            (
+                json!({"stunServers": ["stun.example.com:3478"]}),
+                "url is required",
+            ),
             (base(json!({"url": "realm://h/id"})), "url: token"),
             (base(json!({"stunServers": []})), "at least one"),
-            (base(json!({"stunServers": ["stun.example.com"]})), "missing port"),
-            (base(json!({"stunServers": ["::1:3478"]})), "too many colons"),
-            (base(json!({"stunServers": ["stun.example.com:stun"]})), "port must be a number"),
-            (base(json!({"portMapping": {"enabled": true, "timeout": -1}})), "portMapping.timeout"),
-            (base(json!({"portMapping": {"lifetime": -5}})), "portMapping.lifetime"),
+            (
+                base(json!({"stunServers": ["stun.example.com"]})),
+                "missing port",
+            ),
+            (
+                base(json!({"stunServers": ["::1:3478"]})),
+                "too many colons",
+            ),
+            (
+                base(json!({"stunServers": ["stun.example.com:stun"]})),
+                "port must be a number",
+            ),
+            (
+                base(json!({"portMapping": {"enabled": true, "timeout": -1}})),
+                "portMapping.timeout",
+            ),
+            (
+                base(json!({"portMapping": {"lifetime": -5}})),
+                "portMapping.lifetime",
+            ),
         ] {
             let error = valid(bad.clone()).expect_err(&bad.to_string());
             assert!(error.contains(needle), "{bad}: {error}");

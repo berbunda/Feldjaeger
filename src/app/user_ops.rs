@@ -235,8 +235,7 @@ where
         }
     };
 
-    let write_result =
-        write_modified_file(remote, &session, &outcome, &validate_hint).await;
+    let write_result = write_modified_file(remote, &session, &outcome, &validate_hint).await;
 
     if let Err(error) = session.disconnect().await {
         warn!(
@@ -271,14 +270,7 @@ async fn write_modified_file<S: SshSession + Sync>(
         )
     })?;
 
-    write_config_validated(
-        remote,
-        session,
-        &path,
-        &outcome.serialized,
-        validate_hint,
-    )
-    .await
+    write_config_validated(remote, session, &path, &outcome.serialized, validate_hint).await
 }
 
 fn sanitize_detail(message: &str) -> String {

@@ -57,9 +57,7 @@ where
                 detail = %crate::logging::redact::sanitize_detail(error.message().as_str()),
                 "Xray dns settings validation failed"
             );
-            return DnsSettingsMutationOutcome {
-                result: Err(error),
-            };
+            return DnsSettingsMutationOutcome { result: Err(error) };
         }
     };
 
@@ -100,9 +98,7 @@ where
                 result: Ok(DnsSettingsMutationSuccess { editable }),
             }
         }
-        Err(error) => DnsSettingsMutationOutcome {
-            result: Err(error),
-        },
+        Err(error) => DnsSettingsMutationOutcome { result: Err(error) },
     }
 }
 

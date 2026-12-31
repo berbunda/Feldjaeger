@@ -69,6 +69,17 @@ where
         }
     };
 
+    if let Err(error) = crate::xray::recover_pending(&session, init).await {
+        let _ = session.disconnect().await;
+        return DiscoveryOutcome {
+            state: DiscoveryState::Failed {
+                kind: DiscoveryErrorKind::Unexpected,
+                detail: error.detail().to_owned(),
+            },
+            config: LoadedConfigSnapshot::None,
+            share_materials: ShareMaterialStore::new(),
+        };
+    }
     let discovery = XrayDiscoveryService::new();
     let result = discovery.discover(&session, init).await;
 

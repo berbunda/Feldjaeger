@@ -10,16 +10,16 @@ use super::{HelpText, optional_string_combo};
 use crate::app::{
     ApplicationService, BLACKHOLE_RESPONSE_TYPES, DNS_REWRITE_NETWORKS, DNS_RULE_ACTIONS,
     DnsRuleDraft, FREEDOM_DEFAULT_BLOCK_DELAY, FREEDOM_FINAL_RULE_ACTIONS,
-    FREEDOM_FINAL_RULE_NETWORKS, FREEDOM_FINAL_RULE_LOG_LEVELS, FREEDOM_PROXY_PROTOCOL_VERSIONS,
-    FreedomFinalRuleDraft, MISSING_FIELD,
-    HYSTERIA_OUTBOUND_VERSION, MUX_XUDP_CONCURRENCY_DOCUMENTED_MAX, MUX_XUDP_PROXY_UDP443_VALUES,
-    OutboundKind,
-    OutboundMux, OutboundSettingsDraft, OutboundsPageState, OutboundsSortColumn,
-    outbound_row_display, validate_outbound_mux,
+    FREEDOM_FINAL_RULE_LOG_LEVELS, FREEDOM_FINAL_RULE_NETWORKS, FREEDOM_PROXY_PROTOCOL_VERSIONS,
+    FreedomFinalRuleDraft, HYSTERIA_OUTBOUND_VERSION, MISSING_FIELD,
+    MUX_XUDP_CONCURRENCY_DOCUMENTED_MAX, MUX_XUDP_PROXY_UDP443_VALUES, OutboundKind, OutboundMux,
+    OutboundSettingsDraft, OutboundsPageState, OutboundsSortColumn, outbound_row_display,
+    validate_outbound_mux,
 };
 use crate::xray::{
-    CompatibilityWarning, CompatibilityWarningId, OutboundSummary, outbound_protocol_has_transport,
-    LoopbackRouting, SHELL_EDITABLE_PROTOCOLS, outbound_protocol_uses_sockopt, validate_send_through,
+    CompatibilityWarning, CompatibilityWarningId, LoopbackRouting, OutboundSummary,
+    SHELL_EDITABLE_PROTOCOLS, outbound_protocol_has_transport, outbound_protocol_uses_sockopt,
+    validate_send_through,
 };
 
 // ─── Field help text (Roadmap §4.4) ──────────────────────────────────────────
@@ -90,9 +90,9 @@ const HELP_FREEDOM_FINAL_RULES: HelpText = HelpText::new(
 );
 const HELP_FINAL_RULE_ACTION: HelpText = HelpText::new(
     "allow — let the connection through; block — hold it open for delay seconds, then \
-     close it. delay, logLevel and the legacy blockDelay are only supported for block.",
+     close it. reply (26.12.22+), delay, logLevel and the legacy blockDelay are only supported for block.",
     "allow — пропустить подключение; block — удерживать его delay секунд, затем закрыть. \
-     delay, logLevel и прежний blockDelay допустимы только для block.",
+     reply (с 26.12.22), delay, logLevel и прежний blockDelay допустимы только для block.",
 );
 const HELP_FINAL_RULE_NETWORK: HelpText = HelpText::new(
     "tcp, udp or tcp,udp; (any) = every network.",
@@ -401,6 +401,7 @@ pub fn show(ui: &mut Ui, service: &mut ApplicationService) {
     service.tick_outbounds_page_status();
     show_delete_outbound_dialog(ui, service);
     show_duplicate_outbound_dialog(ui, service);
+    show_endpoint_migration(ui, service);
     show_rename_outbound_dialog(ui, service);
     show_raw_json_outbound_dialog(ui, service);
     // The "h" buttons of the Outbound Shell and its Stream / Security / Socket options / FinalMask
@@ -408,6 +409,7 @@ pub fn show(ui: &mut Ui, service: &mut ApplicationService) {
     super::show_help_dialog(ui);
 
     ui.heading("Outbounds");
+    super::xray_management::show_compatibility(ui, service, false);
     ui.add(
         egui::Label::new(
             RichText::new(
@@ -611,11 +613,7 @@ fn sortable_header(
 ) {
     let sort = service.outbounds_sort();
     let marker = if active == column {
-        if sort.ascending {
-            " ▲"
-        } else {
-            " ▼"
-        }
+        if sort.ascending { " ▲" } else { " ▼" }
     } else {
         ""
     };
@@ -628,7 +626,12 @@ fn sortable_header(
     }
 }
 
-fn cell_with_menu(ui: &mut Ui, service: &mut ApplicationService, row: &OutboundSummary, text: &str) {
+fn cell_with_menu(
+    ui: &mut Ui,
+    service: &mut ApplicationService,
+    row: &OutboundSummary,
+    text: &str,
+) {
     let response = ui.add(egui::Label::new(text).sense(Sense::click()));
     show_outbound_context_menu(&response, service, row);
 }
@@ -660,9 +663,7 @@ fn show_outbound_context_menu(
         if ui
             .add_enabled(edit_ok && !busy, egui::Button::new("Edit"))
             .on_disabled_hover_text(format!(
-                "Shell editing is available for {SHELL_EDITABLE_PROTOCOLS} outbounds only — a legacy VLESS \
-                 vnext[] / Trojan servers[] outbound opens only when it has one server (with one \
-                 user) (Save converts it to the flat form); any other must be edited via Raw JSON",
+                "Shell editing is available for {SHELL_EDITABLE_PROTOCOLS}. Review conflicting or unsupported nested fields in Raw JSON.",
             ))
             .clicked()
         {
@@ -692,10 +693,42 @@ fn show_outbound_context_menu(
             ui.close();
         }
 
-        let duplicate_ok = is_shell_kind(row.kind());
+        if edit_ok && service.supports_firewall() && row.protocol.as_deref().is_some_and(|v| v.eq_ignore_ascii_case("blackhole") || v.eq_ignore_ascii_case("block")) {
+            match service.preview_blackhole_conversion(row.index) {
+                Ok(preview)=>{
+                    if ui.add_enabled(!busy,egui::Button::new("Convert to Freedom firewall…")).clicked(){
+                        let pending=EndpointDialog{tag:row.tag.clone().unwrap_or_else(||format!("Outbound #{}",row.index+1)),preview:Ok(preview),error:None};
+                        ui.ctx().data_mut(|d| d.insert_temp(endpoint_dialog_id(),pending));
+                        ui.close();
+                    }
+                },
+                Err(reason)=>{ui.label(egui::RichText::new(reason).color(Color32::YELLOW));}
+            }
+        }
+        let needs_conversion = service.outbound_duplicate_requires_migration(row.index);
+        if edit_ok
+            && let Some(key) = service.outbound_nested_key(row.index)
+            && ui.add_enabled(
+                !busy,
+                egui::Button::new(format!("Convert settings.{key} to flat settings…")),
+            ).clicked()
+        {
+            let pending = EndpointDialog {
+                tag: row.tag.clone().unwrap_or_else(|| format!("Outbound #{}", row.index + 1)),
+                preview: service.preview_endpoint_migration(row.index),
+                error: None,
+            };
+            ui.ctx().data_mut(|d| d.insert_temp(endpoint_dialog_id(), pending));
+            ui.close();
+        }
+        let duplicate_ok = edit_ok && !needs_conversion;
         if ui
             .add_enabled(duplicate_ok && !busy, egui::Button::new("Duplicate"))
-            .on_disabled_hover_text(format!("Duplicate is available for {SHELL_EDITABLE_PROTOCOLS} outbounds only"))
+            .on_disabled_hover_text(if needs_conversion {
+                "Convert nested settings before duplicating on this core.".to_owned()
+            } else {
+                format!("Duplicate is available for {SHELL_EDITABLE_PROTOCOLS} outbounds only")
+            })
             .clicked()
         {
             set_pending_outbound_duplicate(
@@ -818,10 +851,7 @@ fn show_delete_outbound_dialog(ui: &mut Ui, service: &mut ApplicationService) {
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 let busy = service.is_outbound_mutation_busy();
-                if ui
-                    .add_enabled(!busy, egui::Button::new("Delete"))
-                    .clicked()
-                {
+                if ui.add_enabled(!busy, egui::Button::new("Delete")).clicked() {
                     match service.start_delete_outbound(pending.index) {
                         Ok(()) => clear_pending_outbound_delete(ui),
                         Err(message) => {
@@ -844,6 +874,71 @@ fn show_delete_outbound_dialog(ui: &mut Ui, service: &mut ApplicationService) {
     if !open {
         clear_pending_outbound_delete(ui);
     }
+}
+
+#[derive(Clone)]
+struct EndpointDialog {
+    tag: String,
+    preview: Result<crate::app::EndpointMigrationPreview, String>,
+    error: Option<String>,
+}
+
+fn endpoint_dialog_id() -> egui::Id {
+    egui::Id::unique("outbound_endpoint_conversion")
+}
+
+fn show_endpoint_migration(ui: &mut Ui, service: &mut ApplicationService) {
+    let id = endpoint_dialog_id();
+    let Some(mut pending) = ui.ctx().data(|d| d.get_temp::<EndpointDialog>(id)) else {
+        return;
+    };
+    let mut open = true;
+    let mut closed = false;
+    egui::Window::new("Review outbound conversion")
+        .collapsible(false)
+        .default_width(510.0)
+        .open(&mut open)
+        .show(ui.ctx(), |ui| {
+            ui.strong(&pending.tag);
+            match &pending.preview {
+                Err(reason) => {
+                    ui.label(reason);
+                    ui.label("The original is unchanged. Review this outbound in Raw JSON.");
+                }
+                Ok(preview) => {
+                    let label = if preview.key=="blackhole" {
+                        ui.label("Replace Blackhole with one unconditional Freedom block. Keep the response, tag and routing. Delay is zero and logging is disabled. Older cores ignore firewall and may allow traffic.");
+                        "Replace with Freedom and save".to_owned()
+                    } else {
+                    ui.label(format!(
+                        "Xray 26.12.22 rejects settings.{}. Move the endpoint fields into settings \
+                         and remove the nested array. The tag and routing references stay unchanged.",
+                        preview.key
+                    ));
+                    format!("Remove {} and save flat settings", preview.key)};
+                    super::json_diff_preview(ui, &preview.entries);
+                    if ui.add_enabled(!service.is_outbound_mutation_busy(), egui::Button::new(label)).clicked() {
+                        match service.start_endpoint_migration(preview) {
+                            Ok(()) => closed = true,
+                            Err(e) => pending.error = Some(e),
+                        }
+                    }
+                }
+            }
+            if let Some(error) = &pending.error {
+                ui.colored_label(Color32::RED, error);
+            }
+            if ui.button("Cancel").clicked() {
+                closed = true;
+            }
+        });
+    ui.ctx().data_mut(|d| {
+        if !open || closed {
+            d.remove::<EndpointDialog>(id)
+        } else {
+            d.insert_temp(id, pending);
+        }
+    });
 }
 
 #[derive(Clone)]
@@ -1243,9 +1338,26 @@ fn show_outbound_editor_pane(ui: &mut Ui, service: &mut ApplicationService) {
 
     let busy = service.is_outbound_mutation_busy();
     ui.horizontal(|ui| {
-        let save_label = if is_add { "Add Outbound" } else { "Save" };
+        let legacy = service
+            .outbound_editor_session()
+            .filter(|s| !s.is_add)
+            .and_then(|s| service.outbound_nested_key(s.outbound_index));
+        let reviewed = service
+            .outbound_editor_session()
+            .is_some_and(|s| s.diff_preview.is_some());
+        let save_label = if is_add {
+            "Add Outbound".to_owned()
+        } else if let Some(key) = legacy {
+            format!("Remove {key} and save flat settings")
+        } else {
+            "Save".to_owned()
+        };
         if ui
-            .add_enabled(!busy, egui::Button::new(save_label))
+            .add_enabled(
+                !busy && (legacy.is_none() || reviewed),
+                egui::Button::new(save_label),
+            )
+            .on_disabled_hover_text("Preview the conversion before saving.")
             .clicked()
         {
             let result = if is_add {
@@ -1260,10 +1372,9 @@ fn show_outbound_editor_pane(ui: &mut Ui, service: &mut ApplicationService) {
         if ui
             .add_enabled(!busy, egui::Button::new("Preview changes"))
             .clicked()
+            && let Err(e) = service.preview_outbound_shell_diff()
         {
-            if let Err(e) = service.preview_outbound_shell_diff() {
-                service.show_status_message(e);
-            }
+            service.show_status_message(e);
         }
         if ui.button("Cancel").clicked() {
             service.cancel_outbound_editor_session();
@@ -1315,8 +1426,14 @@ fn show_outbound_general_edit(ui: &mut Ui, service: &mut ApplicationService, is_
     // Checked live with the same rule as Save (Roadmap §4.2), plus the core's precedence:
     // `SetOutboundGateway` skips sendThrough while sockopt.dialerProxy is set.
     if let Err(message) = validate_send_through(&send_through) {
-        ui.label(RichText::new(message).size(12.0).color(Color32::from_rgb(220, 80, 80)));
-    } else if !send_through.trim().is_empty() && !session.stream.sockopt.dialer_proxy.trim().is_empty() {
+        ui.label(
+            RichText::new(message)
+                .size(12.0)
+                .color(Color32::from_rgb(220, 80, 80)),
+        );
+    } else if !send_through.trim().is_empty()
+        && !session.stream.sockopt.dialer_proxy.trim().is_empty()
+    {
         ui.label(
             RichText::new("sendThrough is not used while Socket options → dialerProxy is set.")
                 .size(12.0)
@@ -1334,17 +1451,27 @@ fn show_outbound_general_edit(ui: &mut Ui, service: &mut ApplicationService, is_
     };
     let pending = general.migrate_proxy_settings;
     ui.add_space(6.0);
-    let tag = if legacy.tag.is_empty() { MISSING_FIELD } else { legacy.tag.as_str() };
+    let tag = if legacy.tag.is_empty() {
+        MISSING_FIELD
+    } else {
+        legacy.tag.as_str()
+    };
     ui.label(format!(
         "proxySettings (on disk): tag {tag}{}",
-        if legacy.transport_layer { ", transportLayer" } else { "" }
+        if legacy.transport_layer {
+            ", transportLayer"
+        } else {
+            ""
+        }
     ));
     show_outbound_compatibility_warnings(ui, &proxy_settings_warnings);
     if pending {
         ui.label(
-            RichText::new("Migration pending — proxySettings is removed on Save (see the preview).")
-                .size(12.0)
-                .color(Color32::from_rgb(140, 140, 140)),
+            RichText::new(
+                "Migration pending — proxySettings is removed on Save (see the preview).",
+            )
+            .size(12.0)
+            .color(Color32::from_rgb(140, 140, 140)),
         );
         return;
     }
@@ -1362,9 +1489,139 @@ fn show_outbound_general_edit(ui: &mut Ui, service: &mut ApplicationService, is_
     }
 }
 
+const HELP_MULTIPLEX: HelpText = HelpText::new(
+    "Xray 26.12.22 reads settings.multiplex on VLESS. A zero inner limit turns that pool off. Without a dedicated XUDP pool, UDP shares TCP when active. Zero reuse means 1024. UDP/443 defaults to reject. XDRIVE enables TCP automatically, raises active pools to at least 128 and uses 65535 reuses. Transport xmux is independent.",
+    "С 26.12.22 VLESS читает settings.multiplex. Нулевой лимит отключает пул. Без отдельного XUDP трафик UDP использует активный TCP-пул. Ноль повторов означает 1024. По умолчанию UDP/443 отклоняется. XDRIVE автоматически включает TCP, повышает лимит активных пулов до 128 при меньшем значении и использует 65535 повторов. Транспортный xmux настраивается отдельно.",
+);
+
+fn show_protocol_multiplex(ui: &mut Ui, service: &mut ApplicationService) {
+    use crate::app::MuxMigration;
+    let Some(view) = service.multiplex_view() else {
+        return;
+    };
+    ui.separator();
+    ui.horizontal(|ui| {
+        super::help_button(ui, "settings.multiplex", HELP_MULTIPLEX);
+        ui.strong("VLESS · settings.multiplex");
+    });
+    if !view.modern {
+        ui.label("The following limits apply from Xray 26.12.22. Check the installed version in Discovery.");
+    }
+    if view.removing {
+        ui.label("Legacy mux will be removed on Save. Review the diff before saving.");
+    } else if view.has_legacy {
+        if view.modern {
+            ui.label("The core ignores legacy mux. Conversion removes it on Save.");
+        } else {
+            ui.label("Conversion prepares a second object for 26.12.22 and keeps legacy mux.");
+        }
+        if !view.has_new {
+            ui.label("Choose the version that last used legacy mux to calculate effective limits.");
+        }
+        if view.has_new {
+            ui.label("Both forms exist. Existing settings.multiplex is preserved. Review the limits below.");
+        }
+        let mut action = None;
+        ui.horizontal_wrapped(|ui| {
+            if !view.has_new {
+                if ui.button("Convert from 26.11.9").clicked() {
+                    action = Some(MuxMigration::FromNovember);
+                }
+                if ui.button("Convert from earlier core").clicked() {
+                    action = Some(MuxMigration::FromEarlier);
+                }
+            }
+            if view.modern && ui.button("Remove legacy mux only").clicked() {
+                action = Some(MuxMigration::RemoveLegacy);
+            }
+        });
+        if let Some(action) = action {
+            match service.stage_mux_migration(action) {
+                Ok(()) => service.show_status_message(
+                    "Multiplex changes staged. Review the preview before Save.",
+                ),
+                Err(reason) => service.show_status_message(reason),
+            }
+            return;
+        }
+    }
+    if !view.modern && !view.has_new {
+        return;
+    }
+    if let Some(edit) = service.outbound_editor_session_mut()
+        && let OutboundSettingsDraft::Vless(v) = &mut edit.settings
+    {
+        let draft = &mut v.multiplex;
+        if draft.unsupported {
+            ui.label("Unsupported Multiplex shape preserved. Review Raw JSON.");
+            return;
+        }
+        let mut changed = false;
+        egui::Grid::new("vless_multiplex_limits")
+            .num_columns(2)
+            .show(ui, |ui| {
+                for (i, key) in [
+                    "maxInnerConns",
+                    "xudpMaxInnerConns",
+                    "maxReuseTimes",
+                    "xudpMaxReuseTimes",
+                ]
+                .iter()
+                .enumerate()
+                {
+                    ui.label(*key);
+                    changed |= ui
+                        .add(
+                            egui::TextEdit::singleline(&mut draft.limits[i])
+                                .hint_text(if i < 2 { "0" } else { "1024" })
+                                .desired_width(140.0),
+                        )
+                        .changed();
+                    ui.end_row();
+                }
+                ui.label("xudpProxyUDP443");
+                changed |= optional_string_combo(
+                    ui,
+                    "multiplex_udp443",
+                    &mut draft.udp443,
+                    MUX_XUDP_PROXY_UDP443_VALUES,
+                );
+                ui.end_row();
+            });
+        if changed {
+            edit.diff_preview = None;
+        }
+    }
+    match view.description {
+        Ok(text) => {
+            ui.label(text);
+        }
+        Err(message) => {
+            ui.colored_label(Color32::RED, message);
+        }
+    }
+}
+
 /// Mux section (Roadmap §4.2): the full editor on proxy outbounds; elsewhere — and for a `mux`
 /// the core cannot load — only a "Remove mux" for one found on disk.
 fn show_outbound_mux_edit(ui: &mut Ui, service: &mut ApplicationService, protocol: &str) {
+    if protocol == "vless" {
+        show_protocol_multiplex(ui, service);
+    }
+    if service.protocol_multiplex_active() {
+        if protocol != "vless"
+            && let Some(edit) = service.outbound_editor_session_mut()
+            && let Some(mux) = &mut edit.general.mux
+            && !mux.is_empty()
+        {
+            ui.label("Xray 26.12.22 ignores outbound mux. This protocol has no Multiplex editor.");
+            if ui.button("Remove entire legacy mux").clicked() {
+                *mux = OutboundMux::default();
+                edit.diff_preview = None;
+            }
+        }
+        return;
+    }
     let behavior = service.outbound_mux_behavior();
     // Computing warnings borrows the service immutably, so before the mutable session borrow.
     let mux_warnings: Vec<_> = service
@@ -1401,7 +1658,11 @@ fn show_outbound_mux_edit(ui: &mut Ui, service: &mut ApplicationService, protoco
             Some(reason) => format!("mux on disk cannot be edited here: {reason}."),
             None => format!("{protocol} outbounds cannot use Mux."),
         };
-        ui.label(RichText::new(note).size(12.0).color(Color32::from_rgb(140, 140, 140)));
+        ui.label(
+            RichText::new(note)
+                .size(12.0)
+                .color(Color32::from_rgb(140, 140, 140)),
+        );
         if ui
             .button("Remove mux")
             .on_hover_text("Removes the whole mux object on Save; \"Preview changes\" shows it")
@@ -1418,22 +1679,38 @@ fn show_outbound_mux_edit(ui: &mut Ui, service: &mut ApplicationService, protoco
         .spacing([16.0, 6.0])
         .show(ui, |ui| {
             super::field_label(ui, "concurrency", HELP_MUX_CONCURRENCY);
-            ui.add(egui::TextEdit::singleline(&mut mux.concurrency).desired_width(80.0)
-                .hint_text(behavior.default_concurrency.to_string()));
+            ui.add(
+                egui::TextEdit::singleline(&mut mux.concurrency)
+                    .desired_width(80.0)
+                    .hint_text(behavior.default_concurrency.to_string()),
+            );
             ui.end_row();
 
             super::field_label(ui, "xudpConcurrency", HELP_MUX_XUDP_CONCURRENCY);
-            ui.add(egui::TextEdit::singleline(&mut mux.xudp_concurrency).desired_width(80.0).hint_text("0"));
+            ui.add(
+                egui::TextEdit::singleline(&mut mux.xudp_concurrency)
+                    .desired_width(80.0)
+                    .hint_text("0"),
+            );
             ui.end_row();
 
             super::field_label(ui, "xudpProxyUDP443", HELP_MUX_XUDP_PROXY_UDP443);
-            optional_string_combo(ui, "outbound_mux_udp443", &mut mux.xudp_proxy_udp443, MUX_XUDP_PROXY_UDP443_VALUES);
+            optional_string_combo(
+                ui,
+                "outbound_mux_udp443",
+                &mut mux.xudp_proxy_udp443,
+                MUX_XUDP_PROXY_UDP443_VALUES,
+            );
             ui.end_row();
         });
 
     // Checked live with the same rule as Save; the rest are values the core accepts but caps.
     if let Err(message) = validate_outbound_mux(mux) {
-        ui.label(RichText::new(message).size(12.0).color(Color32::from_rgb(220, 80, 80)));
+        ui.label(
+            RichText::new(message)
+                .size(12.0)
+                .color(Color32::from_rgb(220, 80, 80)),
+        );
     }
     let number = |text: &str| text.trim().parse::<i64>().ok();
     let tcp = match behavior.effective_concurrency {
@@ -1447,15 +1724,23 @@ fn show_outbound_mux_edit(ui: &mut Ui, service: &mut ApplicationService, protoco
         Some(value) => value.to_string(),
         None => "invalid".to_owned(),
     };
-    ui.label(RichText::new(format!(
-        "When enabled: effective TCP concurrency {tcp}; XUDP {udp}; connection reuse limit {}.",
-        behavior.connection_reuse_limit,
-    )).size(12.0));
+    ui.label(
+        RichText::new(format!(
+            "When enabled: effective TCP concurrency {tcp}; XUDP {udp}; connection reuse limit {}.",
+            behavior.connection_reuse_limit,
+        ))
+        .size(12.0),
+    );
     if !behavior.version_known {
-        ui.label(RichText::new("Xray version unknown: assuming v26.11.9+ Mux defaults.")
-            .size(12.0).color(Color32::from_rgb(210, 170, 40)));
+        ui.label(
+            RichText::new("Xray version unknown: assuming v26.11.9+ Mux defaults.")
+                .size(12.0)
+                .color(Color32::from_rgb(210, 170, 40)),
+        );
     }
-    if number(&mux.xudp_concurrency).is_some_and(|value| value > MUX_XUDP_CONCURRENCY_DOCUMENTED_MAX) {
+    if number(&mux.xudp_concurrency)
+        .is_some_and(|value| value > MUX_XUDP_CONCURRENCY_DOCUMENTED_MAX)
+    {
         ui.label(
             RichText::new(format!(
                 "xudpConcurrency above the documented maximum {MUX_XUDP_CONCURRENCY_DOCUMENTED_MAX}."
@@ -1541,6 +1826,7 @@ fn show_freedom_settings_edit(ui: &mut Ui, service: &mut ApplicationService) {
         ui.add_space(6.0);
     }
 
+    let modern = service.supports_firewall();
     let Some(session) = service.outbound_editor_session_mut() else {
         return;
     };
@@ -1564,12 +1850,19 @@ fn show_freedom_settings_edit(ui: &mut Ui, service: &mut ApplicationService) {
             ui.add(egui::DragValue::new(&mut level).range(0..=u32::MAX as i64));
             ui.end_row();
 
+            if modern && proxy_protocol == 0 {
+                return;
+            }
             super::field_label(ui, "proxyProtocol", HELP_FREEDOM_PROXY_PROTOCOL);
             egui::ComboBox::from_id_salt("freedom_proxy_protocol")
                 .selected_text(proxy_protocol_label(proxy_protocol))
                 .show_ui(ui, |ui| {
                     for &version in FREEDOM_PROXY_PROTOCOL_VERSIONS {
-                        ui.selectable_value(&mut proxy_protocol, version, proxy_protocol_label(version));
+                        ui.selectable_value(
+                            &mut proxy_protocol,
+                            version,
+                            proxy_protocol_label(version),
+                        );
                     }
                 });
             ui.end_row();
@@ -1578,27 +1871,97 @@ fn show_freedom_settings_edit(ui: &mut Ui, service: &mut ApplicationService) {
     draft.redirect = redirect_text;
     draft.user_level = level.max(0) as u64;
     draft.proxy_protocol = proxy_protocol;
+    if modern {
+        let stream = &mut session.stream;
+        let count = stream
+            .finalmask_tcp
+            .iter()
+            .filter(|l| l.is_proxy_protocol())
+            .count();
+        if count > 0 {
+            if proxy_protocol != 0 {
+                ui.colored_label(Color32::YELLOW,"TCP proxy-protocol takes precedence over settings.proxyProtocol. Both are preserved.");
+            }
+            if count > 1 {
+                ui.colored_label(
+                    Color32::YELLOW,
+                    "Multiple PROXY masks. Review order in Raw JSON.",
+                );
+            }
+            for (idx, layer) in stream
+                .finalmask_tcp
+                .iter_mut()
+                .enumerate()
+                .filter(|(_, l)| l.is_proxy_protocol())
+            {
+                ui.horizontal(|ui| {
+                    ui.label(format!("finalmask.tcp[{idx}] proxy-protocol"));
+                    if super::stream_finalmask::show_proxy_version(ui, layer) {
+                        stream.write_finalmask_tcp = true;
+                    }
+                });
+            }
+        } else if ui
+            .button(if proxy_protocol == 0 {
+                "Append TCP proxy-protocol (v2)"
+            } else {
+                "Move proxyProtocol to the end of finalmask.tcp"
+            })
+            .clicked()
+        {
+            if let Err(e) = service.stage_proxy_mask() {
+                service.show_status_message(e);
+            }
+            return;
+        }
+    }
+    if modern && !session.stream.sockopt.dialer_proxy.trim().is_empty() {
+        ui.colored_label(
+            Color32::YELLOW,
+            "sockopt.dialerProxy bypasses Freedom firewall rules.",
+        );
+    }
+    if draft.has_firewall && draft.has_final_rules {
+        ui.colored_label(Color32::YELLOW,format!("Both arrays exist. Editing {} only. Xray 26.12.22 ignores finalRules even when firewall is empty.",draft.rule_key()));
+    }
+    if modern
+        && !draft.use_firewall
+        && !draft.final_rules_foreign
+        && ui
+            .button("Move finalRules to firewall and remove finalRules")
+            .clicked()
+    {
+        if let Err(e) = service.stage_firewall_migration() {
+            service.show_status_message(e);
+        }
+        return;
+    }
+    let key = draft.rule_key();
 
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        super::help_button(ui, "finalRules", HELP_FREEDOM_FINAL_RULES);
-        ui.strong("finalRules");
+        super::help_button(ui, key, HELP_FREEDOM_FINAL_RULES);
+        ui.strong(key);
     });
     if draft.final_rules_foreign {
         ui.label(
             RichText::new(
-                "finalRules has a shape this editor cannot represent without changing it — it is \
+                "The selected list has a shape this editor cannot represent without changing it — it is \
                  kept as is; edit it with Raw JSON.",
             )
             .size(12.0)
             .color(Color32::from_rgb(210, 170, 40)),
         );
     } else {
-        let action = show_freedom_final_rules_edit(ui, &mut draft.final_rules);
+        let action = show_freedom_final_rules_edit(ui, &mut draft.final_rules, key, modern);
         if let Some(action) = action {
             let result = match action {
-                FinalRuleAction::MigrateDelay(index) => service.migrate_outbound_freedom_final_rule_delay(index),
-                FinalRuleAction::RemoveBlockFields(index) => service.remove_outbound_freedom_final_rule_block_fields(index),
+                FinalRuleAction::MigrateDelay(index) => {
+                    service.migrate_outbound_freedom_final_rule_delay(index)
+                }
+                FinalRuleAction::RemoveBlockFields(index) => {
+                    service.remove_outbound_freedom_final_rule_block_fields(index)
+                }
             };
             match result {
                 Ok(message) | Err(message) => service.show_status_message(message),
@@ -1617,7 +1980,9 @@ fn proxy_protocol_label(version: u64) -> String {
 
 /// The editor's warnings without the ones the General section shows next to its fix
 /// (`proxySettings`).
-pub(super) fn outbound_editor_warnings_below_general(service: &ApplicationService) -> Vec<CompatibilityWarning> {
+pub(super) fn outbound_editor_warnings_below_general(
+    service: &ApplicationService,
+) -> Vec<CompatibilityWarning> {
     let mut warnings = service.outbound_editor_warnings();
     warnings.retain(|warning| warning.id != CompatibilityWarningId::OutboundProxySettingsRemoved);
     warnings
@@ -1649,7 +2014,12 @@ enum FinalRuleAction {
     RemoveBlockFields(usize),
 }
 
-fn show_freedom_final_rules_edit(ui: &mut Ui, rules: &mut Vec<FreedomFinalRuleDraft>) -> Option<FinalRuleAction> {
+fn show_freedom_final_rules_edit(
+    ui: &mut Ui,
+    rules: &mut Vec<FreedomFinalRuleDraft>,
+    key: &str,
+    modern: bool,
+) -> Option<FinalRuleAction> {
     let mut action = None;
     let mut remove_idx: Option<usize> = None;
     let mut move_up_idx: Option<usize> = None;
@@ -1660,7 +2030,7 @@ fn show_freedom_final_rules_edit(ui: &mut Ui, rules: &mut Vec<FreedomFinalRuleDr
         ui.add_space(4.0);
         ui.group(|ui| {
             ui.horizontal(|ui| {
-                ui.label(format!("finalRules[{idx}]"));
+                ui.label(format!("{key}[{idx}]"));
                 if ui.small_button("Up").on_hover_text("Move up").clicked() && idx > 0 {
                     move_up_idx = Some(idx);
                 }
@@ -1731,6 +2101,21 @@ fn show_freedom_final_rules_edit(ui: &mut Ui, rules: &mut Vec<FreedomFinalRuleDr
                     ui.end_row();
                 });
 
+            if modern {
+                ui.push_id(("reply",idx),|ui|{
+                    ui.add_enabled_ui(rule.action.eq_ignore_ascii_case("block"),|ui|{
+                        ui.horizontal(|ui|{
+                            ui.label("reply.type");
+                            optional_string_combo(ui,"reply_type",&mut rule.reply_type,BLACKHOLE_RESPONSE_TYPES);
+                            if rule.has_reply() && ui.button("Remove reply").clicked(){rule.remove_reply();}
+                        });
+                        if rule.reply_type.eq_ignore_ascii_case("custom"){
+                            ui.label("reply.customResponseData (standard base64)");
+                            ui.add(egui::TextEdit::singleline(&mut rule.custom_response_data).password(true));
+                        }
+                    });
+                });
+            }
             if rule.has_legacy_block_delay() {
                 ui.label(RichText::new(format!(
                     "Legacy blockDelay: {} (takes precedence over delay; preserved until migration).",
@@ -1742,7 +2127,7 @@ fn show_freedom_final_rules_edit(ui: &mut Ui, rules: &mut Vec<FreedomFinalRuleDr
                     action = Some(FinalRuleAction::MigrateDelay(idx));
                 }
             }
-            if rule.has_block_fields() && ui.button("Remove delay, blockDelay and logLevel").clicked() {
+            if rule.has_block_fields() && ui.button(if modern {"Remove delay, blockDelay, logLevel and reply"} else {"Remove delay, blockDelay and logLevel"}).clicked() {
                 action = Some(FinalRuleAction::RemoveBlockFields(idx));
             }
 
@@ -1808,7 +2193,11 @@ fn show_blackhole_settings_edit(ui: &mut Ui, service: &mut ApplicationService) {
             ui.end_row();
 
             if kind.trim().eq_ignore_ascii_case("custom") {
-                super::field_label(ui, "response.customResponseData", HELP_BLACKHOLE_CUSTOM_DATA);
+                super::field_label(
+                    ui,
+                    "response.customResponseData",
+                    HELP_BLACKHOLE_CUSTOM_DATA,
+                );
                 ui.text_edit_singleline(&mut custom_data);
                 ui.end_row();
             }
@@ -1933,7 +2322,11 @@ fn show_loopback_settings_edit(ui: &mut Ui, service: &mut ApplicationService) {
         Some(LoopbackRouting::Rules(rules)) => Some((
             format!(
                 "Routing rules for this tag: {}.",
-                rules.iter().map(|index| format!("#{}", index + 1)).collect::<Vec<_>>().join(", ")
+                rules
+                    .iter()
+                    .map(|index| format!("#{}", index + 1))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
             grey,
         )),
@@ -1969,7 +2362,13 @@ fn show_loopback_settings_edit(ui: &mut Ui, service: &mut ApplicationService) {
         ui.label(
             RichText::new(format!(
                 "Preserved sniffing keys: {}",
-                draft.sniffing.extras.keys().cloned().collect::<Vec<_>>().join(", ")
+                draft
+                    .sniffing
+                    .extras
+                    .keys()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ))
             .size(12.0)
             .color(grey),
@@ -2015,7 +2414,11 @@ fn show_dns_rules_edit(ui: &mut Ui, rules: &mut Vec<DnsRuleDraft>) {
                             })
                             .show_ui(ui, |ui| {
                                 for &preset in DNS_RULE_ACTIONS {
-                                    ui.selectable_value(&mut rule.action, preset.to_owned(), preset);
+                                    ui.selectable_value(
+                                        &mut rule.action,
+                                        preset.to_owned(),
+                                        preset,
+                                    );
                                 }
                             });
                         ui.text_edit_singleline(&mut rule.action);
@@ -2034,9 +2437,12 @@ fn show_dns_rules_edit(ui: &mut Ui, rules: &mut Vec<DnsRuleDraft>) {
                 });
 
             super::field_label(ui, "domain (one per line)", HELP_DNS_RULE_DOMAIN);
-            super::persistent_list_text_edit(ui, ("dns_rule_domain", idx), &mut rule.domain, |ui, text| {
-                ui.add(egui::TextEdit::multiline(text).desired_rows(2))
-            });
+            super::persistent_list_text_edit(
+                ui,
+                ("dns_rule_domain", idx),
+                &mut rule.domain,
+                |ui, text| ui.add(egui::TextEdit::multiline(text).desired_rows(2)),
+            );
         });
     }
 
@@ -2100,8 +2506,7 @@ fn show_socks_settings_edit(ui: &mut Ui, service: &mut ApplicationService) {
     if settings.legacy_servers {
         ui.label(
             RichText::new(
-                "This outbound uses the servers[] form. Save rewrites it into the flat settings \
-                 form — same server and user for Xray-core. \"Preview changes\" shows the rewrite.",
+                "Xray 26.12.22 rejects settings.servers. Preview changes before converting to flat settings.",
             )
             .italics(),
         );
@@ -2116,7 +2521,11 @@ fn show_socks_settings_edit(ui: &mut Ui, service: &mut ApplicationService) {
             ui.end_row();
 
             super::field_label(ui, "port", HELP_SOCKS_PORT);
-            ui.add(egui::TextEdit::singleline(&mut settings.port).desired_width(80.0).hint_text("9050"));
+            ui.add(
+                egui::TextEdit::singleline(&mut settings.port)
+                    .desired_width(80.0)
+                    .hint_text("9050"),
+            );
             ui.end_row();
 
             super::field_label(ui, "user", HELP_SOCKS_USER);
@@ -2128,7 +2537,11 @@ fn show_socks_settings_edit(ui: &mut Ui, service: &mut ApplicationService) {
             ui.end_row();
 
             super::field_label(ui, "level", HELP_SOCKS_LEVEL);
-            ui.add(egui::TextEdit::singleline(&mut settings.level).desired_width(80.0).hint_text("0"));
+            ui.add(
+                egui::TextEdit::singleline(&mut settings.level)
+                    .desired_width(80.0)
+                    .hint_text("0"),
+            );
             ui.end_row();
 
             super::field_label(ui, "email", HELP_SOCKS_EMAIL);
@@ -2171,7 +2584,11 @@ fn show_hysteria_settings_edit(ui: &mut Ui, service: &mut ApplicationService) {
             ui.end_row();
 
             super::field_label(ui, "port", HELP_HYSTERIA_PORT);
-            ui.add(egui::TextEdit::singleline(&mut settings.port).desired_width(80.0).hint_text("443"));
+            ui.add(
+                egui::TextEdit::singleline(&mut settings.port)
+                    .desired_width(80.0)
+                    .hint_text("443"),
+            );
             ui.end_row();
 
             super::field_label(ui, "version", HELP_HYSTERIA_VERSION);
@@ -2196,16 +2613,17 @@ fn show_trojan_settings_edit(ui: &mut Ui, service: &mut ApplicationService) {
     ui.horizontal(|ui| {
         super::help_button(ui, "Trojan", HELP_TROJAN);
         ui.label(
-            RichText::new("Xray-core marks Trojan as deprecated in favour of VLESS (still supported).")
-                .size(12.0)
-                .color(Color32::from_rgb(140, 140, 140)),
+            RichText::new(
+                "Xray-core marks Trojan as deprecated in favour of VLESS (still supported).",
+            )
+            .size(12.0)
+            .color(Color32::from_rgb(140, 140, 140)),
         );
     });
     if settings.legacy_servers {
         ui.label(
             RichText::new(
-                "This outbound uses the servers[] form. Save rewrites it into the flat settings \
-                 form — same server for Xray-core. \"Preview changes\" shows the rewrite.",
+                "Xray 26.12.22 rejects settings.servers. Preview changes before converting to flat settings.",
             )
             .italics(),
         );
@@ -2234,7 +2652,11 @@ fn show_trojan_settings_edit(ui: &mut Ui, service: &mut ApplicationService) {
             ui.end_row();
 
             super::field_label(ui, "port", HELP_TROJAN_PORT);
-            ui.add(egui::TextEdit::singleline(&mut settings.port).desired_width(80.0).hint_text("443"));
+            ui.add(
+                egui::TextEdit::singleline(&mut settings.port)
+                    .desired_width(80.0)
+                    .hint_text("443"),
+            );
             ui.end_row();
 
             super::field_label(ui, "password", HELP_TROJAN_PASSWORD);
@@ -2242,7 +2664,11 @@ fn show_trojan_settings_edit(ui: &mut Ui, service: &mut ApplicationService) {
             ui.end_row();
 
             super::field_label(ui, "level", HELP_TROJAN_LEVEL);
-            ui.add(egui::TextEdit::singleline(&mut settings.level).desired_width(80.0).hint_text("0"));
+            ui.add(
+                egui::TextEdit::singleline(&mut settings.level)
+                    .desired_width(80.0)
+                    .hint_text("0"),
+            );
             ui.end_row();
 
             super::field_label(ui, "email", HELP_TROJAN_EMAIL);
@@ -2263,9 +2689,7 @@ fn show_vless_settings_edit(ui: &mut Ui, service: &mut ApplicationService) {
     if settings.legacy_vnext {
         ui.label(
             egui::RichText::new(
-                "This outbound uses the legacy vnext[] form. Save rewrites it into the flat \
-                 settings form — same server and user for Xray-core. \"Preview changes\" shows \
-                 the rewrite.",
+                "Xray 26.12.22 rejects settings.vnext. Preview changes before converting to flat settings.",
             )
             .italics(),
         );

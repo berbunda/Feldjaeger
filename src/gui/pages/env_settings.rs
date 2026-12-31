@@ -197,6 +197,7 @@ fn show_edit_form(ui: &mut Ui, service: &mut ApplicationService) {
     show_notice(ui);
     ui.add_space(8.0);
 
+    let modern = service.december_core();
     let Some(draft) = service.env_settings_draft_mut() else {
         return;
     };
@@ -211,7 +212,7 @@ fn show_edit_form(ui: &mut Ui, service: &mut ApplicationService) {
             ui.end_row();
 
             for (index, entry) in draft.variables.iter_mut().enumerate() {
-                show_name_combo(ui, &mut entry.name, index);
+                show_name_combo(ui, &mut entry.name, index, modern);
                 ui.add(
                     TextEdit::singleline(&mut entry.value)
                         .desired_width(260.0)
@@ -234,7 +235,7 @@ fn show_edit_form(ui: &mut Ui, service: &mut ApplicationService) {
     }
 }
 
-fn show_name_combo(ui: &mut Ui, name: &mut String, index: usize) {
+fn show_name_combo(ui: &mut Ui, name: &mut String, index: usize, modern: bool) {
     ui.horizontal(|ui| {
         ComboBox::from_id_salt(("env_settings_name_combo", index))
             .selected_text(if name.is_empty() {
@@ -244,6 +245,9 @@ fn show_name_combo(ui: &mut Ui, name: &mut String, index: usize) {
             })
             .show_ui(ui, |ui| {
                 for known in KNOWN_ENV_VARS {
+                    if modern && *known == "XRAY_CONE_DISABLED" {
+                        continue;
+                    }
                     if ui.selectable_label(name == known, *known).clicked() {
                         *name = (*known).to_owned();
                     }

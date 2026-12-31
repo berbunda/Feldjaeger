@@ -50,10 +50,10 @@ impl StatsSettingsPageState {
                 "Configuration not loaded. Discover Xray again after the config becomes readable."
             }
             Self::ViewMode => "Stats settings loaded.",
-            Self::EditMode => {
-                "Editing stats settings. Changes are not saved until you click Save."
+            Self::EditMode => "Editing stats settings. Changes are not saved until you click Save.",
+            Self::ValidationError => {
+                "Stats settings validation failed. Fix the highlighted fields."
             }
-            Self::ValidationError => "Stats settings validation failed. Fix the highlighted fields.",
             Self::Saving => "Saving stats settings...",
             Self::Saved => "Stats settings updated.",
             Self::SaveFailed => "Failed to save stats settings.",

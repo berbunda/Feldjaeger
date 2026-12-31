@@ -17,7 +17,6 @@ pub mod fakedns;
 pub mod geodata;
 pub mod geodata_settings;
 pub mod inbounds;
-pub(crate) mod xdrive;
 pub mod log_settings;
 pub mod logs;
 pub mod metrics;
@@ -34,6 +33,7 @@ pub mod target_lookup;
 pub mod users;
 pub mod version_settings;
 pub mod warp;
+pub(crate) mod xdrive;
 pub mod xray_management;
 
 // Shared `streamSettings` editors (Roadmap §2.6 stage 0.4).
@@ -74,7 +74,9 @@ impl ReverseDraftFields {
             enabled: true,
             tag: reverse.tag.clone(),
             sniffing_enabled: sniffing.is_some_and(|s| s.enabled),
-            sniffing_dest_override: sniffing.map(|s| s.dest_override.clone()).unwrap_or_default(),
+            sniffing_dest_override: sniffing
+                .map(|s| s.dest_override.clone())
+                .unwrap_or_default(),
         }
     }
 
@@ -311,7 +313,11 @@ pub(crate) fn danger_sign(ui: &mut Ui, side: f32) -> egui::Response {
     let centroid = egui::pos2(rect.center().x, rect.min.y + height * 2.0 / 3.0);
     let scale = ((height / 3.0 - border) / (height / 3.0)).max(0.0);
     let field = corners.map(|corner| centroid + (corner - centroid) * scale);
-    painter.add(egui::Shape::convex_polygon(field.to_vec(), Color32::WHITE, egui::Stroke::NONE));
+    painter.add(egui::Shape::convex_polygon(
+        field.to_vec(),
+        Color32::WHITE,
+        egui::Stroke::NONE,
+    ));
     // Exclamation mark on the axis, low enough to clear the narrow apex of the white field.
     let stroke = side * 0.09;
     let x = rect.center().x;
@@ -322,7 +328,11 @@ pub(crate) fn danger_sign(ui: &mut Ui, side: f32) -> egui::Response {
         ],
         egui::Stroke::new(stroke, Color32::BLACK),
     );
-    painter.circle_filled(egui::pos2(x, rect.min.y + height * 0.75), stroke * 0.55, Color32::BLACK);
+    painter.circle_filled(
+        egui::pos2(x, rect.min.y + height * 0.75),
+        stroke * 0.55,
+        Color32::BLACK,
+    );
     response
 }
 
@@ -378,7 +388,8 @@ pub(crate) fn set_help_language(ctx: &egui::Context, language: HelpLanguage) {
 }
 
 fn help_language(ctx: &egui::Context) -> HelpLanguage {
-    ctx.data(|d| d.get_temp(help_language_id())).unwrap_or_default()
+    ctx.data(|d| d.get_temp(help_language_id()))
+        .unwrap_or_default()
 }
 
 /// The help pop-up's own wording (window caption, hover, Close button) in the help language.
@@ -434,7 +445,8 @@ pub(crate) fn help_button(ui: &mut Ui, title: &'static str, help_text: HelpText)
             anchor,
             placed: false,
         };
-        ui.ctx().data_mut(|d| d.insert_temp(help_dialog_id(), dialog));
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(help_dialog_id(), dialog));
     }
 }
 
@@ -443,7 +455,12 @@ pub(crate) fn help_button(ui: &mut Ui, title: &'static str, help_text: HelpText)
 /// Like a tooltip: below-right of the pointer by default; flipped to the left / above when that
 /// side would cross `bounds` and the opposite side fits; otherwise pushed back inside `bounds`
 /// (a window larger than `bounds` keeps its left / top edge visible).
-fn help_dialog_left_top(anchor: egui::Pos2, size: egui::Vec2, bounds: egui::Rect, gap: f32) -> egui::Pos2 {
+fn help_dialog_left_top(
+    anchor: egui::Pos2,
+    size: egui::Vec2,
+    bounds: egui::Rect,
+    gap: f32,
+) -> egui::Pos2 {
     fn axis(anchor: f32, size: f32, min: f32, max: f32, gap: f32) -> f32 {
         let after = anchor + gap;
         let before = anchor - gap - size;
@@ -495,7 +512,12 @@ pub(crate) fn show_help_dialog(ui: &mut Ui) {
         let left_top = match size {
             Some(size) => {
                 dialog.placed = true;
-                help_dialog_left_top(dialog.anchor, size, ctx.content_rect(), HELP_DIALOG_POINTER_GAP)
+                help_dialog_left_top(
+                    dialog.anchor,
+                    size,
+                    ctx.content_rect(),
+                    HELP_DIALOG_POINTER_GAP,
+                )
             }
             None => dialog.anchor + vec2(HELP_DIALOG_POINTER_GAP, HELP_DIALOG_POINTER_GAP),
         };
@@ -573,18 +595,12 @@ pub(crate) fn optional_string_combo(
     egui::ComboBox::from_id_salt(id)
         .selected_text(display)
         .show_ui(ui, |ui| {
-            if ui
-                .selectable_label(value.is_empty(), "(default)")
-                .clicked()
-            {
+            if ui.selectable_label(value.is_empty(), "(default)").clicked() {
                 value.clear();
                 dirty = true;
             }
             for preset in presets {
-                if ui
-                    .selectable_label(value == *preset, *preset)
-                    .clicked()
-                {
+                if ui.selectable_label(value == *preset, *preset).clicked() {
                     *value = (*preset).to_owned();
                     dirty = true;
                 }
@@ -687,7 +703,11 @@ pub(crate) fn optional_text_row(
     ui.horizontal(|ui| {
         field_label(ui, label, help);
         if ui
-            .add(egui::TextEdit::singleline(&mut text).desired_width(width).hint_text(hint))
+            .add(
+                egui::TextEdit::singleline(&mut text)
+                    .desired_width(width)
+                    .hint_text(hint),
+            )
             .changed()
         {
             let trimmed = text.trim();
@@ -715,7 +735,12 @@ pub(crate) fn help_multiline_list_row(
 }
 
 /// A checkbox preceded by a [`help_button`]; returns true when it was toggled.
-pub(crate) fn help_checkbox(ui: &mut Ui, label: &'static str, help: HelpText, value: &mut bool) -> bool {
+pub(crate) fn help_checkbox(
+    ui: &mut Ui,
+    label: &'static str,
+    help: HelpText,
+    value: &mut bool,
+) -> bool {
     ui.horizontal(|ui| {
         help_button(ui, label, help);
         ui.checkbox(value, label).changed()
@@ -777,6 +802,7 @@ mod tests {
             ("confdir_files.rs", include_str!("confdir_files.rs")),
             ("backups.rs", include_str!("backups.rs")),
             ("service.rs", include_str!("service.rs")),
+            ("xray_management.rs", include_str!("xray_management.rs")),
             ("api_console.rs", include_str!("api_console.rs")),
             ("stats.rs", include_str!("stats.rs")),
             ("metrics.rs", include_str!("metrics.rs")),
@@ -791,7 +817,8 @@ mod tests {
 
     #[test]
     fn help_dialog_opens_below_right_of_the_pointer() {
-        let pos = help_dialog_left_top(egui::pos2(100.0, 100.0), vec2(360.0, 200.0), screen(), 12.0);
+        let pos =
+            help_dialog_left_top(egui::pos2(100.0, 100.0), vec2(360.0, 200.0), screen(), 12.0);
         assert_eq!(pos, egui::pos2(112.0, 112.0));
     }
 
@@ -812,16 +839,25 @@ mod tests {
     #[test]
     fn help_dialog_is_clamped_when_neither_side_fits() {
         // 700 px tall in an 800 px area: no room above or below a pointer at y = 400.
-        let pos = help_dialog_left_top(egui::pos2(100.0, 400.0), vec2(360.0, 700.0), screen(), 12.0);
+        let pos =
+            help_dialog_left_top(egui::pos2(100.0, 400.0), vec2(360.0, 700.0), screen(), 12.0);
         assert_eq!(pos, egui::pos2(112.0, 100.0));
         // Wider than the area: the left edge stays visible.
-        let pos = help_dialog_left_top(egui::pos2(500.0, 100.0), vec2(1200.0, 200.0), screen(), 12.0);
+        let pos = help_dialog_left_top(
+            egui::pos2(500.0, 100.0),
+            vec2(1200.0, 200.0),
+            screen(),
+            12.0,
+        );
         assert_eq!(pos, egui::pos2(0.0, 112.0));
     }
 
     #[test]
     fn lines_to_vec_trims_and_skips_blank_lines() {
-        assert_eq!(lines_to_vec(" a \n\n  \nb"), vec!["a".to_owned(), "b".to_owned()]);
+        assert_eq!(
+            lines_to_vec(" a \n\n  \nb"),
+            vec!["a".to_owned(), "b".to_owned()]
+        );
     }
 
     #[test]
@@ -830,7 +866,9 @@ mod tests {
         let mut values = vec!["1.1.1.1".to_owned()];
         let mut buffer_id = egui::Id::NULL;
         ctx.run_ui(egui::RawInput::default(), |ui| {
-            buffer_id = ui.push_id("ips", |ui| ui.make_persistent_id("list_text")).inner;
+            buffer_id = ui
+                .push_id("ips", |ui| ui.make_persistent_id("list_text"))
+                .inner;
         })
         .drop_without_applying_deltas();
         ctx.data_mut(|d| {

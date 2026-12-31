@@ -40,13 +40,22 @@ pub struct ScanCandidateRow {
 /// candidate" outcome (no PTR record, PTR doesn't resolve back, connection/handshake failure,
 /// TLS/ALPN/curve mismatch) — failures are the expected common case across a /24, not errors to
 /// surface individually.
-pub fn probe_scan_candidate(ip: Ipv4Addr, tls_config: &Arc<ClientConfig>) -> Option<ScanCandidateRow> {
+pub fn probe_scan_candidate(
+    ip: Ipv4Addr,
+    tls_config: &Arc<ClientConfig>,
+) -> Option<ScanCandidateRow> {
     let domain = reverse_dns_lookup(ip).ok()?;
     if !domain_forward_resolves_to(&domain, ip) {
         return None;
     }
 
-    let probe = probe_tls(IpAddr::V4(ip), REALITY_PROBE_PORT, &domain, Arc::clone(tls_config)).ok()?;
+    let probe = probe_tls(
+        IpAddr::V4(ip),
+        REALITY_PROBE_PORT,
+        &domain,
+        Arc::clone(tls_config),
+    )
+    .ok()?;
     if !is_valid_reality_candidate(&probe) {
         return None;
     }
@@ -65,7 +74,11 @@ pub fn probe_scan_candidate(ip: Ipv4Addr, tls_config: &Arc<ClientConfig>) -> Opt
 fn domain_forward_resolves_to(domain: &str, ip: Ipv4Addr) -> bool {
     (domain, 0_u16)
         .to_socket_addrs()
-        .map(|addrs| addrs.map(|addr| addr.ip()).any(|resolved| resolved == IpAddr::V4(ip)))
+        .map(|addrs| {
+            addrs
+                .map(|addr| addr.ip())
+                .any(|resolved| resolved == IpAddr::V4(ip))
+        })
         .unwrap_or(false)
 }
 

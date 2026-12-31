@@ -57,9 +57,7 @@ where
                 detail = %crate::logging::redact::sanitize_detail(error.message().as_str()),
                 "Xray policy settings validation failed"
             );
-            return PolicySettingsMutationOutcome {
-                result: Err(error),
-            };
+            return PolicySettingsMutationOutcome { result: Err(error) };
         }
     };
 
@@ -100,9 +98,7 @@ where
                 result: Ok(PolicySettingsMutationSuccess { editable }),
             }
         }
-        Err(error) => PolicySettingsMutationOutcome {
-            result: Err(error),
-        },
+        Err(error) => PolicySettingsMutationOutcome { result: Err(error) },
     }
 }
 

@@ -4,6 +4,8 @@
 //! remote administration, Xray management, and init-system control.
 
 mod api_console;
+mod multiplex;
+pub use multiplex::{MultiplexView, MuxMigration};
 mod xdrive;
 pub use xdrive::{XdriveEditorSide, XdriveEditorView, XdriveFieldView};
 mod api_ops;
@@ -18,6 +20,8 @@ mod confdir_ops;
 pub(crate) mod config_write;
 mod connection_secrets;
 mod connection_test;
+#[cfg(test)]
+pub(crate) use connection_test::run_connection_test;
 mod discovery;
 mod dns;
 mod dns_settings_ops;
@@ -31,6 +35,7 @@ mod geodata_settings_ops;
 mod inbound_import;
 mod inbound_ops;
 mod inbounds;
+mod key_preview;
 mod log_settings;
 mod log_settings_ops;
 mod metrics_console;
@@ -62,30 +67,27 @@ mod warp;
 mod warp_ops;
 mod xray_logs;
 mod xray_management;
+pub use crate::xray::config::year_end::MigrationInput;
 
 pub use crate::remote::ConfigBackup;
 pub use crate::xray::{
     AddInboundRequest, AddUserRequest, ApiSettings, BLACKHOLE_RESPONSE_TYPES, DNS_REWRITE_NETWORKS,
-    DNS_RULE_ACTIONS, DeleteInboundRequest,
-    DeleteUserRequest, DOMAIN_STRATEGIES, DnsRuleDraft,
-    DiscoveryState, DuplicateInboundRequest, FREEDOM_DEFAULT_BLOCK_DELAY,
-    FREEDOM_FINAL_RULE_LOG_LEVELS,
-    FREEDOM_FINAL_RULE_ACTIONS, FREEDOM_FINAL_RULE_NETWORKS,
-    FREEDOM_PROXY_PROTOCOL_VERSIONS, FreedomFinalRuleDraft, FreedomSettingsDraft,
-    LegacyDomainStrategyMigration,
-    InboundClientProtocol, InboundClientSummary, InboundGeneral, InboundProtocolDraft,
-    InboundSecurityDraft, InboundSecurityMode, InboundStreamDraft, KNOWN_DEST_OVERRIDE, LogLevel,
-    LogOutput, LogSettings, MaskAddress, OutboundGeneral, OutboundKind, OutboundMux,
-    MUX_CONCURRENCY_EFFECTIVE_MAX, MUX_XUDP_CONCURRENCY_DOCUMENTED_MAX, MUX_XUDP_PROXY_UDP443_VALUES,
-    validate_outbound_mux, HYSTERIA_OUTBOUND_VERSION,
-    OutboundSettingsDraft, ProxySettingsMigration, RealitySettingsDraft, ReverseSniffingDraft,
-    ReverseTagDraft, SecretFieldDraft, SecretString, SniffingSettings,
-    StreamMethod, TrojanClientSummary, UpdateInboundGeneralRequest, UpdateInboundShellRequest,
-    UpdateInboundSniffingRequest, UpdateLogSettingsRequest, UpdateUserRequest,
-    allowed_security_modes, allowed_stream_methods, coerce_display_stream_method,
-    coerce_security_mode_for_transport, generate_client_auth, generate_client_uuid,
-    parse_inbound_stream, port_is_shell_editable, selectable_stream_methods,
-    vision_active_from_inbound,
+    DNS_RULE_ACTIONS, DOMAIN_STRATEGIES, DeleteInboundRequest, DeleteUserRequest, DiscoveryState,
+    DnsRuleDraft, DuplicateInboundRequest, FREEDOM_DEFAULT_BLOCK_DELAY, FREEDOM_FINAL_RULE_ACTIONS,
+    FREEDOM_FINAL_RULE_LOG_LEVELS, FREEDOM_FINAL_RULE_NETWORKS, FREEDOM_PROXY_PROTOCOL_VERSIONS,
+    FreedomFinalRuleDraft, FreedomSettingsDraft, HYSTERIA_OUTBOUND_VERSION, InboundClientProtocol,
+    InboundClientSummary, InboundGeneral, InboundProtocolDraft, InboundSecurityDraft,
+    InboundSecurityMode, InboundStreamDraft, KNOWN_DEST_OVERRIDE, LegacyDomainStrategyMigration,
+    LogLevel, LogOutput, LogSettings, MUX_CONCURRENCY_EFFECTIVE_MAX,
+    MUX_XUDP_CONCURRENCY_DOCUMENTED_MAX, MUX_XUDP_PROXY_UDP443_VALUES, MaskAddress,
+    OutboundGeneral, OutboundKind, OutboundMux, OutboundSettingsDraft, ProxySettingsMigration,
+    RealitySettingsDraft, ReverseSniffingDraft, ReverseTagDraft, SecretFieldDraft, SecretString,
+    SniffingSettings, StreamMethod, TrojanClientSummary, UpdateInboundGeneralRequest,
+    UpdateInboundShellRequest, UpdateInboundSniffingRequest, UpdateLogSettingsRequest,
+    UpdateUserRequest, allowed_security_modes, allowed_stream_methods,
+    coerce_display_stream_method, coerce_security_mode_for_transport, generate_client_auth,
+    generate_client_uuid, parse_inbound_stream, port_is_shell_editable, selectable_stream_methods,
+    validate_outbound_mux, vision_active_from_inbound,
 };
 pub use api_console::{
     ApiConsolePageModel, ApiConsolePageState, build_api_console_page_model,
@@ -97,8 +99,7 @@ pub use api_ops::{
     inbound_user_count_request, inbound_users_request, list_inbounds_request,
     list_outbounds_request, list_rules_request, remove_inbound_users_request,
     remove_inbounds_request, remove_outbounds_request, remove_rules_request,
-    restart_logger_request, source_ip_block_request, stats_query_all_request,
-    stats_sys_request,
+    restart_logger_request, source_ip_block_request, stats_query_all_request, stats_sys_request,
 };
 pub use api_settings::{ApiSettingsPageModel, ApiSettingsPageState, build_api_settings_page_model};
 pub use api_settings_ops::{ApiSettingsMutationOutcome, ApiSettingsMutationSuccess};
@@ -187,8 +188,12 @@ pub use routing::{
     RoutingSortColumn, build_routing_page_model, derive_routing_page_state, display_routing_list,
     routing_general_display, routing_rule_row_display, sort_routing_rule_summaries,
 };
+pub use service::{ApplicationService, ClientShareFinalMask, EndpointMigrationPreview};
+pub use service_control::{
+    ServiceControlState, ServiceOperation, ServicePageModel, UnitApplyRequest,
+    build_service_page_model,
+};
 pub use share_material::InboundShareMaterial;
-pub use service::{ApplicationService, ClientShareFinalMask};
 pub use stats_console::{
     StatDirection, StatsPageModel, StatsQuerySnapshot, StatsSysSnapshot, SysStatsDisplay,
     TrafficCategory, TrafficSeriesDisplay, build_stats_page_model, missing_stats_service_warning,
@@ -198,26 +203,21 @@ pub use stats_settings::{
     StatsSettingsPageModel, StatsSettingsPageState, build_stats_settings_page_model,
 };
 pub use stats_settings_ops::{StatsSettingsMutationOutcome, StatsSettingsMutationSuccess};
-pub use service_control::{
-    ServiceControlState, ServiceOperation, ServicePageModel, UnitApplyRequest,
-    build_service_page_model,
-};
 pub use status::{
     CurrentOperation, OperationProgress, SshStatus, StatusSeverity, StatusSnapshot, XrayStatus,
 };
 pub use target_lookup::{
-    TargetLookupPageModel, TargetLookupResultDisplay, TargetLookupSnapshot, TargetScanPageModel,
-    TargetScanSnapshot, ScanRowDisplay, build_target_lookup_page_model, build_target_scan_page_model,
-    target_lookup_result_display,
+    ScanRowDisplay, TargetLookupPageModel, TargetLookupResultDisplay, TargetLookupSnapshot,
+    TargetScanPageModel, TargetScanSnapshot, build_target_lookup_page_model,
+    build_target_scan_page_model, target_lookup_result_display,
 };
 pub use target_scan_ops::{DEFAULT_SCAN_THREADS, PROBE_PAUSE, ScanEvent, run_target_scan};
 pub use user_ops::UserMutationKind;
 pub use users::{
-    HysteriaRowDisplay, TrojanRowDisplay, UserRowDisplay, UsersPageModel,
-    UsersPageState, UsersProtocolUi, UsersSort, UsersSortColumn, build_users_page_model,
-    derive_users_page_state, display_optional_client_field, hysteria_row_display,
-    resolve_selected_inbound_index, selected_users_protocol,
-    sort_user_summaries, trojan_row_display, user_row_display,
+    HysteriaRowDisplay, TrojanRowDisplay, UserRowDisplay, UsersPageModel, UsersPageState,
+    UsersProtocolUi, UsersSort, UsersSortColumn, build_users_page_model, derive_users_page_state,
+    display_optional_client_field, hysteria_row_display, resolve_selected_inbound_index,
+    selected_users_protocol, sort_user_summaries, trojan_row_display, user_row_display,
 };
 pub use version_settings::{
     VersionSettingsPageModel, VersionSettingsPageState, build_version_settings_page_model,

@@ -96,7 +96,11 @@ pub fn stats_settings_change_summary(before: &StatsSettings, after: &StatsSettin
     }
     vec![format!(
         "stats:\n{} → {}",
-        if before.enabled { "enabled" } else { "disabled" },
+        if before.enabled {
+            "enabled"
+        } else {
+            "disabled"
+        },
         if after.enabled { "enabled" } else { "disabled" }
     )]
 }
@@ -152,8 +156,7 @@ mod tests {
 
     #[test]
     fn unknown_fields_are_preserved_in_extra() {
-        let settings =
-            stats_settings_from_section(Some(&section(json!({ "futureField": 42 }))));
+        let settings = stats_settings_from_section(Some(&section(json!({ "futureField": 42 }))));
         assert_eq!(settings.extra.get("futureField"), Some(&json!(42)));
     }
 
@@ -193,7 +196,9 @@ mod tests {
         assert!(validate_stats_settings(&StatsSettings::defaults()).is_ok());
         let mut settings = StatsSettings::defaults();
         settings.enabled = true;
-        settings.extra.insert("anything".to_owned(), json!("weird value"));
+        settings
+            .extra
+            .insert("anything".to_owned(), json!("weird value"));
         assert!(validate_stats_settings(&settings).is_ok());
     }
 }

@@ -70,7 +70,9 @@ impl RangeValue {
             .ok_or_else(|| format!("invalid range \"{text}\" (expected \"N\" or \"FROM-TO\")"))?;
         for bound in [left, right] {
             if i32::try_from(bound).is_err() {
-                return Err(format!("range bound {bound} is outside the 32-bit integer range"));
+                return Err(format!(
+                    "range bound {bound} is outside the 32-bit integer range"
+                ));
             }
         }
         Ok(Some((left.min(right), left.max(right))))
@@ -87,7 +89,10 @@ impl RangeValue {
 pub fn parse_range_values(value: Option<&Value>) -> Option<Vec<RangeValue>> {
     match value {
         None | Some(Value::Null) => Some(Vec::new()),
-        Some(Value::Array(items)) => items.iter().map(|item| RangeValue::parse(Some(item))).collect(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| RangeValue::parse(Some(item)))
+            .collect(),
         Some(_) => None,
     }
 }
@@ -147,7 +152,12 @@ impl PortListValue {
     pub fn validate(&self) -> Result<(), String> {
         // The number form (`443`) obeys the same `0..=65535` rule as a one-segment string, and a
         // negative number fails the segment grammar just like Xray's `uint32` decode does.
-        for segment in self.text.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        for segment in self
+            .text
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             if segment.starts_with("env:") {
                 continue;
             }
@@ -257,9 +267,13 @@ impl PacketValue {
                 .map_err(|_| "packet of type \"array\" must be a list of bytes 0–255".to_owned()),
             ("str", Value::String(_)) => Ok(()),
             ("hex", Value::String(text)) if is_hex(text) => Ok(()),
-            ("hex", _) => Err("packet of type \"hex\" must be an even-length hex string".to_owned()),
+            ("hex", _) => {
+                Err("packet of type \"hex\" must be an even-length hex string".to_owned())
+            }
             ("base64", Value::String(text)) if STANDARD.decode(text).is_ok() => Ok(()),
-            ("base64", _) => Err("packet of type \"base64\" must be a standard base64 string".to_owned()),
+            ("base64", _) => {
+                Err("packet of type \"base64\" must be a standard base64 string".to_owned())
+            }
             ("str", _) => Err("packet of type \"str\" must be a string".to_owned()),
             (other, _) => Err(format!(
                 "unknown packet type \"{other}\" (expected array, str, hex or base64)"
@@ -277,7 +291,9 @@ pub fn decoded_packet_len(value: &Value, kind: &str) -> Option<usize> {
     }
     match (kind.to_lowercase().as_str(), value) {
         ("" | "array", Value::Array(items)) => Some(items.len()),
-        ("" | "array" | "base64", Value::String(text)) => STANDARD.decode(text).ok().map(|bytes| bytes.len()),
+        ("" | "array" | "base64", Value::String(text)) => {
+            STANDARD.decode(text).ok().map(|bytes| bytes.len())
+        }
         ("str", Value::String(text)) => Some(text.len()),
         ("hex", Value::String(text)) if is_hex(text) => Some(text.len() / 2),
         _ => None,
@@ -329,7 +345,9 @@ pub fn unescape_packet_text(text: &str) -> Result<String, String> {
                 out.push(char::from(byte));
             }
             Some(other) => {
-                return Err(format!("unknown escape \\{other} (use \\\\, \\r, \\n, \\t or \\xHH)"));
+                return Err(format!(
+                    "unknown escape \\{other} (use \\\\, \\r, \\n, \\t or \\xHH)"
+                ));
             }
             None => return Err("trailing backslash (write \\\\ for a backslash)".to_owned()),
         }
@@ -406,7 +424,11 @@ fn is_hex(text: &str) -> bool {
 }
 
 fn bytes_to_text(bytes: &[u8]) -> String {
-    bytes.iter().map(u8::to_string).collect::<Vec<_>>().join(", ")
+    bytes
+        .iter()
+        .map(u8::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Parses `"1, 2, 255"` / `"1 2 255"` / `"[1,2,255]"` into bytes; `None` if any token isn't `0..=255`.
@@ -426,7 +448,13 @@ mod tests {
 
     #[test]
     fn range_preserves_number_and_string_shapes() {
-        for original in [json!(3), json!(-1), json!("3"), json!("10-20"), json!("-5-5")] {
+        for original in [
+            json!(3),
+            json!(-1),
+            json!("3"),
+            json!("10-20"),
+            json!("-5-5"),
+        ] {
             let value = RangeValue::parse(Some(&original)).expect("representable");
             assert_eq!(value.to_value(), Some(original));
         }
@@ -435,7 +463,10 @@ mod tests {
     #[test]
     fn range_absent_and_null_are_empty() {
         assert_eq!(RangeValue::parse(None), Some(RangeValue::default()));
-        assert_eq!(RangeValue::parse(Some(&Value::Null)), Some(RangeValue::default()));
+        assert_eq!(
+            RangeValue::parse(Some(&Value::Null)),
+            Some(RangeValue::default())
+        );
         assert_eq!(RangeValue::default().to_value(), None);
     }
 
@@ -531,10 +562,19 @@ mod tests {
 
     #[test]
     fn packet_new_value_shape_follows_type() {
-        assert_eq!(PacketValue::new("1, 2").to_value("array"), Some(json!([1, 2])));
+        assert_eq!(
+            PacketValue::new("1, 2").to_value("array"),
+            Some(json!([1, 2]))
+        );
         assert_eq!(PacketValue::new("[3,4]").to_value(""), Some(json!([3, 4])));
-        assert_eq!(PacketValue::new("hello").to_value("str"), Some(json!("hello")));
-        assert_eq!(PacketValue::new("1, 2").to_value("str"), Some(json!("1, 2")));
+        assert_eq!(
+            PacketValue::new("hello").to_value("str"),
+            Some(json!("hello"))
+        );
+        assert_eq!(
+            PacketValue::new("1, 2").to_value("str"),
+            Some(json!("1, 2"))
+        );
     }
 
     /// Roadmap §2.6 stage 2.2: an HTTP-like `str` packet keeps its trailing CRLF on write.
@@ -546,7 +586,10 @@ mod tests {
         assert_eq!(PacketValue::new(" x ").to_value("str"), Some(json!(" x ")));
         // Blank text is still "absent"; byte lists are still parsed from trimmed text.
         assert_eq!(PacketValue::new(" \r\n ").to_value("str"), None);
-        assert_eq!(PacketValue::new(" 1, 2 ").to_value("array"), Some(json!([1, 2])));
+        assert_eq!(
+            PacketValue::new(" 1, 2 ").to_value("array"),
+            Some(json!([1, 2]))
+        );
     }
 
     #[test]
@@ -573,7 +616,12 @@ mod tests {
         assert_eq!(escaped, "GET \\\\ /\\r\\n\\tA\\x01\\x7fé");
         assert_eq!(unescape_packet_text(&escaped), Ok(text.to_owned()));
         assert_eq!(unescape_packet_text("a\\x0A"), Ok("a\n".to_owned()));
-        for (bad, needle) in [("a\\", "trailing"), ("\\q", "unknown escape"), ("\\x8", "\\x8"), ("\\xff", "\\xff")] {
+        for (bad, needle) in [
+            ("a\\", "trailing"),
+            ("\\q", "unknown escape"),
+            ("\\x8", "\\x8"),
+            ("\\xff", "\\xff"),
+        ] {
             let error = unescape_packet_text(bad).expect_err(bad);
             assert!(error.contains(needle), "{bad}: {error}");
         }
